@@ -294,6 +294,7 @@ try {
     'docs/105-第4轮产物复核.md',
     'docs/11-固件与APK交付说明.md',
     'docs/12-APP产品策划.md',
+    'docs/13-云端总控后台策划.md',
   ]) {
     if (exists(doc) && read(doc).trim().length > 500) ok(`文档存在且有内容: ${doc}`);
     else bad(`文档存在且有内容: ${doc}`, '缺失或过短');

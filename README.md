@@ -77,7 +77,7 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 
 | 套件 | 命令 | 覆盖 |
 |---|---|---|
-| 静态契约 | `npm run verify:static` | compose 拓扑/端口/网络、EMQX fail-closed、nginx、DDL 一致、变量/链接/密钥基线（95 项断言） |
+| 静态契约 | `npm run verify:static` | compose 拓扑/端口/网络、EMQX fail-closed、nginx、DDL 一致、变量/链接/密钥基线（96 项断言） |
 | 后端集成 | `npm run verify:backend` | bind-api 143 用例：PGlite 真 Postgres 执行 DDL + 认证/ACL/绑定/锁定/踢会话（~70s） |
 | 路由器插件 | `npm run verify:router` | OpenWrt 插件 90 个 bash 用例（答题页安全加固：默认题库门禁/断网权威/并发限速/HMAC/防重放/答案不下发） |
 | 路由器真 broker | `npm run verify:router-e2e` | aedes + mqtt 参数 shim，真实运行 agent.sh：上线/指令闭环/LWT/kill-9→重启恢复/P0 clientid 回归（36 断言；同进程自动重连未覆盖） |
@@ -128,6 +128,7 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 | [105 第 4 轮产物复核](docs/105-第4轮产物复核.md) | R8/IPK 生命周期/答题页安全加固的独立复核与 5 项负向测试 |
 | [11 固件与 APK 交付说明](docs/11-固件与APK交付说明.md) | APK/通用插件 ipk/x86-64 通用固件交付、sha256、刷写与安装步骤 |
 | [12 APP 产品策划](docs/12-APP产品策划.md) | 家长端重做方案：IA/页面/视觉规范/统计与时段/后端需求/迭代计划（v1.1 已定选型） |
+| [13 云端总控后台策划](docs/13-云端总控后台策划.md) | 卖成品/多客户统一管理：授权激活、订单、设备、OTA、内容、告警、工单、合规与 MVP |
 | [10 交付与验收总结](docs/10-交付与验收总结.md) | M0–M6 里程碑对照、最终验证证据、待线上项、上线路径 |
 
 ## 安全提醒
