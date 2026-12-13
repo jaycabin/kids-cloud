@@ -21,6 +21,10 @@ import { registerAuthRoutes } from './routes/auth.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
 import { registerContentRoutes } from './routes/content.js';
 import { registerDeviceRoutes } from './routes/devices.js';
+import { registerQuestionBankRoutes } from './routes/exam-question-bank.js';
+import { registerExamRecordsRoutes } from './routes/exam-records.js';
+import { registerT50bRoutes } from './routes/t50b.js';
+import { registerExamTemplateRoutes } from './routes/exam-templates.js';
 import { registerFirmwareRoutes } from './routes/firmware.js';
 import { registerHeartbeatRoutes } from './routes/heartbeat.js';
 import { registerOtaJobRoutes } from './routes/ota-jobs.js';
@@ -153,6 +157,11 @@ export async function buildApp({ config, db, commandPublisher, logger } = {}) {
   registerContentRoutes(app, deps);
   registerTicketRoutes(app, deps);
   registerHeartbeatRoutes(app, deps);
+  // V1.8（docs/02 §6.5 / docs/16 §4.6）
+  registerQuestionBankRoutes(app, deps);
+  registerExamTemplateRoutes(app, deps);
+  registerExamRecordsRoutes(app, deps);
+  registerT50bRoutes(app, deps);
 
   app.setNotFoundHandler((request, reply) => {
     if (request.url.startsWith('/api/')) {

@@ -136,6 +136,8 @@ EXPECTED_PERMISSIONS=(
     "android.permission.FOREGROUND_SERVICE"
     "android.permission.FOREGROUND_SERVICE_DATA_SYNC"
     "android.permission.POST_NOTIFICATIONS"
+    # APP 1.1：下载 APK 后通过系统安装器安装（无 GMS 侧载，不静默安装）
+    "android.permission.REQUEST_INSTALL_PACKAGES"
 )
 
 log() { printf '[build-apk] %s\n' "$*"; }

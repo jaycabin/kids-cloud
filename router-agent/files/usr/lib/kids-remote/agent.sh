@@ -113,6 +113,14 @@ run_action() {
 			fi
 			;;
 		net.whitelist.set) "$KIDS_ACTION_DIR/net.whitelist.set.sh" --cidr "$V_CIDR" ;;
+		app.block) "$KIDS_ACTION_DIR/app.block.sh" --apps "$V_APPS" --minutes "${V_MINUTES:-0}" ;;
+		app.allow) "$KIDS_ACTION_DIR/app.allow.sh" --apps "$V_APPS" ;;
+		category.block) "$KIDS_ACTION_DIR/category.block.sh" --categories "$V_CATEGORIES" --minutes "${V_MINUTES:-0}" ;;
+		category.allow) "$KIDS_ACTION_DIR/category.allow.sh" --categories "$V_CATEGORIES" ;;
+		net.domain.block) "$KIDS_ACTION_DIR/net.domain.block.sh" --domain "$V_DOMAIN" --minutes "${V_MINUTES:-0}" ;;
+		net.domain.allow) "$KIDS_ACTION_DIR/net.domain.allow.sh" --domain "$V_DOMAIN" ;;
+		exam.begin) "$KIDS_ACTION_DIR/exam.begin.sh" --paper-id "$V_PAPER_ID" --duration-sec "$V_DURATION" --paper-token "$V_PAPER_TOKEN" ;;
+		ota.update) "$KIDS_ACTION_DIR/ota.update.sh" --manifest-id "$V_MANIFEST_ID" --version "$V_VERSION" ;;
 		*)
 			log_err 'internal: action reached dispatcher without whitelist approval'
 			return 1002
@@ -225,6 +233,7 @@ run_connection() {
 
 	# 1) 用独立连接发布 retained online：同时验证 TLS/认证/网络（fail-closed）
 	status_publish 1
+	[ -r "$KIDS_LIB_DIR/event.sh" ] && event_emit device.online low '{}' device.online >/dev/null 2>&1 || true
 	_pub_rc=$?
 	if [ "$_pub_rc" -ne 0 ]; then
 		mqtt_classify_failure "$_pub_rc" ''
@@ -427,6 +436,7 @@ main() {
 		fi
 		# 失败后尽力把 retained 状态置 offline（若 broker 仍不可达则无副作用）
 		status_publish 0 >/dev/null 2>&1 || true
+		[ -r "$KIDS_LIB_DIR/event.sh" ] && event_emit device.offline low '{}' device.offline >/dev/null 2>&1 || true
 
 		if [ "$ONCE" = 1 ]; then
 			break

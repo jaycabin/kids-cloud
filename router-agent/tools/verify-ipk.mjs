@@ -283,7 +283,7 @@ function main() {
   check('init.d script installed mode 0755', modeOf('/etc/init.d/kids-remote') === 0o755, modeOf('/etc/init.d/kids-remote')?.toString(8))
   check('agent.sh installed mode 0755', modeOf('/usr/lib/kids-remote/agent.sh') === 0o755, modeOf('/usr/lib/kids-remote/agent.sh')?.toString(8))
   const actions = expectedFilePaths.filter((p) => p.startsWith('/usr/lib/kids-remote/actions.d/'))
-  check('all 8 action scripts installed mode 0755', actions.length === 8 && actions.every((p) => modeOf(p) === 0o755), actions.map((p) => [p, modeOf(p)?.toString(8)]))
+  check('all 16 action scripts installed mode 0755', actions.length === 16 && actions.every((p) => modeOf(p) === 0o755), actions.map((p) => [p, modeOf(p)?.toString(8)]))
   check(
     'nft templates installed non-executable 0644',
     expectedFilePaths.filter((p) => p.startsWith('/usr/share/kids-remote/nft/')).every((p) => modeOf(p) === 0o644),
@@ -367,6 +367,22 @@ function main() {
     /option pair_key/.test(cfgT) &&
       !/quiz_allow_default_bank=1/.test(String(dataMap.get('etc/uci-defaults/96-kids-remote-provision')?.data)),
   )
+  // T49b：遥测/事件/阻断/OTA 模块与动作打包
+  const t49bFiles = {
+    '/usr/lib/kids-remote/telemetry.sh': 0o644,
+    '/usr/lib/kids-remote/event.sh': 0o644,
+    '/usr/lib/kids-remote/block.sh': 0o644,
+    '/usr/lib/kids-remote/ota.sh': 0o644,
+    '/usr/lib/kids-remote/actions.d/app.block.sh': 0o755,
+    '/usr/lib/kids-remote/actions.d/ota.update.sh': 0o755,
+  }
+  for (const [f, want] of Object.entries(t49bFiles)) {
+    const e = dataMap.get(f.replace(/^\//, ''))
+    check('T49b file installed: ' + f, !!e)
+    check('T49b file mode ' + want.toString(8) + ': ' + f, !!e && (e.mode & 0o777) === want)
+  }
+  check('config has telemetry/event/ota options', /option telemetry_enabled/.test(cfgT) && /option event_enabled/.test(cfgT) && /option ota_enabled/.test(cfgT))
+  check('config whitelist includes 16 actions', /app.block/.test(cfgT) && /ota.update/.test(cfgT) && /net.domain.block/.test(cfgT))
   check('quiz.key is NOT shipped (postinst generates it)', !actualFilePaths.some((p) => /quiz\.key$/.test(p)), actualFilePaths.filter((p) => /quiz\.key$/.test(p)))
   check(
     'postinst generates quiz.key (random, 0600) and runs uci-defaults',

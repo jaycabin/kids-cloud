@@ -163,6 +163,91 @@ export async function seedDatabase({ db, logger = console, adminPassword = LOCAL
     );
   }
 
+  // 10) V1.8 exam 演示数据（后台题库/模板/记录页联调；答案包仅演示占位，不含真实密钥）
+  const demoQuestions = [
+    { stem: '演示题 1：1 + 1 = ?', options: ['1', '2', '3', '4'], answer: { correct: 1 }, kp: ['kp-A'] },
+    { stem: '演示题 2：2 × 3 = ?', options: ['5', '6', '7', '8'], answer: { correct: 1 }, kp: ['kp-B'] },
+    { stem: '演示题 3：10 ÷ 2 = ?', options: ['2', '5', '10', '20'], answer: { correct: 1 }, kp: ['kp-C'] },
+  ];
+  for (const question of demoQuestions) {
+    const contentHash = createHash('sha256').update(`g5|math|${question.stem}`).digest('hex');
+    await db.query(
+      `INSERT INTO question_bank (grade, subject, difficulty, knowledge_points, type, stem, options, answer, explain, status, content_hash, created_by)
+       VALUES ('g5', 'math', 2, $1::jsonb, 'single', $2, $3::jsonb, $4::jsonb, '演示解析（仅服务端）', 'published', $5, $6)
+       ON CONFLICT (grade, subject, content_hash) DO NOTHING`,
+      [
+        JSON.stringify(question.kp),
+        question.stem,
+        JSON.stringify(question.options),
+        JSON.stringify(question.answer),
+        contentHash,
+        adminId,
+      ],
+    );
+  }
+  const examConfig = {
+    question_count: 10,
+    total_score: 100,
+    pass_score: 60,
+    duration_sec: 1800,
+    cooldown_minutes: 10,
+    max_attempts_per_day: 3,
+    difficulty_mix: { 1: 2, 2: 3, 3: 3, 4: 2, 5: 0 },
+    knowledge_coverage: 0.8,
+  };
+  await db.query(
+    `INSERT INTO exam_templates (name, grade, subject, config, version, status, gray_percent, published_at, created_by)
+     VALUES ('g5-math-seed', 'g5', 'math', $1::jsonb, 1, 'published', 100, now(), $2)
+     ON CONFLICT (name, version) DO UPDATE SET config = EXCLUDED.config, status = 'published', gray_percent = 100, published_at = COALESCE(exam_templates.published_at, now())`,
+    [JSON.stringify(examConfig), adminId],
+  );
+  const seedTemplate = await db.query("SELECT id, version FROM exam_templates WHERE name = 'g5-math-seed' AND version = 1");
+  const seedQuestions = [
+    { id: 'demo-q1', score: 10, type: 'single', stem: '演示题 1：1 + 1 = ?', options: ['1', '2', '3', '4'] },
+    { id: 'demo-q2', score: 10, type: 'single', stem: '演示题 2：2 × 3 = ?', options: ['5', '6', '7', '8'] },
+  ];
+  const demoPaper = await db.query(
+    `INSERT INTO exam_papers
+       (paper_uid, template_id, template_version, device_id, family_id, grade, subject, difficulty, seed,
+        questions_json, answers_cipher, answers_key, total_score, pass_score, duration_sec, cooldown_minutes,
+        max_attempts_per_day, status, paper_token_hash, nonce, issued_at, expires_at, submitted_at)
+     VALUES ('p_0000000000000000000000aa', $1, $2, 'KIDS-SEED01', 'u10001', 'g5', 'math', 2, 'seed',
+        $3::jsonb, $4::jsonb, 'seed-demo-key-not-real', 100, 60, 1800, 10, 3, 'submitted', 'seed-token-hash', 'seed-nonce', now(), now() + interval '1 hour', now())
+     ON CONFLICT (paper_uid) DO NOTHING
+     RETURNING id`,
+    [seedTemplate.rows[0].id, seedTemplate.rows[0].version, JSON.stringify(seedQuestions), JSON.stringify({ alg: 'AES-GCM', iv: 'seed', data: 'seed' })],
+  );
+  if (demoPaper.rows[0]) {
+    await db.query(
+      `INSERT INTO exam_attempts (paper_id, device_id, family_id, score, passed, answers_hash, duration_ms, source)
+       VALUES ($1, 'KIDS-SEED01', 'u10001', 100, true, 'seed-answers-hash', 600000, 'browser')
+       ON CONFLICT (paper_id) DO NOTHING`,
+      [demoPaper.rows[0].id],
+    );
+  }
+
+  // 11) T50b 演示数据（遥测/事件/命令/APP 版本，后台页面联调用）
+  await db.query(
+    `INSERT INTO telemetry_daily (device_id, family_id, day, traffic_rx_bytes, traffic_tx_bytes, online_minutes, event_count, top_apps)
+     VALUES ('KIDS-SEED01', 'u10001', CURRENT_DATE, 1048576, 524288, 180, 2, '{"youtube":600,"wechat":300}'::jsonb)
+     ON CONFLICT (device_id, day) DO NOTHING`,
+  );
+  await db.query(
+    `INSERT INTO telemetry_raw (device_id, family_id, kind, event_id, ts, event_type, payload)
+     VALUES ('KIDS-SEED01', 'u10001', 'event', 'seed-evt-night-1', now() - interval '2 hours', 'night.connect', '{"severity":"warning","data":{"mac":"aa:bb:cc:dd:ee:ff"}}'::jsonb)
+     ON CONFLICT (device_id, event_id) WHERE kind = 'event' DO NOTHING`,
+  );
+  await db.query(
+    `INSERT INTO command_jobs (id, caller_type, caller_id, device_id, action, params, status, attempts, expires_at)
+     VALUES ('deed0001', 'admin', '1', 'KIDS-SEED01', 'net.block', '{}'::jsonb, 'failed', 3, now() + interval '1 hour')
+     ON CONFLICT (id) DO NOTHING`,
+  );
+  await db.query(
+    `INSERT INTO app_versions (platform, channel, version_code, version_name, min_version_code, url, sha256, size_bytes, changelog, status, gray_percent, force, published_at)
+     VALUES ('android', 'release', 105, '1.0.5', 100, 'https://cdn.example/kids-cloud-1.0.5.apk', repeat('a',64), 12345678, '演示版本', 'published', 100, false, now())
+     ON CONFLICT (platform, channel, version_code) DO NOTHING`,
+  );
+
   log.info(
     {
       admin: SEED_ADMIN_USERNAME,

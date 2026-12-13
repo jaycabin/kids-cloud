@@ -1,0 +1,52 @@
+#!/bin/sh
+# 测试用 uclient-fetch：按 URL 返回 MOCK_HTTP_* 文件内容，记录调用；不联网。
+out=''
+post=''
+url=''
+prev=''
+for a in "$@"; do
+	case "$prev" in
+		-O) out=$a ;;
+		--post-file) post=$a ;;
+		--header) : ;;
+	esac
+	prev=$a
+	url=$a
+done
+if [ -n "${MOCK_HTTP_LOG:-}" ]; then
+	printf 'url=%s post=%s out=%s\n' "$url" "$post" "$out" >>"$MOCK_HTTP_LOG"
+fi
+fail=0
+case "$url" in
+	*/api/device/token) [ -n "${MOCK_HTTP_FAIL_TOKEN:-}" ] && fail=1 ;;
+	*/api/exam/papers/current) [ -n "${MOCK_HTTP_FAIL_PAPER:-}" ] && fail=1 ;;
+	*/api/exam/results) [ -n "${MOCK_HTTP_FAIL_REPORT:-}" ] && fail=1 ;;
+	*/api/device/ota/manifest) [ -n "${MOCK_HTTP_FAIL_OTA_MANIFEST:-}" ] && fail=1 ;;
+	*) [ -n "${MOCK_HTTP_FAIL_OTA_IMAGE:-}" ] && fail=1 ;;
+	*) [ -n "${MOCK_HTTP_FAIL_ALL:-}" ] && fail=1 ;;
+esac
+[ "$fail" = 1 ] && exit 1
+res=''
+case "$url" in
+	*/api/device/token) res=${MOCK_HTTP_TOKEN_FILE:-} ;;
+	*/api/exam/papers/current) res=${MOCK_HTTP_PAPER_FILE:-} ;;
+	*/api/device/ota/manifest) res=${MOCK_HTTP_OTA_MANIFEST_FILE:-} ;;
+	*/api/exam/results)
+		res=${MOCK_HTTP_RESULT_FILE:-}
+		[ -n "$post" ] && [ -n "${MOCK_HTTP_REPORT_LOG:-}" ] && cat "$post" >>"$MOCK_HTTP_REPORT_LOG" 2>/dev/null
+		;;
+	*) res=${MOCK_HTTP_ANY_FILE:-} ;;
+esac
+if [ -z "$res" ] && [ -n "${MOCK_HTTP_OTA_IMAGE_FILE:-}" ]; then
+	case "$url" in http*) res=$MOCK_HTTP_OTA_IMAGE_FILE ;; esac
+fi
+if [ -z "$res" ]; then
+	[ -n "$out" ] && printf '{"ok":false}\n' >"$out"
+	exit 0
+fi
+if [ -n "$out" ]; then
+	cp "$res" "$out" 2>/dev/null || exit 1
+else
+	cat "$res" 2>/dev/null || exit 1
+fi
+exit 0

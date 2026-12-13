@@ -1,0 +1,22 @@
+{
+  "name": "kids-ingest-worker",
+  "private": true,
+  "version": "0.1.0",
+  "description": "kids-cloud ingest-worker: MQTT telemetry/event/cmd-result consumer + command retry + OTA progress (docs/02 v1.8)",
+  "type": "module",
+  "engines": { "node": ">=22.0.0" },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "mqtt": "5.14.1",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "aedes": "0.51.3"
+  }
+}

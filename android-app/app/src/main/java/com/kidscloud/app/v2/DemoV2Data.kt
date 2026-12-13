@@ -36,6 +36,11 @@ object DemoV2Data {
     var realMqttLabel: String = "未连接"
     val realRecords: MutableList<Record> = mutableListOf()
 
+    // T50b 遥测缓存（统计页/首页/设备详情共用；true 网络时长口径）
+    var realSummary: TelemetrySummary? = null
+    var realSummaryLoading: Boolean = false
+    var realSummaryError: String? = null
+
     fun enterDemo() {
         demoSession = true
     }

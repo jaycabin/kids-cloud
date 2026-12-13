@@ -2,6 +2,7 @@
  * routes/helpers.js — 路由公共工具：zod 校验、分页、请求元信息、CIDR 校验、统一成功响应。
  */
 
+import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 
 import { AppError } from '../errors.js';
@@ -80,6 +81,61 @@ export function generateOrderNo(now = new Date()) {
   const d = String(now.getDate()).padStart(2, '0');
   const random = String(Math.floor(Math.random() * 1_000_000)).padStart(6, '0');
   return `XY${y}${m}${d}${random}`;
+}
+
+/** sha256 hex（题库 content_hash 去重）。 */
+export function sha256Hex(value) {
+  return createHash('sha256').update(String(value)).digest('hex');
+}
+
+/** 解析简单 CSV（RFC4180 引号/换行；返回对象数组，首行为表头）。 */
+export function parseCsv(text) {
+  if (typeof text !== 'string' || text.trim().length === 0) return [];
+  const rows = [];
+  let row = [];
+  let field = '';
+  let quoted = false;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (quoted) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') {
+          field += '"';
+          i += 1;
+        } else {
+          quoted = false;
+        }
+      } else {
+        field += ch;
+      }
+    } else if (ch === '"') {
+      quoted = true;
+    } else if (ch === ',') {
+      row.push(field);
+      field = '';
+    } else if (ch === '\n') {
+      row.push(field);
+      rows.push(row);
+      row = [];
+      field = '';
+    } else if (ch !== '\r') {
+      field += ch;
+    }
+  }
+  if (field.length > 0 || row.length > 0) {
+    row.push(field);
+    rows.push(row);
+  }
+  const nonEmpty = rows.filter((cells) => cells.some((cell) => String(cell).trim().length > 0));
+  if (nonEmpty.length === 0) return [];
+  const header = nonEmpty[0].map((cell) => cell.trim());
+  return nonEmpty.slice(1).map((cells, index) => {
+    const record = { __row: index + 2 };
+    header.forEach((key, cellIndex) => {
+      record[key] = cells[cellIndex] === undefined ? '' : cells[cellIndex];
+    });
+    return record;
+  });
 }
 
 /** CSV 单元格转义。 */

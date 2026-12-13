@@ -520,10 +520,14 @@ test_quiz_portal_assets_and_wiring() {
 	tassert_file_contains "$initd" 'no_symlinks' 'init.d hardens uhttpd (no_symlinks)'
 	tassert_file_contains "$initd" 'quiz_portal_bind' 'init.d honors quiz_portal_bind'
 	tassert_file_not_contains "$initd" 'uci set uhttpd' 'init.d must not modify system uhttpd config'
-	# UCI 默认值：升级不改变行为（portal 默认关、captive 默认关）
+	# v1.8 新出厂镜像默认开启门户/captive（D15）；存量升级靠 conffiles 保留旧值，A28 兼容
 	local cfg="$ROOT/files/etc/config/kids-remote"
-	tassert_file_contains "$cfg" "option quiz_portal_enabled '0'" 'config portal default off'
-	tassert_file_contains "$cfg" "option quiz_captive_redirect '0'" 'config captive default off'
+	tassert_file_contains "$cfg" "option quiz_portal_enabled '1'" 'new image config portal default on'
+	tassert_file_contains "$cfg" "option quiz_captive_redirect '1'" 'new image config captive default on'
+	tassert_file_contains "$cfg" "option exam_mode 'paper'" 'new image config exam_mode paper'
+	tassert_file_contains "$cfg" "option exam_unlock_minutes '30'" 'new image config unlock 30min'
+	tassert_file_contains "$cfg" "option exam_cooldown_minutes '10'" 'new image config cooldown 10min'
+	tassert_file_contains "$cfg" "option exam_max_attempts_per_day '3'" 'new image config daily attempts 3'
 	tassert_file_contains "$cfg" "option quiz_questions_required '5'" 'config required default 5'
 	tassert_file_contains "$cfg" "option quiz_portal_bind '0.0.0.0'" 'config portal bind default 0.0.0.0'
 	tassert_file_contains "$cfg" "option quiz_global_max_fails '30'" 'config global failure bucket'

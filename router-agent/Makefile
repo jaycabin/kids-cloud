@@ -26,7 +26,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=kids-remote
-PKG_VERSION:=1.2.5
+PKG_VERSION:=1.3.0
 PKG_RELEASE:=1
 
 PKG_LICENSE:=MIT
@@ -39,7 +39,7 @@ define Package/kids-remote
   CATEGORY:=Network
   TITLE:=Kids quiz-based internet control agent (MQTT + nftables + local quiz portal)
   URL:=https://example.com/kids-cloud
-  DEPENDS:=+mosquitto-client-ssl +jsonfilter +nftables +jshn +ca-bundle +chrony +uhttpd +openssl-util
+  DEPENDS:=+mosquitto-client-ssl +jsonfilter +nftables +jshn +ca-bundle +chrony +uhttpd +openssl-util +uclient-fetch
   PKGARCH:=all
 endef
 
@@ -78,6 +78,7 @@ define Package/kids-remote/install
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/etc/uci-defaults/95-kids-quiz-portal $(1)/etc/uci-defaults/95-kids-quiz-portal
 	$(INSTALL_BIN) ./files/etc/uci-defaults/96-kids-remote-provision $(1)/etc/uci-defaults/96-kids-remote-provision
+	$(INSTALL_BIN) ./files/etc/uci-defaults/97-kids-remote-migrate-v18 $(1)/etc/uci-defaults/97-kids-remote-migrate-v18
 
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/etc/init.d/kids-remote $(1)/etc/init.d/kids-remote
@@ -102,21 +103,37 @@ define Package/kids-remote/install
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/net.whitelist.set.sh $(1)/usr/lib/kids-remote/actions.d/net.whitelist.set.sh
 	# 年级同步（T39）：云端 quiz.grade.set 写 grades.map，portal 按 MAC 选年级题库
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/quiz.grade.set.sh $(1)/usr/lib/kids-remote/actions.d/quiz.grade.set.sh
+	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/app.block.sh $(1)/usr/lib/kids-remote/actions.d/app.block.sh
+	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/app.allow.sh $(1)/usr/lib/kids-remote/actions.d/app.allow.sh
+	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/category.block.sh $(1)/usr/lib/kids-remote/actions.d/category.block.sh
+	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/category.allow.sh $(1)/usr/lib/kids-remote/actions.d/category.allow.sh
+	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/net.domain.block.sh $(1)/usr/lib/kids-remote/actions.d/net.domain.block.sh
+	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/net.domain.allow.sh $(1)/usr/lib/kids-remote/actions.d/net.domain.allow.sh
+	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/exam.begin.sh $(1)/usr/lib/kids-remote/actions.d/exam.begin.sh
+	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/ota.update.sh $(1)/usr/lib/kids-remote/actions.d/ota.update.sh
 
 	$(INSTALL_DIR) $(1)/usr/share/kids-remote/nft
 	$(INSTALL_DATA) ./files/usr/share/kids-remote/nft/blocked.nft $(1)/usr/share/kids-remote/nft/blocked.nft
 	$(INSTALL_DATA) ./files/usr/share/kids-remote/nft/allowed.nft $(1)/usr/share/kids-remote/nft/allowed.nft
 	# 默认题库参考副本（公开内容）：运行时与用户题库比对，防止默认答案被用于放行
 	$(INSTALL_DATA) ./files/usr/share/kids-remote/questions.default.json $(1)/usr/share/kids-remote/questions.default.json
+	$(INSTALL_DATA) ./files/usr/share/kids-remote/gcm-ghash.awk $(1)/usr/share/kids-remote/gcm-ghash.awk
 
 	# 本地答题页（M4b，默认关闭）：真实 CGI 在 docroot 之外；www/cgi-bin/quiz 是固定 exec 包装
 	$(INSTALL_DIR) $(1)/usr/share/kids-remote/cgi-bin
+	$(INSTALL_DATA) ./files/usr/lib/kids-remote/exam.sh $(1)/usr/lib/kids-remote/exam.sh
+	$(INSTALL_DATA) ./files/usr/lib/kids-remote/telemetry.sh $(1)/usr/lib/kids-remote/telemetry.sh
+	$(INSTALL_DATA) ./files/usr/lib/kids-remote/event.sh $(1)/usr/lib/kids-remote/event.sh
+	$(INSTALL_DATA) ./files/usr/lib/kids-remote/block.sh $(1)/usr/lib/kids-remote/block.sh
+	$(INSTALL_DATA) ./files/usr/lib/kids-remote/ota.sh $(1)/usr/lib/kids-remote/ota.sh
 	$(INSTALL_BIN) ./files/usr/share/kids-remote/cgi-bin/quiz $(1)/usr/share/kids-remote/cgi-bin/quiz
+	$(INSTALL_BIN) ./files/usr/share/kids-remote/cgi-bin/exam $(1)/usr/share/kids-remote/cgi-bin/exam
 	# 本地 APP 直连 API（T39）：配对/status/受控动作；与 portal 共用 uhttpd
 	$(INSTALL_BIN) ./files/usr/share/kids-remote/cgi-bin/api $(1)/usr/share/kids-remote/cgi-bin/api
 
 	$(INSTALL_DIR) $(1)/usr/share/kids-remote/www/cgi-bin
 	$(INSTALL_BIN) ./files/usr/share/kids-remote/www/cgi-bin/quiz $(1)/usr/share/kids-remote/www/cgi-bin/quiz
+	$(INSTALL_BIN) ./files/usr/share/kids-remote/www/cgi-bin/exam $(1)/usr/share/kids-remote/www/cgi-bin/exam
 	$(INSTALL_BIN) ./files/usr/share/kids-remote/www/cgi-bin/api $(1)/usr/share/kids-remote/www/cgi-bin/api
 	$(INSTALL_DATA) ./files/usr/share/kids-remote/www/index.html $(1)/usr/share/kids-remote/www/index.html
 	$(INSTALL_DATA) ./files/usr/share/kids-remote/www/app.js $(1)/usr/share/kids-remote/www/app.js

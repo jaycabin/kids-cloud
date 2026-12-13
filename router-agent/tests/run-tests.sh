@@ -138,7 +138,7 @@ config agent 'main'
 	option quiz_unlock_minutes '15'
 	option max_unlock_minutes '240'
 	option quiz_whitelist '203.0.113.0/24 2001:db8::/32'
-	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set'
+	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update'
 	option result_qos '1'
 	# 本地答题页（M4b）：默认关闭；测试里按需 enable_portal 打开
 	option quiz_portal_enabled '0'
@@ -163,6 +163,34 @@ config agent 'main'
 	option quiz_lock_minutes '30'
 	option quiz_captive_redirect '0'
 	option quiz_captive_if 'br-lan'
+	option exam_mode 'paper'
+	option exam_question_count '10'
+	option exam_total_score '100'
+	option exam_pass_score '60'
+	option exam_duration_sec '1800'
+	option exam_unlock_minutes '30'
+	option exam_cooldown_minutes '10'
+	option exam_max_attempts_per_day '3'
+	option portal_mode 'both'
+	option walled_garden_version '1'
+	option exam_cloud_enabled '0'
+	option exam_api_base ''
+	option device_model 'test-model'
+	option telemetry_enabled '0'
+	option telemetry_interval '300'
+	option telemetry_domains '0'
+	option event_enabled '1'
+	option event_night_start '22:00'
+	option event_night_end '06:00'
+	option app_catalog_file '$T/app-catalog.json'
+	option dnsmasq_dir '$T/dnsmasq.d'
+	option ota_enabled '0'
+	option ota_channel 'stable'
+	option ota_check_interval '86400'
+	option ota_window_start '03:00'
+	option ota_window_end '05:00'
+	option ota_pubkey_file '$T/ota.pub'
+	option ota_auto_install '0'
 EOF
 	printf 'TEST PLACEHOLDER CA (not a real certificate)\n' >"$T/ca.crt"
 }
@@ -199,6 +227,7 @@ begin_test() {
 	export MOCK_NFT_LOG="$T/nft.log"
 	export MOCK_LOGGER_LOG="$T/logger.log"
 	export MOCK_JSONFILTER_LOG="$T/jsonfilter.argv.log"
+	export MOCK_HTTP_LOG="$T/http.log"
 	export MOCK_SLEEP_LOG="$T/sleep.log"
 	export MOCK_NTPD_LOG="$T/ntpd.log"
 	export MOCK_SUB_WILL_SUPPORT=1
@@ -206,7 +235,17 @@ begin_test() {
 	# 清掉可能从上一个用例遗留的注入变量
 	unset MOCK_SUB_MESSAGES MOCK_SUB_RC MOCK_SUB_STDERR MOCK_SUB_HOLD \
 		MOCK_PUB_RC MOCK_PUB_STDERR MOCK_EXPECT_SECRET MOCK_NFT_RC \
-		MOCK_NTPD_RC KIDS_MONO_OVERRIDE AGENT_STDIN_FILE 2>/dev/null || true
+		MOCK_HTTP_TOKEN_FILE MOCK_HTTP_PAPER_FILE MOCK_HTTP_RESULT_FILE MOCK_HTTP_ANY_FILE \
+		MOCK_HTTP_FAIL_TOKEN MOCK_HTTP_FAIL_PAPER MOCK_HTTP_FAIL_REPORT MOCK_HTTP_FAIL_ALL \
+		MOCK_HTTP_REPORT_LOG \
+		MOCK_NTPD_RC KIDS_MONO_OVERRIDE AGENT_STDIN_FILE \
+		TELEMETRY_ENABLED TELEMETRY_APPS_ENABLED TELEMETRY_CATEGORIES_ENABLED TELEMETRY_DOMAINS TELEMETRY_HASH_DOMAINS TELEMETRY_INTERVAL \
+		EVENT_ENABLED EVENT_NIGHT_START EVENT_NIGHT_END PARENT_MACS KIDS_EVENT_NOW_HHMM \
+		OTA_ENABLED OTA_PUBKEY_FILE OTA_WINDOW_START OTA_WINDOW_END OTA_CHECK_INTERVAL OTA_AUTO_INSTALL KIDS_OTA_FORCE_WINDOW \
+		EXAM_API_BASE MQTT_SECRET DEVICE_MODEL KIDS_VERSION APP_CATALOG_FILE KIDS_DNSMASQ_DIR KIDS_TELEMETRY_UPTIME_FILE \
+		KIDS_TELEMETRY_WAN_FILE KIDS_TELEMETRY_LEASES_FILE KIDS_TELEMETRY_NETDEV_FILE KIDS_TELEMETRY_APPS_FILE KIDS_TELEMETRY_CATEGORIES_FILE \
+		MOCK_NSLOOKUP_IP MOCK_NSLOOKUP_LOG MOCK_NSLOOKUP_FAIL MOCK_OTA_LOG MOCK_SYSUPGRADE_RC \
+		MOCK_HTTP_OTA_MANIFEST_FILE MOCK_HTTP_OTA_IMAGE_FILE MOCK_HTTP_FAIL_OTA_MANIFEST MOCK_HTTP_FAIL_OTA_IMAGE 2>/dev/null || true
 	AGENT_STDIN_FILE='/dev/null'
 
 	write_uci_config
@@ -1232,7 +1271,10 @@ test_status_publish() {
 	)
 	tassert_rc 0 $? 'pub_status online exits 0'
 	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"online":true' 'online payload'
-	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"fw":"1.0.0"' 'status fw field'
+	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"fw":"1.3.0"' 'status fw field'
+	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"model":"test-model"' 'status model field'
+	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"capabilities":["exam.v1"' 'status capabilities field'
+	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"telemetry.v1"' 'status telemetry capability'
 	tassert_file_contains "$MOCK_PUB_LOG" 'topic=kids/KIDS-TEST01/status qos=1 retain=1' 'status retained'
 	(
 		cd "$T" || exit 1
@@ -1399,6 +1441,39 @@ run_test test_local_api_pair_auth_and_limits
 run_test test_local_api_command_and_grade
 run_test test_image_build_static
 run_test test_feature_packaging_files
+
+# T49a / v1.8：CNA 门户 + 100 分卷本地权威判分 + capabilities/迁移
+run_test test_v18_defaults_and_legacy_compat
+run_test test_migrate_v18_script
+run_test test_cna_portal_assets
+run_test test_walled_garden_versioned_render
+run_test test_exam_config_endpoint
+run_test test_exam_paper_cloud_and_no_secret_to_browser
+run_test test_exam_paper_offline_cache
+run_test test_exam_bank_fallback
+run_test test_exam_submit_local_authority
+run_test test_exam_score_boundaries_and_cooldown
+run_test test_exam_replay_timeout_netblock
+run_test test_exam_gcm_tamper
+run_test test_exam_daily_attempt_limit
+run_test test_exam_a29_forged_score
+
+# T49b / v1.8：遥测/事件 + 应用/类别/域名阻断 + OTA 客户端
+run_test test_telemetry_frame_seq_and_privacy
+run_test test_telemetry_publish_spool_flush
+run_test test_telemetry_disabled_no_publish
+run_test test_telemetry_payload_trim_over_4096
+run_test test_event_envelope_and_dedupe
+run_test test_event_night_window_and_wifi_detect
+run_test test_block_validation_schema
+run_test test_block_app_render_nft_dnsmasq
+run_test test_block_category_domain_expiry
+run_test test_block_nft_failure_rolls_back
+run_test test_ota_manifest_verify_and_install
+run_test test_ota_reject_cases
+run_test test_ota_validate_and_action_params
+run_test test_ota_window_reject
+run_test test_exam_portal_events
 run_test test_tools_simulate_install
 run_test test_quiz_bank_import_tool
 run_test test_quiz_bank_import_atomic_write

@@ -1,0 +1,23 @@
+#!/bin/sh
+# =============================================================================
+# kids-remote · 100 分卷 / 认证门户 CGI（v1.8，uhttpd；POSIX sh）
+# 入口：/cgi-bin/exam（docroot 包装固定 exec 到本文件）
+#   GET  ?op=config  -> 试卷模式/默认值/剩余次数/冷却（无答案）
+#   GET  ?op=paper   -> 题型+paper_token+时限（答案/密钥绝不下发）
+#   POST ?op=submit  -> {paper_id,paper_token,answers[]} 路由器本地权威判分/放行
+# 答案密钥/answers_cipher 只存在路由器 0600 缓存；云端不判分、不依赖在线。
+# =============================================================================
+umask 077
+PATH=${PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
+export PATH
+LC_ALL=C
+export LC_ALL
+KIDS_LIB_DIR=${KIDS_LIB_DIR:-/usr/lib/kids-remote}
+export KIDS_LIB_DIR
+if [ ! -r "$KIDS_LIB_DIR/exam.sh" ]; then
+	printf 'Status: 503 Service Unavailable\r\nContent-Type: application/json; charset=utf-8\r\nCache-Control: no-store\r\n\r\n'
+	printf '{"ok":false,"code":"config_invalid"}\n'
+	exit 0
+fi
+. "$KIDS_LIB_DIR/exam.sh"
+exam_main

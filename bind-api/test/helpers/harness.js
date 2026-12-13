@@ -59,12 +59,24 @@ export function createStubEmqx() {
  * 构建注入式测试应用：PGlite 数据库 + 真配置 + sil/db 存根。
  * 返回 { app, db, config, emqx, logger }；app.close() 会顺带关闭 db（onClose）。
  */
-export async function createTestApp({ config = testConfig(), db, emqxClient, logger } = {}) {
+export async function createTestApp({ config = testConfig(), db, emqxClient, commandPublisher, logger } = {}) {
   const appDb = db ?? (await createPgliteDb());
   const emqx = emqxClient ?? createStubEmqx();
   const appLogger = logger ?? createSilentLogger();
-  const app = await buildApp({ config, db: appDb, emqxClient: emqx, logger: appLogger });
+  const app = await buildApp({ config, db: appDb, emqxClient: emqx, commandPublisher, logger: appLogger });
   return { app, db: appDb, config, emqx, logger: appLogger };
+}
+
+/** 命令发布存根：记录 publish(topic,payload,opts)，不触网。 */
+export function createStubCommandPublisher() {
+  const published = [];
+  return {
+    published,
+    async publish(topic, payload, options = {}) {
+      published.push({ topic, payload, options });
+      return { ok: true, skipped: false };
+    },
+  };
 }
 
 /** 轮询直到 fn() 返回 truthy（用于 audit.writeBestEffort 等异步副作用断言）。 */

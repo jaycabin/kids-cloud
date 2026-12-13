@@ -1,0 +1,299 @@
+# =============================================================================
+# release.yml — P0 发布流水线（tag 触发；只构建/校验/产出发布物，不做生产部署）
+#
+# 产物：APK（debug/demo）、ipk、x86/64 固件（UEFI+Legacy）、release manifest 草稿 + SHA256SUMS。
+# 签名：`sign` job 必须在受保护 Environment（release-signing）+ 自托管 runner/HSM 下运行；
+#       仓库未配置密钥时**只产出 UNVERIFIED 标记**，不伪造签名；正式发布前必须人工复核。
+# 不读取生产密钥、不部署云服务；生产上线仍按 docs/09 由人执行。
+# =============================================================================
+name: release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 发布通道（stable/beta/canary）
+        required: false
+        default: stable
+        type: choice
+        options: [stable, beta, canary]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  NODE_VERSION: '24'
+  OPENWRT_VERSION: '24.10.5'
+  RELEASE_CHANNEL: ${{ inputs.channel || 'stable' }}
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # 1) APK：debug/demo 可公开；release(正式) 必须离线正式 keystore 签名，不在公开 CI 产出
+  # ---------------------------------------------------------------------------
+  apk:
+    name: apk (debug/demo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Cache Android SDK/Gradle tools
+        uses: actions/cache@v4
+        with:
+          path: .cache/kids-android-build
+          key: kids-apk-${{ runner.os }}-${{ hashFiles('android-app/app/build.gradle.kts', 'android-app/gradle/**', 'tests/android/build-apk.sh') }}
+      - name: Build debug + demo APKs
+        run: |
+          bash tests/android/build-apk.sh --variant debug
+          bash tests/android/build-apk.sh --variant demo
+      - name: Checksums
+        run: |
+          cd android-app/dist && sha256sum app-debug.apk app-demo.apk > SHA256SUMS-apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-apk
+          path: |
+            android-app/dist/app-debug.apk
+            android-app/dist/app-demo.apk
+            android-app/dist/SHA256SUMS-apk
+          if-no-files-found: error
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------
+  # 2) OpenWrt 插件 ipk
+  # ---------------------------------------------------------------------------
+  ipk:
+    name: openwrt ipk
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Build + verify ipk
+        run: |
+          node router-agent/tools/build-ipk.mjs
+          node router-agent/tools/verify-ipk.mjs
+          cd router-agent/dist && sha256sum ./*.ipk > SHA256SUMS-ipk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-ipk
+          path: |
+            router-agent/dist/*.ipk
+            router-agent/dist/SHA256SUMS-ipk
+          if-no-files-found: error
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------
+  # 3) x86/64 固件（ImageBuilder，UEFI+Legacy；产物含 manifest.json/SHA256SUMS/sbom.json）
+  # ---------------------------------------------------------------------------
+  firmware-x86:
+    name: firmware x86_64 (uefi+legacy)
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Build firmware (ImageBuilder)
+        env:
+          WORK: ${{ runner.temp }}/openwrt
+        run: |
+          set -euo pipefail
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          bash router-agent/build-image.sh \
+            --preset x86_64 \
+            --version "$OPENWRT_VERSION" \
+            --fw-version "${GITHUB_REF_NAME#v}" \
+            --model kids-x86-64 \
+            --out dist/firmware \
+            --work "$WORK"
+      - name: Verify firmware manifest + sha256
+        run: node scripts/verify-image.mjs --manifest dist/firmware/manifest.json --dir dist/firmware
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-firmware-x86
+          path: dist/firmware/
+          if-no-files-found: error
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------
+  # 4) ARM64 固件（模板；需仓库变量 ARM64_TARGET/ARM64_PROFILE 配置并真机验证）
+  #    未配置机型时跳过并明确 UNVERIFIED；配置后仍 continue-on-error（模板不应阻断发布）
+  # ---------------------------------------------------------------------------
+  firmware-arm64:
+    name: firmware arm64 template (UNVERIFIED)
+    if: ${{ vars.ARM64_TARGET != '' && vars.ARM64_PROFILE != '' }}
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Build ARM64 firmware (template)
+        env:
+          WORK: ${{ runner.temp }}/openwrt-arm64
+        run: |
+          set -euo pipefail
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          bash router-agent/build-image.sh \
+            --preset arm64-generic \
+            --target "${{ vars.ARM64_TARGET }}" \
+            --profile "${{ vars.ARM64_PROFILE }}" \
+            --model "${{ vars.ARM64_MODEL || 'kids-arm64-template' }}" \
+            --version "$OPENWRT_VERSION" \
+            --fw-version "${GITHUB_REF_NAME#v}" \
+            --out dist/firmware-arm64 \
+            --work "$WORK"
+      - name: Verify firmware manifest
+        run: node scripts/verify-image.mjs --manifest dist/firmware-arm64/manifest.json --dir dist/firmware-arm64
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-firmware-arm64-unverified
+          path: dist/firmware-arm64/
+          if-no-files-found: warn
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------
+  # 5) 汇总 release manifest 草稿（未签名，UNVERIFIED）+ SHA256SUMS
+  # ---------------------------------------------------------------------------
+  manifest:
+    name: release manifest draft (UNVERIFIED until signed)
+    needs: [apk, ipk, firmware-x86]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+      - name: Lint scripts
+        run: |
+          bash -n router-agent/build-image.sh
+          node --check scripts/release-manifest.mjs
+          node --check scripts/verify-image.mjs
+      - name: Verify firmware manifests
+        run: |
+          set -euo pipefail
+          for manifest in dist/release-firmware-*/manifest.json; do
+            [ -e "$manifest" ] || continue
+            node scripts/verify-image.mjs --manifest "$manifest" --dir "$(dirname "$manifest")"
+          done
+      - name: Build release manifest + checksums
+        env:
+          URL_BASE: ${{ vars.FIRMWARE_URL_BASE || 'https://firmware.example.com' }}
+        run: |
+          set -euo pipefail
+          rm -rf release && mkdir -p release
+          # 发布物平铺；固件 manifest.json 按来源目录重命名（避免多机型互相覆盖）
+          while IFS= read -r f; do
+            base="$(basename "$f")"
+            if [ "$base" = "manifest.json" ]; then
+              src="$(basename "$(dirname "$f")")"
+              cp -f "$f" "release/fw-manifest-${src}.json"
+            else
+              cp -n "$f" release/
+            fi
+          done < <(find dist -type f)
+          node scripts/release-manifest.mjs build \
+            --kind all \
+            --input release \
+            --out release/manifest.json \
+            --version "${GITHUB_REF_NAME#v}" \
+            --git-sha "$GITHUB_SHA" \
+            --channel "$RELEASE_CHANNEL" \
+            --url-base "$URL_BASE" \
+            --checksums --json
+          node scripts/release-manifest.mjs verify --manifest release/manifest.json --dir release
+          ( cd release && sha256sum -c SHA256SUMS )
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-bundle-unsigned
+          path: release/
+          if-no-files-found: error
+          retention-days: 90
+
+  # ---------------------------------------------------------------------------
+  # 6) 签名：必须配置受保护 Environment `release-signing` 与自托管 runner/HSM；
+  #    无密钥时只写 UNVERIFIED 标记（不生成假签名）。正式发布会话由人复核签名产物。
+  # ---------------------------------------------------------------------------
+  sign:
+    name: sign (protected Environment / UNVERIFIED if no key)
+    needs: [manifest]
+    runs-on: ${{ vars.RELEASE_SIGNING_RUNNER || 'ubuntu-latest' }}
+    environment: release-signing
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Download unsigned bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: release-bundle-unsigned
+          path: bundle
+      - name: Sign manifest (UNVERIFIED when no protected key)
+        env:
+          # 需在受保护 Environment 中配置 secret；公开仓库/普通 PR 不可达
+          RELEASE_SIGNING_KEY: ${{ secrets.RELEASE_SIGNING_KEY }}
+          RELEASE_SIGNING_KEY_ID: ${{ vars.RELEASE_SIGNING_KEY_ID }}
+          RELEASE_SIGNING_PUBKEY: ${{ secrets.RELEASE_SIGNING_PUBKEY }}
+        run: |
+          set -euo pipefail
+          cd bundle
+          if [ -z "${RELEASE_SIGNING_KEY:-}" ]; then
+            printf 'UNVERIFIED: 未配置受保护签名密钥（Environment=release-signing）。\n本 release bundle 未签名，禁止对外发布；正式签名须在自托管 runner/HSM 中离线完成。\n' > SIGNING-STATUS.txt
+            echo "::warning title=UNVERIFIED::release bundle 未签名（无 RELEASE_SIGNING_KEY）"
+            exit 0
+          fi
+          umask 077
+          key="${RUNNER_TEMP}/release-signing.pem"
+          trap 'rm -f "$key" "${RUNNER_TEMP}/release-signing.pub.pem"' EXIT
+          # 私钥只写入 runner 临时目录（600），绝不进入仓库/日志/artifact
+          printf '%s' "$RELEASE_SIGNING_KEY" > "$key"
+          node ../scripts/release-manifest.mjs sign \
+            --manifest manifest.json \
+            --key "$key" \
+            --key-id "${RELEASE_SIGNING_KEY_ID:-offline-ed25519}"
+          if [ -n "${RELEASE_SIGNING_PUBKEY:-}" ]; then
+            printf '%s' "$RELEASE_SIGNING_PUBKEY" > "${RUNNER_TEMP}/release-signing.pub.pem"
+            node ../scripts/release-manifest.mjs verify \
+              --manifest manifest.json \
+              --pubkey "${RUNNER_TEMP}/release-signing.pub.pem" \
+              --require-signature
+          fi
+          printf 'SIGNED: key_id=%s\n' "${RELEASE_SIGNING_KEY_ID:-offline-ed25519}" > SIGNING-STATUS.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: release-bundle
+          path: |
+            bundle/
+            bundle/SIGNING-STATUS.txt
+          if-no-files-found: warn
+          retention-days: 90

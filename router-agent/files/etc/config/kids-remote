@@ -55,7 +55,8 @@ config agent 'main'
 	# --- 本地答题页 / 题库（M4b；默认关闭，升级不改变行为） ---
 	# 开启后 init.d 用独立 uhttpd 实例在 LAN 侧提供答题页（不动系统 uhttpd 配置），
 	# 通过后由本地 CGI 调用受控动作 quiz.unlock 放行。详见 README §15。
-	option quiz_portal_enabled '0'
+	# 新出厂镜像默认开启门户/captive（v1.8 D15）；存量设备 conffiles 保留旧值 0/0
+	option quiz_portal_enabled '1'
 	option quiz_portal_port '8080'
 	# 独立 uhttpd 监听地址（默认 0.0.0.0）；建议改为路由器 LAN IP 或配合防火墙
 	# 仅放行 LAN→设备 8080，避免答题页暴露到 WAN（见 README §15.2）。
@@ -100,15 +101,54 @@ config agent 'main'
 	option quiz_lock_minutes '30'
 	# 可选 captive redirect：默认关；开启后仅 locked/answering 态对 LAN→WAN 的
 	# tcp/80 做受控 redirect 到答题页。风险与限制见 README §15.6（DNS 劫持属 V2）。
-	option quiz_captive_redirect '0'
+	option quiz_captive_redirect '1'
 	option quiz_captive_if 'br-lan'
+	# --- v1.8 认证门户 / 100 分卷 / 遥测 / OTA（T49a；docs/02 §9.1 D15） ---
+	# 新镜像默认 paper：10 题×10 分=100，≥60 过，答题 30min，放行 30min，冷却 10min，日限 3 次。
+	option exam_mode 'paper'
+	option exam_question_count '10'
+	option exam_total_score '100'
+	option exam_pass_score '60'
+	option exam_duration_sec '1800'
+	option exam_unlock_minutes '30'
+	option exam_cooldown_minutes '10'
+	option exam_max_attempts_per_day '3'
+	# CNA 探测：cna|http302|both（both = 静态 CNA 探测页 + tcp/80 redirect）
+	option portal_mode 'both'
+	# walled garden 版本与域名/IP 列表：版本化原子替换（失败保留旧版）
+	option walled_garden_version '1'
+	# 云端拉卷（设备 JWT）；为空/0 时离线运行（缓存或本地题库回退）
+	option exam_cloud_enabled '1'
+	option exam_api_base ''
+	# 设备型号（上报 status.model；空则自动探测）
+	option device_model ''
+	# 显式迁移开关（A28/D15）：存量设备由管理员/云端置 1 后执行 97-kids-remote-migrate-v18
+	option migrate_v18 '0'
+	# --- v1.8 T49b：遥测/事件/阻断/OTA（新镜像默认开遥测/事件） ---
+	option telemetry_enabled '1'
+	option telemetry_interval '300'
+	option telemetry_domains '0'
+	option telemetry_hash_domains '1'
+	option event_enabled '1'
+	option event_night_start '22:00'
+	option event_night_end '06:00'
+	option parent_macs ''
+	option app_catalog_file '/etc/kids-remote/app-catalog.json'
+	option dnsmasq_dir '/etc/dnsmasq.d'
+	option ota_enabled '0'
+	option ota_channel 'stable'
+	option ota_check_interval '86400'
+	option ota_window_start '03:00'
+	option ota_window_end '05:00'
+	option ota_pubkey_file '/etc/kids-remote/ota.pub'
+	option ota_auto_install '0'
 	# 可选：NTP 未同步时 agent 用 `ntpd -q -p <server>` 做一次 best-effort 校时；
 	# 留空则用系统默认 NTP 配置（chrony/busybox ntpd 均可）。
 	option ntp_server ''
 
 	# --- 动作白名单（本地二次授权，云端只透传 action 字符串） ---
 	# 语法 ^[a-z][a-z0-9._-]*$，<=32；不在列表的动作回 result code 1006。
-	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set'
+	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update'
 
 	# --- MQTT 发布参数 ---
 	option result_qos '1'

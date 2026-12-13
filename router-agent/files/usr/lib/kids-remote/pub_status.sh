@@ -20,12 +20,15 @@ status_payload() { # online(1|0)
 		1 | true | online) _online='true' ;;
 		*) _online='false' ;;
 	esac
-	printf '{"v":%s,"device_id":"%s","online":%s,"fw":"%s","ts":%s}' \
+	# v1.8：旧字段保持不变，新增 model/capabilities（云端按交集下发新能力）
+	printf '{"v":%s,"device_id":"%s","online":%s,"fw":"%s","model":"%s","ts":%s,"capabilities":%s}' \
 		"$KIDS_PROTO_VERSION" \
 		"$(json_escape "$DEVICE_ID")" \
 		"$_online" \
 		"$KIDS_VERSION" \
-		"$(now_epoch)"
+		"$(json_escape "${DEVICE_MODEL:-unknown}")" \
+		"$(now_epoch)" \
+		"$(capabilities_json)"
 }
 
 status_publish() { # online(1|0)

@@ -29,7 +29,7 @@ npm run dev
 ADMIN_PGLITE_DATA_DIR=./.pglite npm run dev
 
 # ③ 测试（PGlite 真 schema + app.inject，无网络/无 EMQX）
-npm test                                # 100 tests
+npm test                                # 114 tests
 node ../tests/admin/contract-check.mjs  # 前后端静态契约检查（admin-web 存在时全量校验）
 
 # ④ 生产（真实 postgres；先执行 002 再 001）
@@ -131,6 +131,7 @@ node src/index.js
 psql ... -f postgres/init/002_schema.sql   # 现有 parents/devices/auth_failures/audit_log（bind-api）
 psql ... -f admin-api/sql/001_admin.sql    # 幂等：admins/orders/activation_codes/families_service/renewals/devices_admin_meta/alerts/admin_audit
 psql ... -f admin-api/sql/002_v15.sql      # V1.5 幂等：firmware/ota_jobs/content_banks/tickets/ticket_replies + admins.totp_enabled
+psql ... -f admin-api/sql/003_exam.sql     # V1.8 幂等：question_bank/exam_templates/exam_papers/exam_attempts/exam_events
 ```
 
 - `admin-api/sql/001_admin.sql` 全部 `CREATE TABLE/INDEX IF NOT EXISTS`，可重复执行。
@@ -176,6 +177,18 @@ DB 挂 503 degraded、登录 fail-closed 503）、404/x-request-id。
 
 静态检查：`node ../tests/admin/contract-check.mjs`（后端路由/表/索引、admin-web 端点一致性与页面路由/文案、
 安全基线、无硬编码密钥）。
+
+## V1.8 exam 扩展（docs/02 §6.5 / docs/16 §4.2）
+
+- `sql/003_exam.sql`（幂等）：`question_bank` / `exam_templates` / `exam_papers` / `exam_attempts` / `exam_events`；`exam_papers.answers_cipher`+`answers_key` 分离存储。
+- admin API：题库 CRUD/JSON+CSV 导入、模板 CRUD/发布/灰度/归档、试卷/记录查询、CSV 导出（剔除答案/密钥）；权限 `exam:read/exam:write`；写操作全审计。字段清单见 [`README-exam-api.md`](README-exam-api.md)。
+- 独立组卷/下发服务：`exam-api/`（3002 内网，设备 JWT，`answers_cipher`+`answers_key` 仅下发路由器；云端不判分/不解锁）。
+
+## T50b 扩展（docs/02 v1.8 §6.5 / docs/16 §4.3-4.7）
+
+- \`sql/004_telemetry.sql\`（telemetry_raw/hourly/daily/dlq、event_rules）与 \`sql/005_ota_appver.sql\`（command_jobs、ota_devices、app_versions、devices.secret_version、firmware/ota_jobs/alerts 增量），均幂等；admin-migrate 已扩 001→005。
+- admin API：遥测看板、事件列表/确认、命令列表/重试、OTA 执行器（执行/暂停/进度）、APP 版本 CRUD/发布/灰度/归档；权限 telemetry:read、events:read/manage、remote:execute、appver:read/write；写操作全审计。字段清单见 [\`README-t50b-api.md\`](README-t50b-api.md)。
+- ingest-worker/（MQTT svc:ingest 订阅、幂等/乱序/聚合、事件规则→alerts+推送、命令重试、OTA 进度）；bind-api 新增设备 token、家长事件/遥测/动作、APP 版本公开查询。详见 [\`README-t50b-api.md\`](README-t50b-api.md) 与 \`ingest-worker/README.md\`。
 
 ## V1.5 扩展（docs/15）
 

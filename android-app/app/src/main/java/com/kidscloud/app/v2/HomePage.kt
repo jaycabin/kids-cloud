@@ -1,7 +1,9 @@
 package com.kidscloud.app.v2
 
 import android.app.Activity
+import android.view.Gravity
 import android.view.View
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
@@ -62,12 +64,51 @@ object HomePage {
         titleCol.addView(V2.h1(ctx, "早上好，妈妈"))
         titleCol.addView(V2.caption(ctx, if (DemoV2Data.isDemoMode) "演示模式 · 示例数据" else "正式版 · 真实设备状态"))
         row.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(alertEntry(ctx, host))
+        row.addView(V2.space(ctx, 8f))
         if (!DemoV2Data.isDemoMode) {
-            val refresh = V2.chip(ctx, "刷新", false) { host.refreshRealDevices() }
+            val refresh = V2.chip(ctx, "刷新", false) {
+                host.refreshRealDevices()
+                host.refreshTelemetry()
+            }
             row.addView(refresh)
         }
         row.setPadding(0, V2.dp(ctx, 4f), 0, V2.dp(ctx, 12f))
         return row
+    }
+
+    /** 首页「告警」红点入口：未读数来自本地事件（MQTT usr/{uid}/events / 本地补齐）。 */
+    private fun alertEntry(ctx: Activity, host: MainActivity): View {
+        val wrap = FrameLayout(ctx)
+        val unread = AlertStore.unreadCount()
+        val label = if (unread > 0) "告警 " + unread else "告警"
+        val chip = V2.text(
+            ctx,
+            label,
+            13f,
+            V2.color(ctx, if (unread > 0) R.color.v2_danger else R.color.v2_text_2),
+            bold = unread > 0,
+        )
+        chip.setBackground(
+            V2.rounded(
+                ctx,
+                R.color.v2_surface,
+                999f,
+                strokeColorRes = if (unread > 0) R.color.v2_danger_soft else R.color.v2_border,
+            ),
+        )
+        chip.setPadding(V2.dp(ctx, 12f), V2.dp(ctx, 6f), V2.dp(ctx, 12f), V2.dp(ctx, 6f))
+        chip.isClickable = true
+        chip.setOnClickListener { host.openAlertCenter() }
+        wrap.addView(chip)
+        if (unread > 0) {
+            val dot = View(ctx).apply { setBackgroundColor(V2.color(ctx, R.color.v2_danger)) }
+            val size = V2.dp(ctx, 8f)
+            val lp = FrameLayout.LayoutParams(size, size)
+            lp.gravity = Gravity.TOP or Gravity.END
+            wrap.addView(dot, lp)
+        }
+        return wrap
     }
 
     private fun childSwitch(ctx: Activity, host: MainActivity): View {
@@ -201,11 +242,20 @@ object HomePage {
             ),
         )
         card.addView(top)
+        val summary = DemoV2Data.realSummary
+        val todayMinutes = if (summary != null) TelemetryRules.todayMinutes(summary, device.id) else 0
+        val usage = V2.caption(
+            ctx,
+            if (summary == null) "今日网络时长：加载中…（网络时长口径）"
+            else "今日网络时长 " + TelemetryRules.formatMinutes(todayMinutes) + " · 网络时长口径（非屏幕时间）",
+        )
+        usage.setPadding(0, V2.dp(ctx, 8f), 0, 0)
+        card.addView(usage)
         val hint = V2.caption(
             ctx,
-            "真实设备：状态来自 MQTT retained；断网/放行/答题会下发真实指令并等待回执（约 8s 超时）。",
+            "状态来自 MQTT retained；断网/放行/答题会下发真实指令并等待回执（约 8s 超时）。",
         )
-        hint.setPadding(0, V2.dp(ctx, 8f), 0, V2.dp(ctx, 8f))
+        hint.setPadding(0, V2.dp(ctx, 4f), 0, V2.dp(ctx, 8f))
         card.addView(hint)
         card.addView(quickActions(ctx, host, device.id, quizMode = false))
         return card

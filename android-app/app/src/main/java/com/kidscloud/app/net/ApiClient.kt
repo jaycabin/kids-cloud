@@ -2,6 +2,13 @@ package com.kidscloud.app.net
 
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.util.Logx
+import com.kidscloud.app.v2.AlertEvent
+import com.kidscloud.app.v2.AlertParser
+import com.kidscloud.app.v2.CloudActionRequest
+import com.kidscloud.app.v2.DeviceActionAck
+import com.kidscloud.app.v2.EventPage
+import com.kidscloud.app.v2.TelemetryParser
+import com.kidscloud.app.v2.TelemetrySummary
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
@@ -174,6 +181,79 @@ class ApiClient(
         if (!result.isSuccessful) throw toHttpException(result)
         Logx.i("unbind 成功（device=${Logx.maskId(deviceId)}，HTTP ${result.code}）")
         Unit
+    }
+
+    // ---------------- 统计 / 事件 / 云端动作（T50b 家长接口） ----------------
+
+    /** GET /api/telemetry/summary?days=（网络时长/流量聚合；days 1–30）。 */
+    suspend fun telemetrySummary(days: Int = 30): TelemetrySummary = io {
+        val safeDays = days.coerceIn(1, 30)
+        val result = callAndRead(newJsonRequest("GET", "/api/telemetry/summary?days=" + safeDays, null, authenticated = true))
+        if (!result.isSuccessful) throw toHttpException(result)
+        TelemetryParser.parseSummary(result.body.orEmpty())
+            ?: throw ApiException(ApiErrorKind.BAD_RESPONSE, result.code, null, "服务器响应缺少统计数据", requestId = result.requestIdHeader)
+    }
+
+    /** GET /api/events?since=ISO&limit=（离线/被杀期间事件补齐；默认 since 服务端 24h）。 */
+    suspend fun events(sinceIso: String?, limit: Int = 100): EventPage = io {
+        val safeLimit = limit.coerceIn(1, 200)
+        val path = buildString {
+            append("/api/events?limit=").append(safeLimit)
+            if (!sinceIso.isNullOrBlank()) {
+                append("&since=").append(java.net.URLEncoder.encode(sinceIso, "UTF-8"))
+            }
+        }
+        val result = callAndRead(newJsonRequest("GET", path, null, authenticated = true))
+        if (!result.isSuccessful) throw toHttpException(result)
+        val json = parseJsonObject(result.body)
+        val array = json.optJSONArray("events")
+        val events = ArrayList<AlertEvent>()
+        if (array != null) {
+            for (index in 0 until array.length()) {
+                val item = array.optJSONObject(index) ?: continue
+                AlertParser.parse(item.toString())?.let { events.add(it) }
+            }
+        }
+        EventPage(
+            events = events,
+            nextSince = json.optString("next_since").ifBlank { null },
+            hasMore = json.optBoolean("has_more", false),
+        )
+    }
+
+    /** POST /api/events/{event_id}/ack（家长本人确认已读；幂等；失败由调用方降级本地已读）。 */
+    suspend fun ackEvent(eventId: String) = io {
+        require(eventId.isNotBlank()) { "event_id 不能为空" }
+        val path = "/api/events/" + java.net.URLEncoder.encode(eventId, "UTF-8") + "/ack"
+        val result = callAndRead(newJsonRequest("POST", path, JSONObject(), authenticated = true))
+        if (!result.isSuccessful) throw toHttpException(result)
+        Unit
+    }
+
+    /** POST /api/device/actions（家长动作封装：app.block/app.allow/category.block/category.allow）。 */
+    suspend fun deviceAction(deviceId: String, request: CloudActionRequest, reason: String? = null): DeviceActionAck = io {
+        val params = JSONObject()
+        if (request.apps.isNotEmpty()) {
+            params.put("apps", org.json.JSONArray(request.apps))
+        }
+        if (request.categories.isNotEmpty()) {
+            params.put("categories", org.json.JSONArray(request.categories))
+        }
+        request.minutes?.let { params.put("minutes", it) }
+        val body = JSONObject()
+            .put("device_id", deviceId)
+            .put("action", request.action)
+            .put("params", params)
+        if (!reason.isNullOrBlank()) body.put("reason", reason)
+        val result = callAndRead(newJsonRequest("POST", "/api/device/actions", body, authenticated = true))
+        if (!result.isSuccessful) throw toHttpException(result)
+        val json = parseJsonObject(result.body)
+        DeviceActionAck(
+            ok = json.optBoolean("ok", true),
+            commandId = json.optString("command_id"),
+            status = json.optString("status", "sent"),
+            published = json.optBoolean("published", false),
+        )
     }
 
     // ---------------- 请求构造 ----------------

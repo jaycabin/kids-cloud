@@ -16,8 +16,10 @@
 LC_ALL=C
 export LC_ALL
 
-KIDS_VERSION="1.0.0"
+KIDS_VERSION="1.3.0"
 KIDS_PROTO_VERSION=1
+# v1.8 能力协商（docs/02 §3.2）：新固件统一上报；云端取交集下发
+KIDS_CAPABILITIES_DEFAULT="exam.v1 telemetry.v1 event.v1 app.block.v1 category.block.v1 ota.v1"
 
 : "${KIDS_RUN_DIR:=/run/kids-remote}"
 : "${KIDS_STATE_DIR:=/etc/kids-remote}"
@@ -32,7 +34,7 @@ KIDS_PROTO_VERSION=1
 : "${KIDS_DRY_RUN:=0}"
 
 # 本地策略用到的已知动作（动作分发只认这一组；config 的 cmd_whitelist 只能收窄）
-KIDS_KNOWN_ACTIONS="quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set"
+KIDS_KNOWN_ACTIONS="quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update"
 
 # 契约 §3.4：payload <=4096，params <=2048，ttl 默认 30，ts 偏差 >120s 丢弃
 KIDS_MAX_PAYLOAD=4096
@@ -409,6 +411,40 @@ auth_backoff_delay() { # 认证失败专用：抖动只加不减，避免触发 
 # ---------------------------------------------------------------------------
 # 执行互斥（契约 §3.6-6：同一时刻只跑一个动作，冲突回 1004 busy）
 # ---------------------------------------------------------------------------
+# v1.8：设备型号（镜像/内核可覆盖；UCI device_model 优先）
+detect_model() {
+	_m=''
+	[ -r /tmp/sysinfo/model ] && _m=$(head -n 1 /tmp/sysinfo/model 2>/dev/null)
+	[ -n "$_m" ] || _m=$(uname -m 2>/dev/null || printf 'unknown')
+	printf '%s' "$_m" | tr -c 'A-Za-z0-9._-' '_' | cut -c1-32
+}
+
+# capabilities 归一化：只保留白名单能力，去重，snake 顺序无关（上报用空格串）
+normalize_capabilities() {
+	_out=''
+	for _c in $1; do
+		case " $KIDS_CAPABILITIES_DEFAULT " in
+			*" $_c "*) : ;;
+			*) continue ;;
+		esac
+		case " $_out " in *" $_c "*) continue ;; esac
+		_out="${_out}${_out:+ }$_c"
+	done
+	printf '%s' "$_out"
+}
+
+# 空格能力列表 -> JSON 数组（顺序稳定）
+capabilities_json() {
+	printf '['
+	_first=1
+	for _c in ${CAPABILITIES:-$KIDS_CAPABILITIES_DEFAULT}; do
+		[ "$_first" = 1 ] || printf ','
+		_first=0
+		printf '"%s"' "$(json_escape "$_c")"
+	done
+	printf ']'
+}
+
 LOCK_DIR() { printf '%s/action.lock' "$KIDS_RUN_DIR"; }
 
 # 写锁元数据（started=epoch，pid=持有者）；长动作期间 pid 存活即不可被抢占
@@ -550,6 +586,51 @@ config_load() {
 		*) PAIR_ALLOW_WIFI_KEY=0 ;;
 	esac
 
+	# --- v1.8（T49a）：exam paper mode / CNA / walled garden / capabilities ---
+	# 注意：缺项时的默认值必须是 legacy 安全值（bank/15min/portal 关），
+	# 这样存量设备升级（conffiles 保留旧 config）不会被强制改变行为；
+	# 新出厂镜像由随包 config 显式写入 paper/30min/portal 开（A28/D15）。
+	DEVICE_MODEL=$(uci_get device_model '')
+	[ -n "$DEVICE_MODEL" ] || DEVICE_MODEL=$(detect_model)
+	case "$DEVICE_MODEL" in
+		'' | *[!A-Za-z0-9._-]*)
+			cfg_warn 'device_model invalid, fallback unknown'
+			DEVICE_MODEL='unknown'
+			;;
+	esac
+	[ "${#DEVICE_MODEL}" -le 32 ] || DEVICE_MODEL='unknown'
+	CAPABILITIES=$(uci_get capabilities "$KIDS_CAPABILITIES_DEFAULT")
+	CAPABILITIES=$(normalize_capabilities "$CAPABILITIES")
+	EXAM_MODE=$(uci_get exam_mode 'bank')
+	EXAM_QUESTION_COUNT=$(uci_get exam_question_count '10')
+	EXAM_TOTAL_SCORE=$(uci_get exam_total_score '100')
+	EXAM_PASS_SCORE=$(uci_get exam_pass_score '60')
+	EXAM_DURATION_SEC=$(uci_get exam_duration_sec '1800')
+	EXAM_UNLOCK_MINUTES=$(uci_get exam_unlock_minutes '30')
+	EXAM_COOLDOWN_MINUTES=$(uci_get exam_cooldown_minutes '10')
+	EXAM_MAX_ATTEMPTS_PER_DAY=$(uci_get exam_max_attempts_per_day '3')
+	PORTAL_MODE=$(uci_get portal_mode 'both')
+	WALLED_GARDEN_VERSION=$(uci_get walled_garden_version '0')
+	EXAM_CLOUD_ENABLED=$(uci_get exam_cloud_enabled '0')
+	EXAM_API_BASE=$(uci_get exam_api_base '')
+	TELEMETRY_ENABLED=$(uci_get telemetry_enabled '0')
+	TELEMETRY_INTERVAL=$(uci_get telemetry_interval '300')
+	TELEMETRY_DOMAINS=$(uci_get telemetry_domains '0')
+	TELEMETRY_HASH_DOMAINS=$(uci_get telemetry_hash_domains '1')
+	EVENT_ENABLED=$(uci_get event_enabled '0')
+	EVENT_NIGHT_START=$(uci_get event_night_start '22:00')
+	EVENT_NIGHT_END=$(uci_get event_night_end '06:00')
+	PARENT_MACS=$(uci_get parent_macs '')
+	APP_CATALOG_FILE=$(uci_get app_catalog_file '/etc/kids-remote/app-catalog.json')
+	KIDS_DNSMASQ_DIR=$(uci_get dnsmasq_dir '/etc/dnsmasq.d')
+	OTA_ENABLED=$(uci_get ota_enabled '0')
+	OTA_CHANNEL=$(uci_get ota_channel 'stable')
+	OTA_CHECK_INTERVAL=$(uci_get ota_check_interval '86400')
+	OTA_WINDOW_START=$(uci_get ota_window_start '03:00')
+	OTA_WINDOW_END=$(uci_get ota_window_end '05:00')
+	OTA_PUBKEY_FILE=$(uci_get ota_pubkey_file '/etc/kids-remote/ota.pub')
+	OTA_AUTO_INSTALL=$(uci_get ota_auto_install '0')
+
 	# --- 校验与收敛（非法输入一律 fail-safe，不执行动作、不拼命令） ---
 	if ! valid_host "$MQTT_HOST"; then
 		cfg_err "mqtt_host invalid or empty (need DNS/IP)"
@@ -673,6 +754,77 @@ config_load() {
 		QUIZ_CAPTIVE_IF='br-lan'
 	}
 
+	# exam/capabilities 校验（非法值回落 legacy 安全默认）
+	case "$EXAM_MODE" in
+		paper | bank) : ;;
+		*) cfg_warn 'exam_mode must be paper|bank, fallback bank'; EXAM_MODE='bank' ;;
+	esac
+	valid_uint_range "$EXAM_QUESTION_COUNT" 1 20 || {
+		cfg_warn 'exam_question_count invalid, fallback 10'
+		EXAM_QUESTION_COUNT=10
+	}
+	case "$EXAM_TOTAL_SCORE" in
+		100) : ;;
+		*) cfg_warn 'exam_total_score must be 100, fallback 100'; EXAM_TOTAL_SCORE=100 ;;
+	esac
+	valid_uint_range "$EXAM_PASS_SCORE" 1 100 || {
+		cfg_warn 'exam_pass_score invalid, fallback 60'
+		EXAM_PASS_SCORE=60
+	}
+	valid_uint_range "$EXAM_DURATION_SEC" 60 7200 || {
+		cfg_warn 'exam_duration_sec invalid, fallback 1800'
+		EXAM_DURATION_SEC=1800
+	}
+	valid_uint_range "$EXAM_UNLOCK_MINUTES" 1 "$MAX_UNLOCK_MINUTES" || {
+		cfg_warn 'exam_unlock_minutes invalid, fallback 30'
+		EXAM_UNLOCK_MINUTES=30
+		[ "$EXAM_UNLOCK_MINUTES" -gt "$MAX_UNLOCK_MINUTES" ] && EXAM_UNLOCK_MINUTES=$MAX_UNLOCK_MINUTES
+	}
+	valid_uint_range "$EXAM_COOLDOWN_MINUTES" 0 60 || {
+		cfg_warn 'exam_cooldown_minutes invalid, fallback 10'
+		EXAM_COOLDOWN_MINUTES=10
+	}
+	valid_uint_range "$EXAM_MAX_ATTEMPTS_PER_DAY" 1 20 || {
+		cfg_warn 'exam_max_attempts_per_day invalid, fallback 3'
+		EXAM_MAX_ATTEMPTS_PER_DAY=3
+	}
+	case "$PORTAL_MODE" in
+		cna | http302 | both) : ;;
+		*) cfg_warn 'portal_mode must be cna|http302|both, fallback both'; PORTAL_MODE='both' ;;
+	esac
+	valid_uint_range "$WALLED_GARDEN_VERSION" 0 65535 || {
+		cfg_warn 'walled_garden_version invalid, fallback 0'
+		WALLED_GARDEN_VERSION=0
+	}
+	case "$EXAM_CLOUD_ENABLED" in
+		0 | 1) : ;;
+		*) cfg_warn 'exam_cloud_enabled must be 0/1, fallback 0'; EXAM_CLOUD_ENABLED=0 ;;
+	esac
+	case "$EXAM_API_BASE" in
+		'') : ;;
+		http://* | https://*) : ;;
+		*) cfg_warn 'exam_api_base must be absolute http(s) URL, disabled'; EXAM_API_BASE='' ;;
+	esac
+	[ "${#EXAM_API_BASE}" -le 200 ] || {
+		cfg_warn 'exam_api_base too long, disabled'
+		EXAM_API_BASE=''
+	}
+
+	case "$TELEMETRY_ENABLED" in 0|1) : ;; *) cfg_warn 'telemetry_enabled invalid, fallback 0'; TELEMETRY_ENABLED=0 ;; esac
+	valid_uint_range "$TELEMETRY_INTERVAL" 30 3600 || { cfg_warn 'telemetry_interval invalid, fallback 300'; TELEMETRY_INTERVAL=300; }
+	case "$TELEMETRY_DOMAINS" in 0|1) : ;; *) TELEMETRY_DOMAINS=0 ;; esac
+	case "$TELEMETRY_HASH_DOMAINS" in 0|1) : ;; *) TELEMETRY_HASH_DOMAINS=1 ;; esac
+	case "$EVENT_ENABLED" in 0|1) : ;; *) cfg_warn 'event_enabled invalid, fallback 0'; EVENT_ENABLED=0 ;; esac
+	case "$EVENT_NIGHT_START" in [0-2][0-9]:[0-5][0-9]) : ;; *) EVENT_NIGHT_START='22:00' ;; esac
+	case "$EVENT_NIGHT_END" in [0-2][0-9]:[0-5][0-9]) : ;; *) EVENT_NIGHT_END='06:00' ;; esac
+	case "$OTA_ENABLED" in 0|1) : ;; *) cfg_warn 'ota_enabled invalid, fallback 0'; OTA_ENABLED=0 ;; esac
+	case "$OTA_CHANNEL" in stable|beta|canary) : ;; *) OTA_CHANNEL='stable' ;; esac
+	valid_uint_range "$OTA_CHECK_INTERVAL" 3600 604800 || OTA_CHECK_INTERVAL=86400
+	case "$OTA_WINDOW_START" in [0-2][0-9]:[0-5][0-9]) : ;; *) OTA_WINDOW_START='03:00' ;; esac
+	case "$OTA_WINDOW_END" in [0-2][0-9]:[0-5][0-9]) : ;; *) OTA_WINDOW_END='05:00' ;; esac
+	case "$OTA_AUTO_INSTALL" in 0|1) : ;; *) OTA_AUTO_INSTALL=0 ;; esac
+	case "$APP_CATALOG_FILE" in /*) : ;; *) APP_CATALOG_FILE='/etc/kids-remote/app-catalog.json' ;; esac
+
 	# 白名单只保留「已知动作」，防止配置层被注入任意命令名
 	_filtered=''
 	for _a in $CMD_WHITELIST; do
@@ -715,3 +867,5 @@ config_check() { # 连接前置条件；失败返回 1（fail-closed，不连接
 kids_topic_cmd() { printf 'kids/%s/cmd' "$DEVICE_ID"; }
 kids_topic_result() { printf 'kids/%s/cmd/result' "$DEVICE_ID"; }
 kids_topic_status() { printf 'kids/%s/status' "$DEVICE_ID"; }
+kids_topic_telemetry() { printf 'kids/%s/telemetry' "$DEVICE_ID"; }
+kids_topic_event() { printf 'kids/%s/event' "$DEVICE_ID"; }

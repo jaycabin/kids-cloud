@@ -101,6 +101,14 @@ export function registerMqttRoutes(app, deps) {
   // -------------------------------------------------------------------------
   // POST /mqtt/auth
   // -------------------------------------------------------------------------
+  /** 常数时间字符串比较（svc:ingest 密码；不引入新依赖）。 */
+  function safeEqual(a, b) {
+    if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+    let diff = 0;
+    for (let i = 0; i < a.length; i += 1) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+    return diff === 0;
+  }
+
   app.post('/mqtt/auth', async (request, reply) => {
     const startedAtMs = Date.now();
     const remoteAddress = assertAllowedSource(request);
@@ -131,6 +139,14 @@ export function registerMqttRoutes(app, deps) {
     };
 
     try {
+      // v1.8 内部 principal：svc:ingest（仅 ingest-worker 使用；常数时间比对，未配置则拒绝）
+      if (username === 'svc:ingest') {
+        const ok = Boolean(config.ingestMqttPassword) && typeof password === 'string' && safeEqual(password, config.ingestMqttPassword);
+        if (!ok) return deny('service_credentials_invalid', { principalType: 'service', principalId: 'svc:ingest' });
+        request.log.info({ event: 'mqtt.auth', result: 'allow', principal_type: 'service', principal_id: 'svc:ingest', clientid, remote_address: remoteAddress }, 'service mqtt auth allow');
+        return reply.code(200).send(serializeAuthResponse({ result: 'allow' }));
+      }
+
       const resolution = resolveUsername(username);
       if (!resolution.ok) return deny(resolution.reason);
       if (typeof password !== 'string' || password.length === 0) return deny('missing_credentials');
@@ -316,6 +332,16 @@ export function registerMqttRoutes(app, deps) {
     };
 
     try {
+      // v1.8 内部 principal：svc:ingest 只能 sub kids/<id>/(telemetry|event|status|cmd/result)，禁止 pub（A31）
+      if (username === 'svc:ingest') {
+        // 允许精确主题或单个 `kids/+` 通配（仅内部 worker 订阅 4 类；禁止其它通配/#）
+        const allowedSubscribe = action === 'subscribe' && /^kids\/(?:[A-Za-z0-9_-]{3,64}|\+)\/(telemetry|event|status|cmd\/result)$/.test(String(topic));
+        if (action === 'publish') return deny('service_cannot_publish');
+        if (!allowedSubscribe) return deny('service_topic_not_allowed');
+        request.log.debug({ event: 'mqtt.acl', result: 'allow', principal_type: 'service', principal_id: 'svc:ingest', action, topic }, 'service acl allow');
+        return reply.code(200).send(serializeAclResponse({ result: 'allow' }));
+      }
+
       // 第 2–4 条：action / 反通配 / 主题精确格式，纯函数预检（不查库，降低攻击成本）
       const precheck = precheckAclRequest({ action, topic });
       if (!precheck.ok) return deny(precheck.reason);
@@ -348,8 +374,8 @@ export function registerMqttRoutes(app, deps) {
       }
       if (!principal) return deny('unknown_principal');
 
-      // 第 6 条：parent 需 owner 或 device_members 记录（MVP 后者为空）
-      if (principal.type === 'parent') {
+      // 第 6 条：parent 需 owner 或 device_members 记录（MVP 后者为空）；usr/*/events 不需要设备归属查询
+      if (principal.type === 'parent' && precheck.topic.kind !== 'usr_events') {
         const { rows } = await db.query(
           `SELECT p.status,
                   EXISTS (SELECT 1 FROM devices d WHERE d.device_id = $2 AND d.owner_user = p.user_id) AS is_owner,
@@ -382,6 +408,7 @@ export function registerMqttRoutes(app, deps) {
         action: precheck.action,
         kind: precheck.topic.kind,
         topicDeviceId: precheck.topic.deviceId,
+        topicUserId: precheck.topic.userId,
         principal,
         retain,
       });

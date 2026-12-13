@@ -1,0 +1,19 @@
+#!/bin/sh
+# 测试用 nslookup：返回 MOCK_NSLOOKUP_IP（可逗号分隔多个）；记录查询。
+name=''
+for a in "$@"; do case "$a" in -*) : ;; *) name=$a ;; esac; done
+[ -n "${MOCK_NSLOOKUP_LOG:-}" ] && printf '%s\n' "$name" >>"$MOCK_NSLOOKUP_LOG"
+[ -n "${MOCK_NSLOOKUP_FAIL:-}" ] && exit 1
+ips=${MOCK_NSLOOKUP_IP:-203.0.113.77}
+(
+  printf 'Server:\t\t192.0.2.1\n'
+  printf 'Address:\t192.0.2.1#53\n\n'
+  printf 'Name:\t%s\nAddress: %s\n' "$name" "$(printf '%s' "$ips" | cut -d, -f1)"
+  n=$(printf '%s' "$ips" | awk -F, '{print NF}')
+  i=2
+  while [ "$i" -le "$n" ]; do
+    printf 'Name:\t%s\nAddress: %s\n' "$name" "$(printf '%s' "$ips" | cut -d, -f"$i")"
+    i=$((i + 1))
+  done
+)
+exit 0

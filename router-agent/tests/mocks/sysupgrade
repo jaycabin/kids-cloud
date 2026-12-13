@@ -1,0 +1,11 @@
+#!/bin/sh
+# 测试用 sysupgrade：记录调用与镜像 sha256，不重启。
+[ -n "${MOCK_OTA_LOG:-}" ] && {
+  printf 'sysupgrade-argv:' >>"$MOCK_OTA_LOG"
+  for a in "$@"; do printf ' [%s]' "$a" >>"$MOCK_OTA_LOG"; done
+  printf '\n' >>"$MOCK_OTA_LOG"
+  for a in "$@"; do
+    [ -f "$a" ] && sha256sum "$a" >>"$MOCK_OTA_LOG" 2>/dev/null
+  done
+}
+exit "${MOCK_SYSUPGRADE_RC:-0}"

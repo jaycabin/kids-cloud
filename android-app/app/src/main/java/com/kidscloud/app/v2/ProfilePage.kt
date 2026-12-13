@@ -4,6 +4,7 @@ import android.app.Activity
 import android.view.View
 import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
+import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
 
 /**
@@ -29,6 +30,7 @@ object ProfilePage {
         root.addView(V2.titleRow(ctx, "我的", "张家 · 演示家庭"))
         root.addView(familyCard(ctx))
         root.addView(childrenCard(ctx))
+        root.addView(alertsCard(ctx, host))
         root.addView(entriesCard(ctx, host))
         root.addView(settingsCard(ctx))
         root.addView(demoNoteCard(ctx))
@@ -57,6 +59,7 @@ object ProfilePage {
             V2.toast(ctx, "隐私说明：仅统计网络时长/应用/时段，不采集内容")
         })
         root.addView(entries)
+        root.addView(alertsCard(ctx, host))
         root.addView(sampleCard(ctx, host))
         return page
     }
@@ -113,6 +116,27 @@ object ProfilePage {
         row.isClickable = true
         row.setOnClickListener { onClick() }
         return row
+    }
+
+    /** 告警中心 / 通知设置 / 检查更新（正式版与 demo 均显示；demo 内对应页面显示演示说明）。 */
+    private fun alertsCard(ctx: Activity, host: MainActivity): View {
+        val card = V2.card(ctx)
+        card.addView(realEntryRow(ctx, "告警中心", "夜间连接 / 进入门户 / 答题 / 离线 · 未读 " + AlertStore.unreadCount() + " 条") {
+            host.openAlertCenter()
+        })
+        card.addView(V2.divider(ctx))
+        card.addView(realEntryRow(ctx, "通知设置", "通知权限 · 免打扰 · 告警类型") {
+            host.openNotificationSettings()
+        })
+        card.addView(V2.divider(ctx))
+        card.addView(
+            realEntryRow(
+                ctx,
+                "检查更新",
+                if (BuildConfig.UPGRADE_ENABLED) "当前 " + BuildConfig.VERSION_NAME + " · 检查新版本" else "当前构建不检查升级（仅 release 正式版）",
+            ) { host.checkUpdateManually() },
+        )
+        return card
     }
 
     private fun sampleCard(ctx: Activity, host: MainActivity): View {

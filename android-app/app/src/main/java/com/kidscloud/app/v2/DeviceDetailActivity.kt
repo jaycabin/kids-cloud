@@ -5,7 +5,11 @@ import android.content.Intent
 import android.os.Bundle
 import android.view.View
 import android.widget.LinearLayout
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.widget.SwitchCompat
+import android.text.InputType
+import android.widget.EditText
+import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
@@ -80,7 +84,7 @@ class DeviceDetailActivity : DemoBaseActivity() {
         content.addView(tabRow())
         when (tabIndex) {
             0 -> if (device != null) statusTab(content, device) else realStatusTab(content, real!!)
-            1 -> if (device != null) appsTab(content) else realEmptyTab(content, "应用管控")
+            1 -> if (device != null) appsTab(content) else realAppsTab(content, real!!)
             2 -> if (device != null) timeTab(content) else realEmptyTab(content, "上网时段")
             3 -> if (device != null) recordsTab(content) else realRecordsTab(content)
             else -> if (device != null) quizTab(content) else realEmptyTab(content, "答题数据")
@@ -184,7 +188,16 @@ class DeviceDetailActivity : DemoBaseActivity() {
     private fun realStatusTab(content: LinearLayout, device: DemoV2Data.RealDevice) {
         val card = V2.card(this)
         card.addView(V2.h2(this, "当前状态"))
+        val summary = DemoV2Data.realSummary
+        val todayMinutes = if (summary != null) TelemetryRules.todayMinutes(summary, device.id) else 0
         card.addView(V2.body(this, "在线状态：" + device.statusLabel + "（来自 MQTT retained status）"))
+        card.addView(
+            V2.caption(
+                this,
+                if (summary == null) "今日网络时长：加载中…（网络时长口径）"
+                else "今日网络时长 " + TelemetryRules.formatMinutes(todayMinutes) + "（网络时长口径）",
+            ),
+        )
         card.addView(
             V2.caption(this, "远程指令走 MQTT（QoS1，8s 内按 id 配对回执）；设备离线时将提示并保留重试。"),
         )
@@ -212,6 +225,115 @@ class DeviceDetailActivity : DemoBaseActivity() {
             }
         }
         content.addView(card)
+    }
+
+    /** 正式版应用管控：按类别 app/category 阻断走 POST /api/device/actions（云端 command_jobs + MQTT）。 */
+    private fun realAppsTab(content: LinearLayout, device: DemoV2Data.RealDevice) {
+        content.addView(
+            V2.softCard(this, R.color.v2_info_soft).apply {
+                addView(V2.text(this@DeviceDetailActivity, "云端动作", 15f, V2.color(this@DeviceDetailActivity, R.color.v2_brand_dark), bold = true))
+                addView(
+                    V2.caption(
+                        this@DeviceDetailActivity,
+                        "阻断/放行经 POST /api/device/actions 下发（app.block/app.allow/category.block/category.allow），" +
+                            "云端 command_jobs 排队 + MQTT 执行；页面提示为云端受理状态，精确回执见「记录」。",
+                    ),
+                )
+            },
+        )
+        val categoryCard = V2.card(this)
+        categoryCard.addView(V2.h2(this, "按类别"))
+        categoryCard.addView(V2.caption(this, "类别来自路由器域名级识别（game/video/social/study/other）"))
+        CloudActionCatalog.CATEGORIES.forEach { key ->
+            val row = V2.row(this)
+            row.setPadding(0, V2.dp(this, 8f), 0, V2.dp(this, 8f))
+            row.addView(
+                V2.text(this, TelemetryRules.categoryName(key), 15f, V2.color(this, R.color.v2_text_1), bold = true),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            val block = V2.btn(this, "阻断30分", V2.BtnStyle.DANGER)
+            block.layoutParams = LinearLayout.LayoutParams(V2.dp(this, 92f), V2.dp(this, 40f))
+            block.setOnClickListener { confirmCloudAction(device.id, CloudActionCatalog.categoryBlock(listOf(key), 30)) }
+            row.addView(block)
+            row.addView(V2.space(this, 8f))
+            val allow = V2.btn(this, "放行", V2.BtnStyle.SOFT)
+            allow.layoutParams = LinearLayout.LayoutParams(V2.dp(this, 64f), V2.dp(this, 40f))
+            allow.setOnClickListener { confirmCloudAction(device.id, CloudActionCatalog.categoryAllow(listOf(key), 30)) }
+            row.addView(allow)
+            categoryCard.addView(row)
+        }
+        content.addView(categoryCard)
+
+        val appCard = V2.card(this)
+        appCard.addView(V2.h2(this, "按应用"))
+        appCard.addView(
+            V2.caption(
+                this,
+                "当前设备遥测未提供应用 key 明细（T50b summary 仅时长/设备）；可用下方输入应用 key 走 app.block/app.allow，" +
+                    "或等待应用明细接口接入后显示列表。",
+            ),
+        )
+        val appInput = V2.btn(this, "输入应用 key 阻断 30 分钟", V2.BtnStyle.OUTLINE)
+        appInput.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 44f))
+        appInput.setOnClickListener { showAppKeyDialog(device.id) }
+        appCard.addView(appInput)
+        content.addView(appCard)
+    }
+
+    /** 二次确认后调用云端 action；展示云端受理/排队/失败（错误可操作）。 */
+    private fun confirmCloudAction(deviceId: String, request: CloudActionRequest) {
+        val error = CloudActionCatalog.validate(request)
+        if (error != null) {
+            V2.toast(this, error)
+            return
+        }
+        AlertDialog.Builder(this)
+            .setTitle(if (request.action.contains("block")) "确认阻断" else "确认放行")
+            .setMessage(CloudActionCatalog.describe(request) + "？\n\n将经云端 /api/device/actions 下发到设备，可能需数秒生效。")
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确认") { _, _ -> runCloudAction(deviceId, request) }
+            .show()
+    }
+
+    private fun runCloudAction(deviceId: String, request: CloudActionRequest) {
+        lifecycleScope.launch {
+            V2.toast(this@DeviceDetailActivity, "正在提交云端动作…")
+            try {
+                val ack = V2RealRepository.deviceAction(deviceId, request)
+                val text = CloudActionCatalog.describe(request) + " · 云端已受理（" + ack.status + "）" +
+                    if (ack.published) "，已发布 MQTT" else "，等待设备上线重试"
+                DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, true))
+                V2.toast(this@DeviceDetailActivity, text)
+                render()
+            } catch (e: Exception) {
+                val message = "云端动作失败：" + (e.message ?: "网络异常") + "；请检查网络/服务器设置后重试"
+                DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", message, false))
+                V2.toast(this@DeviceDetailActivity, message)
+                render()
+            }
+        }
+    }
+
+    private fun showAppKeyDialog(deviceId: String) {
+        val input = EditText(this).apply {
+            hint = "应用 key（如 com.tencent.mm，逗号分隔 ≤20 个）"
+            inputType = InputType.TYPE_CLASS_TEXT
+            setPadding(V2.dp(this@DeviceDetailActivity, 16f), V2.dp(this@DeviceDetailActivity, 8f), V2.dp(this@DeviceDetailActivity, 16f), V2.dp(this@DeviceDetailActivity, 8f))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("按应用阻断 30 分钟")
+            .setMessage("应用 key 由服务端应用库定义；多个用英文逗号分隔。")
+            .setView(input)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("提交") { _, _ ->
+                val keys = input.text?.toString().orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
+                if (keys.isEmpty()) {
+                    V2.toast(this, "请输入至少一个应用 key")
+                } else {
+                    confirmCloudAction(deviceId, CloudActionCatalog.appBlock(keys, 30))
+                }
+            }
+            .show()
     }
 
     private fun realEmptyTab(content: LinearLayout, feature: String) {

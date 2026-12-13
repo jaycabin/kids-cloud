@@ -11,6 +11,9 @@ import com.kidscloud.app.command.CommandBuilder
 import com.kidscloud.app.command.CommandPayload
 import com.kidscloud.app.command.CommandResult
 import com.kidscloud.app.util.Logx
+import com.kidscloud.app.v2.AlertNotifications
+import com.kidscloud.app.v2.AlertParser
+import com.kidscloud.app.v2.AlertStore
 import com.kidscloud.app.v2.ServerSettings
 import com.kidscloud.app.util.Validators
 import kotlinx.coroutines.CancellationException
@@ -520,42 +523,57 @@ object MqttManager {
         }
     }
 
-    /** 只订阅两条精确主题（按设备）；任何异常由连接循环分类处理。 */
+    /** 订阅设备精确主题（status/cmd/result）；事件主题 usr/{uid}/events 单独 best-effort，失败不影响设备控制。 */
     private fun subscribeExactTopics(mqttClient: MqttAsyncClient, gen: Int) {
         val deviceIds = synchronized(lock) { observeDevices.toList() }
-        if (deviceIds.isEmpty()) {
-            Logx.i("暂无设备，跳过订阅（设备列表加载后自动订阅）")
-            return
-        }
-        // 只有 TopicBuilder 能生成 kids 主题；这里不出现任何通配符。
-        val topics = deviceIds.flatMap { TopicBuilder.subscribedTopics(it) }.toTypedArray()
-        val qosArray = IntArray(topics.size) { 1 }
-
-        try {
-            mqttClient.subscribe(topics, qosArray).waitForCompletion(SUBSCRIBE_TIMEOUT_MS)
-        } catch (e: MqttException) {
-            val reason = e.reasonCode
-            // Paho 的 REASON_CODE_* 是 short，reasonCode 是 int：Kotlin 不允许 Int==Short，需显式转换
-            val denied = reason == MqttException.REASON_CODE_FAILED_AUTHENTICATION.toInt() ||
-                reason == MqttException.REASON_CODE_NOT_AUTHORIZED.toInt() ||
-                reason == MqttException.REASON_CODE_SUBSCRIBE_FAILED.toInt()
-            if (denied) {
-                throw MqttAclException(
-                    "订阅被服务器拒绝（reason=$reason）：设备可能已解绑或登录状态失效",
-                    e,
-                )
+        if (deviceIds.isNotEmpty()) {
+            // 只有 TopicBuilder 能生成 kids 主题；这里不出现任何通配符。
+            val topics = deviceIds.flatMap { TopicBuilder.subscribedTopics(it) }.toTypedArray()
+            val qosArray = IntArray(topics.size) { 1 }
+            try {
+                mqttClient.subscribe(topics, qosArray).waitForCompletion(SUBSCRIBE_TIMEOUT_MS)
+            } catch (e: MqttException) {
+                val reason = e.reasonCode
+                // Paho 的 REASON_CODE_* 是 short，reasonCode 是 int：Kotlin 不允许 Int==Short，需显式转换
+                val denied = reason == MqttException.REASON_CODE_FAILED_AUTHENTICATION.toInt() ||
+                    reason == MqttException.REASON_CODE_NOT_AUTHORIZED.toInt() ||
+                    reason == MqttException.REASON_CODE_SUBSCRIBE_FAILED.toInt()
+                if (denied) {
+                    throw MqttAclException(
+                        "订阅被服务器拒绝（reason=$reason）：设备可能已解绑或登录状态失效",
+                        e,
+                    )
+                }
+                throw e
             }
-            throw e
-        }
 
-        synchronized(lock) {
-            if (gen != generation) return
-            subscribedDevices.clear()
-            subscribedDevices.addAll(deviceIds)
-            subscribeSucceededThisConnection = true
-            quickLossCount = 0
+            synchronized(lock) {
+                if (gen != generation) return
+                subscribedDevices.clear()
+                subscribedDevices.addAll(deviceIds)
+                subscribeSucceededThisConnection = true
+                quickLossCount = 0
+            }
+            Logx.i("已订阅 ${topics.size} 条设备精确主题（status + cmd/result；无通配符）")
+        } else {
+            Logx.i("暂无设备，跳过设备主题订阅（设备列表加载后自动订阅）")
         }
-        Logx.i("已订阅 ${topics.size} 条精确主题（status + cmd/result；无通配符）")
+        subscribeUserEventsQuietly(mqttClient)
+    }
+
+    /**
+     * 订阅云→APP 事件推送主题 usr/{uid}/events（契约 v1.8 §3.1）。
+     * 旧服务端/ACL 未支持时可能订阅失败：仅记日志，不影响设备控制连接与重连。
+     */
+    private fun subscribeUserEventsQuietly(mqttClient: MqttAsyncClient) {
+        val uid = userId ?: return
+        try {
+            val topic = TopicBuilder.userEventsTopic(uid)
+            mqttClient.subscribe(arrayOf(topic), intArrayOf(1)).waitForCompletion(SUBSCRIBE_TIMEOUT_MS)
+            Logx.i("已订阅事件推送主题（usr/{uid}/events）")
+        } catch (e: Exception) {
+            Logx.w("事件推送主题订阅失败（旧服务端/ACL 未支持时忽略）", e)
+        }
     }
 
     private fun unsubscribeQuietly(mqttClient: MqttAsyncClient, removedDeviceIds: Set<String>) {
@@ -608,20 +626,44 @@ object MqttManager {
 
     private fun handleMessage(gen: Int, topic: String?, message: MqttMessage?) {
         if (!isCurrent(gen) || topic == null || message == null) return
-        val parsed = TopicBuilder.parse(topic)
-        if (parsed == null) {
-            Logx.w("收到非契约主题的消息，丢弃（topic 前缀=${topic.take(5)}…）")
-            return
-        }
         val payload = try {
             String(message.payload, Charsets.UTF_8)
         } catch (_: Exception) {
+            return
+        }
+        val eventUserId = TopicBuilder.parseUserEvent(topic)
+        if (eventUserId != null) {
+            handleUserEvent(eventUserId, payload)
+            return
+        }
+        val parsed = TopicBuilder.parse(topic)
+        if (parsed == null) {
+            Logx.w("收到非契约主题的消息，丢弃（topic 前缀=${topic.take(5)}…）")
             return
         }
         when (parsed.kind) {
             DeviceTopicKind.STATUS -> handleStatus(parsed.deviceId, payload)
             DeviceTopicKind.CMD_RESULT -> handleCommandResult(parsed.deviceId, payload)
             DeviceTopicKind.CMD -> Logx.w("APP 不应收到 cmd 主题，忽略")
+        }
+    }
+
+    /** 云事件推送（usr/{uid}/events）：解析→本地去重入库→按权限/免打扰决定是否系统通知；不打印 payload。 */
+    private fun handleUserEvent(userId: String, payload: String) {
+        if (userId != this.userId) {
+            Logx.w("忽略非本人 usr 事件主题")
+            return
+        }
+        val event = AlertParser.parse(payload)
+        if (event == null) {
+            Logx.w("usr events payload 非法，丢弃")
+            return
+        }
+        val context = appContext ?: return
+        AlertStore.init(context)
+        if (AlertStore.add(event)) {
+            AlertNotifications.show(context, event)
+            Logx.i("收到事件：type=${event.type} severity=${event.severity}（已入库）")
         }
     }
 

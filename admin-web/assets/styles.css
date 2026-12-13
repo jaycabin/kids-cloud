@@ -1190,3 +1190,136 @@ details.details[open] > summary { margin-bottom: 6px; }
   .secret-box { flex-direction: column; align-items: stretch; }
   .content-tabs { flex-direction: column; align-items: stretch; }
 }
+
+/* ==========================================================================
+   V1.8 考试模块（docs/02 §6.5）：题库/试卷模板/考试记录
+   ========================================================================== */
+
+/* 紧凑筛选输入（题库/模板/记录工具条） */
+.filter-input { width: 150px; min-width: 120px; flex: none; }
+.filter-input[type="datetime-local"] { width: 186px; }
+@media (max-width: 1180px) {
+  .filter-input { width: 132px; }
+  .filter-input[type="datetime-local"] { width: 170px; }
+}
+
+/* 试卷详情题目列表 */
+.question-list { display: flex; flex-direction: column; gap: 12px; }
+.question-item {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  background: #FBFCFD;
+}
+.question-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.question-head .q-index {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--brand-soft);
+  color: var(--brand-dark);
+  font-size: 11px;
+  font-weight: 700;
+  flex: none;
+}
+.question-stem {
+  font-size: 13.5px;
+  line-height: 1.65;
+  color: var(--t1);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.question-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 6px 14px;
+  margin-top: 8px;
+}
+.question-option {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 13px;
+  color: var(--t2);
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+.question-option .option-letter {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--brand-dark);
+  font-weight: 700;
+  flex: none;
+}
+
+/* 记录页 Tabs 与工具条 */
+.content-tabs .spacer { flex: 1; }
+
+/* ==========================================================================
+   T50b 云运营（README-t50b-api.md）：遥测图表 / 事件级别 / 命令 / OTA / APP 版本
+   ========================================================================== */
+
+/* 遥测趋势（内联 SVG，无图表库） */
+.telemetry-chart { width: 100%; }
+.telemetry-chart svg { display: block; width: 100%; height: auto; min-height: 180px; }
+.chart-grid { stroke: #E9EDF1; stroke-width: 1; stroke-dasharray: 3 4; }
+.chart-line { fill: none; stroke: var(--brand); stroke-width: 2.2; stroke-linejoin: round; stroke-linecap: round; }
+.chart-area { fill: var(--brand-soft); opacity: 0.55; }
+.chart-dot { fill: var(--brand-dark); stroke: #fff; stroke-width: 1.4; }
+.chart-label { fill: var(--t3); font-size: 10px; font-family: var(--mono); }
+.chart-summary {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  flex-wrap: wrap;
+  padding: 8px 4px 0;
+  font-size: 12px;
+  color: var(--t2);
+}
+.chart-summary b { color: var(--t1); font-weight: 600; }
+
+/* 标签/芯片（遥测 Top 应用/类别） */
+.chip-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #F7F9FB;
+  font-size: 12px;
+  color: var(--t2);
+  font-family: var(--mono);
+}
+
+/* 事件未确认/OTA 失败行强调 */
+.row-danger { background: #FEF2F2 !important; }
+.danger-text { color: var(--danger); }
+.cell-muted .danger-text, .danger-text { color: var(--danger); }
+
+/* 紧凑工具条内的标签宽度 */
+.content-tabs .seg { flex: none; }
+
+/* OTA 创建任务：目标设备数预览 */
+.ota-target-preview {
+  margin-top: 12px;
+  padding: 9px 12px;
+  border-radius: var(--radius-xs);
+  background: var(--brand-soft);
+  border: 1px dashed #BFE8D5;
+  color: var(--brand-dark);
+  font-size: 12px;
+  line-height: 1.5;
+}

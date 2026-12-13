@@ -2,7 +2,7 @@
 
 > 依据：[`docs/02-contracts.md`](../docs/02-contracts.md) §2/§3/§9/§10、[`docs/06-端侧对接与联调.md`](../docs/06-端侧对接与联调.md) §2.1/§3、[`docs/01-架构与数据流.md`](../docs/01-架构与数据流.md)。
 > 目标平台：OpenWrt 23.05（契约 D10），procd + UCI，纯 POSIX shell（busybox ash）。
-> 状态：**v1.2.5（T39 整合朋友分支：年级同步/本地 APP API/题库银行/镜像构建；保留 T23/T29/T33 加固）· 单元测试 96/96 · 真 broker 端到端 36/36 · .ipk 结构校验 102/102 · 生命周期模拟 71/71**；
+> 状态：**v1.3.0（T49a+T49b：v1.8 CNA 门户/100 分卷本地权威判分 + 遥测/事件 + 应用/类别/域名阻断 + OTA 客户端；保留 T23/T29/T33/T39 加固）· 单元测试 125/125 · 真 broker 端到端 36/36 · .ipk 结构校验 116/116 · 生命周期模拟 83/83**；
 > **未在真机 / OpenWrt SDK 上构建安装验证**（见 §14.1 / §15.10）。
 
 ## 1. 业务目标与职责边界（「答题上网」）
@@ -40,11 +40,18 @@ router-agent/
 │   ├── usr/share/kids-remote/questions.default.json  # 随包默认题库参考副本（运行期比对，0644）
 │   ├── etc/uci-defaults/95-kids-quiz-portal  # 幂等：quiz.key 随机生成/题库 600/目录权限
 │   ├── etc/uci-defaults/96-kids-remote-provision  # 首启：device_id/题库门禁模式/配对密钥(pair_key)
+│   ├── etc/uci-defaults/97-kids-remote-migrate-v18  # v1.8 显式迁移（migrate_v18=1：paper/30min/portal 开）
 │   ├── etc/init.d/kids-remote            # procd 服务（agent + watchdog + 可选 portal）
 │   └── usr/
 │       ├── lib/kids-remote/
 │       │   ├── lib.sh                    # 常量/校验原语/日志/时钟/退避/锁/UCI 加载
 │       │   ├── quiz.sh                   # 本地答题页逻辑（HMAC 令牌/判题/限速/年级题库/受限参数）
+│       │   ├── exam.sh                   # v1.8 100 分卷：设备 JWT 拉卷/缓存/本地判分/上报
+│       │   ├── telemetry.sh              # v1.8 遥测：5min 聚合/seq/spool 补传/隐私最小化
+│       │   ├── event.sh                  # v1.8 事件：envelope/24h 去重/夜间判定/spool
+│       │   ├── block.sh                  # v1.8 应用/类别/域名阻断：库→nft set+dnsmasq 原子替换
+│       │   ├── ota.sh                    # v1.8 OTA：签名 manifest/sha256/机型/防降级/窗口/进度事件
+│       │   ├── gcm-ghash -> ../../share/kids-remote/gcm-ghash.awk  # AES-GCM tag 校验（awk GHASH）
 │       │   ├── mqtt.sh                   # mosquitto_sub/pub 封装（TLS/will/QoS1）
 │       │   ├── lwt.sh                    # MQTT LWT payload 与 will 支持自检
 │       │   ├── validate.sh               # payload 校验 + 动作白名单 + id 去重
@@ -63,12 +70,18 @@ router-agent/
 │           │   └── allowed.nft           # 放行态模板
 │           ├── cgi-bin/quiz              # 真实 CGI（docroot 外；source quiz.sh）
 │           ├── cgi-bin/api               # 本地 APP API（配对/status/指令；Bearer 鉴权）
+│           ├── cgi-bin/exam              # v1.8 100 分卷 CGI（config/paper/submit；不含答案）
 │           └── www/                       # 答题页静态资源（独立 uhttpd 的 docroot）
 │               ├── index.html            # 中文答题页（移动端 viewport + CSP self-only）
 │               ├── app.js                # 取题/提交（textContent 渲染，无答案数据）
 │               ├── style.css             # 移动端优先样式（无外链）
 │               ├── cgi-bin/quiz          # uhttpd CGI 包装：固定 exec 到真实 CGI
-│               └── cgi-bin/api           # uhttpd CGI 包装：固定 exec 到真实 API
+│               ├── cgi-bin/api           # uhttpd CGI 包装：固定 exec 到真实 API
+│               ├── cgi-bin/exam          # uhttpd CGI 包装：固定 exec 到 exam CGI
+│               ├── hotspot-detect.html   # CNA: iOS/macOS 探测（非 Success → 弹门户）
+│               ├── generate_204          # CNA: Android 探测（200 HTML → 弹门户）
+│               ├── connecttest.txt/ncsi.txt  # CNA: Windows 探测（非 Connect Test → 弹门户）
+│               └── library/test/success.html # CNA: iOS success 路径
 ├── tools/                                # 无 OpenWrt SDK 的打包/校验/生命周期/题库工具（不随包安装）
 │   ├── build-ipk.mjs                     # 生成 ar + control.tar.gz + data.tar.gz → dist/
 │   ├── verify-ipk.mjs                    # 解析校验 ar/tar/control/权限/内容/安全扫描
@@ -85,7 +98,7 @@ router-agent/
 ├── dist/                                 # 构建产物（gitignore，不入库）
 ├── .gitignore                            # 忽略 .sim-rootfs-*/ 等本地模拟临时目录
 └── tests/
-    ├── run-tests.sh                      # 纯 bash 单元/集成测试入口（96 个用例）
+    ├── run-tests.sh                      # 纯 bash 单元/集成测试入口（125 个用例）
     ├── portal-tests.sh                   # M4b 答题页/题库/限速/captive 用例（被 run-tests source）
     ├── feature-tests.sh                  # T39 功能：年级同步/年级题库/本地 API 安全/镜像静态
     ├── tool-tests.sh                     # .ipk 生命周期模拟 + 题库导入工具用例
@@ -191,6 +204,24 @@ ssh root@192.168.1.1 'chown root:root /etc/kids-remote/client-ca.crt && chmod 60
 | `quiz_bank_customized` | `0` | P1-1：管理员确认已替换自建题库；=1 且题库内容 ≠ 默认才允许放行 |
 | `quiz_allow_default_bank` | `0` | 仅演示：允许随包默认题库（正式部署必须 0） |
 | `quiz_default_questions_file` | `/usr/share/kids-remote/questions.default.json` | 随包默认题库参考副本（用于运行期比对） |
+| `exam_mode` | `paper`（新镜像）/`bank`（缺项兼容） | v1.8 100 分卷模式；存量缺项回落 bank/15min |
+| `exam_question_count` / `exam_total_score` / `exam_pass_score` | `10` / `100` / `60` | 10 题×10 分，≥60 通过 |
+| `exam_duration_sec` | `1800` | 答题时长 30min（路由器裁决） |
+| `exam_unlock_minutes` | `30` | 通过后放行 30min（`quiz.unlock source=portal`） |
+| `exam_cooldown_minutes` / `exam_max_attempts_per_day` | `10` / `3` | 未过冷却 10min、每日 3 次 |
+| `portal_mode` | `both` | CNA 探测（cna）/tcp-80 redirect（http302）/both |
+| `walled_garden_version` | `1` | 认证前放行清单版本（nft 渲染原子替换） |
+| `exam_cloud_enabled` / `exam_api_base` | `1` / 空 | 设备 JWT 拉卷；空/断网走缓存或本地题库回退 |
+| `migrate_v18` | `0` | 存量设备显式迁移开关（uci-defaults 97） |
+| `device_model` | 自动探测 | status.model 上报（UCI 可覆盖） |
+| `telemetry_enabled` / `telemetry_interval` | 新镜像 `1`/`300` | 遥测聚合开关/周期（30–3600s）；缺项默认关 |
+| `telemetry_domains` / `telemetry_hash_domains` | `0` / `1` | Top 域名可关/可哈希（默认不含域名） |
+| `event_enabled` / `event_night_start` / `event_night_end` | 新镜像 `1` / `22:00` / `06:00` | 事件与夜间判定窗口；缺项默认关 |
+| `parent_macs` | 空 | 家长设备 MAC（wifi/night 事件豁免，空格分隔） |
+| `app_catalog_file` / `dnsmasq_dir` | `/etc/kids-remote/app-catalog.json` / `/etc/dnsmasq.d` | 内容库与 dnsmasq 黑洞片段安装目录 |
+| `ota_enabled` / `ota_channel` / `ota_auto_install` | `0` / `stable` / `0` | OTA 需显式启用；daily check；自动安装默认关（云端 cmd 或置 1） |
+| `ota_check_interval` / `ota_window_start` / `ota_window_end` | `86400` / `03:00` / `05:00` | 每日检查与维护窗口（本地时区） |
+| `ota_pubkey_file` | `/etc/kids-remote/ota.pub` | Ed25519 公钥（缺失 fail-closed） |
 | `quiz_default_grade` | `g5` | 年级题库默认年级（g1..g12/guest；§15.12） |
 | `quiz_grades_map` | `/etc/kids-remote/grades.map` | 云端下发的 MAC→年级映射（0600；§15.12） |
 | `quiz_banks_dir` | `/etc/kids-remote/banks` | per-grade 题库目录（questions.gN.json；缺库回退全局题库） |
@@ -481,17 +512,17 @@ mosquitto_sub ... -i "dev:KIDS-TEST01" ...    # 长连接订阅（clientid）
 
 ```bash
 # 1) 单元/集成（纯 bash + mock，无网络）
-cd <repo> && bash router-agent/tests/run-tests.sh     # 预期 PASS=96 FAIL=0，退出码 0
+cd <repo> && bash router-agent/tests/run-tests.sh     # 预期 PASS=125 FAIL=0，退出码 0
 
 # 2) 真 broker 端到端（aedes + mqtt.js shim，MQTT 协议真实）
 cd tests/router-e2e && npm i && npm test              # 预期 PASS=36 FAIL=0，退出码 0
 
 # 3) 无 SDK 的 .ipk 结构打包 + 校验
 cd <repo> && node router-agent/tools/build-ipk.mjs && node router-agent/tools/verify-ipk.mjs
-                                                      # build 输出 dist/…ipk；verify 预期 PASS=102 FAIL=0
+                                                      # build 输出 dist/…ipk；verify 预期 PASS=116 FAIL=0
 
 # 4) .ipk 安装/升级/卸载生命周期模拟（临时 rootfs，无 root/无真机）
-cd <repo> && node router-agent/tools/simulate-install.mjs   # 预期 PASS=71 FAIL=0
+cd <repo> && node router-agent/tools/simulate-install.mjs   # 预期 PASS=83 FAIL=0
 
 # 5) 题库导入：CSV → questions.json（严格校验；正式部署必须替换默认题库）
 cd <repo> && node router-agent/tools/quiz-bank-import.mjs --check router-agent/tests/fixtures/quiz-bank/valid.csv
@@ -567,6 +598,8 @@ done
     LAN HTTP 明文与 token 长期不过期属已知残余风险（§15.13）。
 18. **T39 年级同步/题库真机验收**：云端 MQTT `quiz.grade.set` 下发、`grades.map` 持久化/sysupgrade、
     多设备 MAC→年级匹配、镜像 `bank-mode=production` + banks 600 端到端出题。
+21. **T49b/v1.8 未验证项**：真机 nft anonymous set/内核版本与高并发策略替换、ubus/nlbwmon/conntrack 按 IP 统计口径、dnsmasq 重启/片段安装对现有 DNS 的影响、真实 WiFi 客户端接入/夜间判定（时区）、真机 sysupgrade 保配置与失败救援/回滚、Ed25519 公钥分发与云端 manifest 联调、OTA 下载中断/断电/空间不足、入网设备流量对应用/类别归属准确性、DoH/VPN 绕过（已知边界）。
+20. **T49a/v1.8 未验证项**：真机 iOS/Android/Windows CNA 弹门户与 HTTPS 探测回退、真机 uhttpd 透传/超时、设备 JWT/exam API 云端联调、AES-256-GCM 解密在目标 OpenWrt openssl 版本与 busybox awk 的 GHASH 兼容、paper_token 云端语义对齐、低端机 10 题页面性能；浏览器只本地测试（无真机浏览器自动化）。
 19. **T39 镜像构建未执行**：`build-image.sh` 需 ImageBuilder + 网络 + python3；本机无 python3/未执行，
     仅 `bash -n` 与静态引用检查；产线需在构建机实跑 x86_64/ARM 目标并验证镜像/尺寸/sysupgrade。
 
@@ -598,7 +631,7 @@ done
 ```bash
 cd <repo>
 node router-agent/tools/build-ipk.mjs     # 产物 router-agent/dist/kids-remote_<ver>-<rel>_all.ipk
-node router-agent/tools/verify-ipk.mjs    # 解析校验 → 预期 PASS=102 FAIL=0，退出码 0
+node router-agent/tools/verify-ipk.mjs    # 解析校验 → 预期 PASS=116 FAIL=0，退出码 0
 ```
 
 - `build-ipk.mjs`：从 `Makefile` 解析 Package/Version/Depends/Description/conffiles 与
@@ -617,7 +650,7 @@ node router-agent/tools/verify-ipk.mjs    # 解析校验 → 预期 PASS=102 FAI
 `KIDS_SIM_ROOT` 测试根：生产环境该变量为空，路径与行为完全不变）：
 
 ```bash
-cd <repo> && node router-agent/tools/simulate-install.mjs   # 预期 PASS=71 FAIL=0
+cd <repo> && node router-agent/tools/simulate-install.mjs   # 预期 PASS=83 FAIL=0
 ```
 
 覆盖：
@@ -882,7 +915,7 @@ add rule inet kids_remote captive iifname "<quiz_captive_if>" tcp dport 80 \
 ### 15.11 测试
 
 ```bash
-bash router-agent/tests/run-tests.sh     # 96 用例（54 基础 + 30 quiz portal + 4 工具链 + 2 锁 + 6 T39 功能）
+bash router-agent/tests/run-tests.sh     # 125 用例（54 基础 + 30 quiz portal + 4 工具链 + 2 锁 + 6 T39 + 14 T49a + 15 T49b）
 ```
 
 portal 用例覆盖：默认关闭 403、GET 无 answer/令牌绑定题目、正确答案 → quiz.unlock →
@@ -955,10 +988,68 @@ pair_key（并写 0600 文件供产线读码）与预生成配对 token。
 - 示例：`PAIR_KEY=<32hex> ENABLE_PORTAL=1 DEVICE_ID=ow-... ./build-image.sh`。
 - 本机无 python3/ImageBuilder/网络，**镜像构建未执行**，仅 `bash -n` + 静态引用检查；正式发布须在
   构建机实跑并校验镜像/尺寸/sysupgrade（§14.1-19）。
+
+### 15.15 v1.8：CNA 认证门户 + 100 分卷/本地权威判分（T49a，合约 docs/02 v1.8）
+
+- **status 能力协商**：`kids/{id}/status` 增 `model` 与 `capabilities`（exam.v1/telemetry.v1/event.v1/
+  app.block.v1/category.block.v1/ota.v1），旧字段不变；云端按交集下发新能力（旧端新动作 1002）。
+- **默认值（新镜像 / 存量兼容）**：新出厂 config 为 paper/10题×10分/100/≥60/1800s/放行30min/冷却10min/日3次、
+  portal+captive 默认开；**缺项时 config_load 回落 legacy（bank/5题全对/15min/portal 关）**，升级 conffiles
+  不强制改；管理员可置 `uci set ... migrate_v18=1` 由 97 uci-defaults 显式迁移。
+- **CNA 门户**：`portal_mode cna|http302|both`；docroot 增加 iOS/macOS/Android/Windows 探测资产
+  （hotspot-detect.html/generate_204/connecttest.txt/ncsi.txt 均触发“需登录”，不返回无门户标志）；
+  锁定态 tcp/80 redirect 复用 nft captive 段。**不做 HTTPS MITM**；CNA 真机行为见 §14.1-20。
+- **walled garden**：`/etc/kids-remote/walled-garden.list`（IP/CIDR，仅 IP 不支持域名）+ `.version`，0600；
+  渲染进 blocked.nft 的 anonymous nft set，版本随规则；nft 原子事务失败保留旧 active.nft/旧内核规则（失败不放大）。
+- **云端拉卷**：`POST /api/device/token`（device_id+secret）→ 设备 JWT → `GET /api/exam/papers/current`，
+  返回题干 + `answers_cipher`(AES-256-GCM) + `answers_key`；**答案/密钥只存路由器 0600 缓存**，
+  浏览器 `op=paper` 响应只有 questions/paper_token/时限。
+- **浏览器交卷**：只提交 `{paper_id,paper_token,answers[]}`；`paper_token` 单次（attempt 目录 + sha256 + TTL），
+  路由器用 openssl AES-CTR + awk GHASH 校验 GCM tag、解密答案、本地重算 100 分制；**客户端 score/pass 一律忽略**；
+  时长/次数/冷却/幂等由路由器裁决；≥60 才 `quiz.unlock --from-portal`（source=portal，动作内原子校验
+  `quiz_enabled=1 && state∈{locked,answering}`）；未过写 cooldown；结果 spool 后上报 `/api/exam/results`
+  （云端只记录不判分）。交卷即删 paper 缓存/答案密钥；**net.block 后（quiz_enabled=0）即使 100 分也不解锁**。
+- **离线**：拉卷失败用缓存 paper；缓存空回退本地题库（portal JS 切 legacy `/cgi-bin/quiz`，保留
+  `quiz_bank_customized` 门禁）。
+- **限速/防重放**：exam CGI 复用 quiz 原子锁 + IP 桶（config 60/min、paper 10/min、submit 30/min），
+  attempt 一次性、expired/replay/cooldown/daily_limit 固定 code；答案密钥不进日志/argv/遥测。
+- **新增/修改**：`files/usr/lib/kids-remote/exam.sh`、`gcm-ghash.awk`、`cgi-bin/exam`（+www 包装）、
+  CNA 资产、`97-kids-remote-migrate-v18`、Makefile 依赖 `+uclient-fetch`；版本 1.3.0。
+- **测试**：新增 14 条（capabilities/默认值/迁移、CNA 资产、walled garden 版本化与失败保留、exam config/
+  拉卷缓存/离线/回退、本地权威判分、0/50/60/100 边界与冷却、重放/超时/net.block、GCM 篡改、A29 伪造
+  score/pass、每日限次）；见 README §14 与 `tests/feature-tests.sh`。
+
+### 15.16 v1.8：遥测/事件 + 应用/类别/域名阻断 + OTA 客户端（T49b，合约 docs/02 v1.8）
+
+- **遥测** `kids/{id}/telemetry`（QoS1 非 retain，≤4096B，5min/10min）：`{v,device_id,seq,ts,uptime,wan{state,ip},
+  clients{total,online[]},traffic{rx,tx},fw,queue.pending,可选 apps/categories/domains}`；`seq` 单调、云端按
+  `(device_id,seq)` 幂等；断网 spool（≤1MB/24h）重连补传；隐私最小化（默认不含 URL/聊天/页面，域名可关/哈希）；
+  procd `telemetry` 守护实例同时驱动 OTA 每日检查。
+- **事件** `kids/{id}/event`（QoS1 非 retain）：`wifi.connect`、`portal.enter`、`exam.start/pass/fail`、
+  `unlock.expire`、`night.connect`（本地 22:00–06:00，可配）、`device.online/offline`、`net.block/app_block`、
+  `ota.progress/ota.result`；`event_id` 端侧 24h 去重（type+key+日），家长 MAC 豁免；spool 补传；不含敏感内容。
+- **阻断**：新动作 `app.block/app.allow`（apps≤20）、`category.block/category.allow`（game/video/social/study/other，
+  ≤5）、`net.domain.block/net.domain.allow`（域名→dnsmasq 黑洞 + nslookup→nft IP）、`exam.begin`、`ota.update`，
+  共 **16** 个已知动作（v1.8 合约 14 + `net.domain.*` 任务扩展）；参数 schema 严格校验（未知字段/超限/注入 1001，
+  未知动作 1002）；内容库 `app-catalog.json` → nft anonymous set + dnsmasq `address=/d/0.0.0.0` 原子替换；
+  nft 应用失败回滚阻断列表并返回 1005（fail-closed）；**家长 allow/net.allow 优先**（白名单 accept 在阻断 drop 前），
+  `net.block` 仍最高；DoH/VPN 绕过列为已知边界。
+- **OTA**：唯一入口 manifest-pull（cmd 只传 `manifest_id/version`，URL 仅来自签名 manifest）；设备 JWT →
+  `GET /api/device/ota/manifest` → Ed25519 验签（canonical=version/sha256/url/model/min_version）→ sha256/机型/
+  防降级/空间/维护窗口 03:00–05:00 → 下载/fsync → `sysupgrade -q`（保配置，不加 -n）→ 重启健康检查/`ota.result`；
+  伪造签名/sha 不符/机型不符/降级/非 https/缺公钥均拒绝（fail-closed），失败分类事件并保留救援提示。
+- **新增文件**：`telemetry.sh`、`event.sh`、`block.sh`、`ota.sh`、8 个 actions.d 动作、`nft/blocked.nft` 阻断占位、
+  init.d telemetry 实例、config 新选项、mock（nslookup/sysupgrade/uclient-fetch OTA）；`.ipk` 55 文件。
+- **测试**：新增 15 条（遥测帧/seq/隐私/4096 裁剪/spool 补传、事件 envelope/24h 去重/夜间/家长豁免、应用/类别/
+  域名动作参数与 nft+dnsmasq 渲染/到期/回滚、OTA 签名成功流程与 6 类拒绝/窗口、exam 事件）；run-tests **125**；
+  A25–A27 本地可测项覆盖（真流控/真 sysupgrade 见 §14.1）。
+
 ## 16. 变更记录
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v1.3.0 第二包 | 2026-12-13 | **T49b / v1.8 遥测事件+阻断+OTA**：telemetry 5min 聚合/seq/spool 补传/隐私最小化（默认无域名）；事件 envelope+24h 去重（wifi.connect/portal.enter/exam.*/unlock.expire/night.connect/device.*/ota.*，家长 MAC 豁免）；16 动作（新增 app.block/allow、category.block/allow、net.domain.block/allow、exam.begin、ota.update）+ 参数 schema/未知 1002；应用库→nft set+dnsmasq 黑洞原子替换、失败回滚 fail-closed、家长 allow 优先；OTA manifest-pull（设备 JWT/Ed25519/sha256/机型/防降级/空间/03:00–05:00 窗口/sysupgrade 保配置/进度事件/拒绝分类）。测试 110→**125**，.ipk 55 文件，verify 116/simulate 83 |
+| v1.3.0 | 2026-12-13 | **T49a / v1.8 第一包**：status 增 model/capabilities；CNA 门户 v2（三系统探测资产 + portal_mode + walled garden 版本化 nft 渲染）；100 分卷（10×10/100/60/1800s/30min/冷却10/日3，新镜像默认、缺项 legacy 兼容、97 显式迁移）；设备 JWT 拉卷 + `answers_cipher`(AES-256-GCM)+`answers_key` 仅存路由器 0600、浏览器只拿题干；浏览器只交 `{paper_id,paper_token,answers[]}`，路由器本地权威判分（客户端 score/pass 忽略，GCM tag 校验，openssl CTR+awk GHASH）、时长/次数/冷却/幂等裁决、≥60 `quiz.unlock source=portal`、结果上报云端不判分；离线缓存/本地题库回退；net.block 后不解锁。测试 96→**110**，.ipk 1.3.0（43 文件，8 动作） |
 | v1.2.5 | 2026-12-13 | **T39 整合朋友分支 `feature/grade-sync-ui-localapi`（932f1dd，作者 kids-cloud-bot）**：新增年级同步 `quiz.grade.set`（grades.map 原子写/按 MAC 选年级题库/缺库回退）、单题答题 UI、本地 APP 直连 API（pair/status/cmd：Bearer、0600 token、≤4KB、动作白名单、无 eval）、题库银行 + 编译/校验工具、ImageBuilder 镜像构建（profiles/packages/image-files）、4 份设计文档。**保留 T23/T29/T33 全部加固**（portal 独立 uhttpd `-c` 配置/listen_http/no_symlinks、quiz_portal 默认关、锁 mtime+pid、原子写、P1-1 门禁、net.block 权威）。整合修复：`quiz.grade.set.sh` 0755 + Makefile 安装；actions 7→**8** 同步 tests/verify-ipk/simulate；API CGI 0755；init.d/config 不覆盖（config 仅增量新增 6 项 + whitelist）；`build-image.sh` 修正 `packages/common.txt→packages-common.txt`，镜像专属 network 移到 `image-files/` 防止覆盖设备 LAN；96 provision 去掉"demo 自动允许默认题库"、默认禁用 Wi-Fi 密码配对、生成 pair_key；年级库模式仍做默认题库字节防御。测试 90→**96**（+6 T39 功能/安全用例），ipk 校验 89→**102**（8 动作/新 CGI/provision/API 安全契约），simulate 62→**71** |
 | v1.2.4 | 2026-12-13 | **T33 修 docs/105 P2**：① `tests/tool-tests.sh` 增加独立入口（未 source 时委派唯一权威入口 `tests/run-tests.sh` 并只过滤工具链用例，输出 PASS/FAIL + 非零退出；被 source 时只定义函数），新增独立入口回归用例；② 动作锁/限速锁陈旧判定改为 **mtime 超时 + `kill -0` 失败** 双条件（pid 存活的长 POST 不被抢锁，fail-closed），新增 pid 不存在可抢/pid 存活不抢/新锁不抢 3 组断言；③ `quiz-bank-import.mjs` 改**原子写**（同目录临时文件 0600 → write+fsync → rename 替换；失败保留原文件并清理临时文件）并补测试；测试 86→**90** |
 | v1.2.3 | 2026-12-12 | **T29 答题页安全加固（docs/104 P1/P2）**：**P1-1** 默认题库门禁（新增随包参考副本 `questions.default.json`；`quiz_bank_customized=1` 且题库 ≠ 默认 才放行，否则 503 `bank_not_customized`；`quiz_allow_default_bank=0` 默认关，仅演示可开）；**P1-3** `quiz.unlock --from-portal` 在状态锁内原子校验 `quiz_enabled=1 && state∈{locked,answering}`（否则 1006 → CGI 409 `unlock_denied`），`net.block` 改为同时 `quiz_enabled=0`（家长断网权威，答题不得撤销），`quiz.enable` 恢复，APP 远程 unlock 不受影响；**P1-2** 限速「检查+记录」用原子 mkdir 锁串行化（并发 32 不放大，锁定/等待 fail-closed 503 `lock_unavailable`）；**P2-1** jsonfilter 改 `-i` 读文件（argv 不含题库/答案），mock 断言 argv；README 更正 `/proc/<pid>/cmdline` 0444 world-readable 口径 + `hidepid=2` 建议，并记录残余风险（HMAC 比较非常量时间、prune 时机、bind 下限）；测试 80→**86**，ipk 校验 85→**89**，simulate 58→**62** |

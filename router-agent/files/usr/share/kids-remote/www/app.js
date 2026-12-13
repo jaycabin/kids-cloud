@@ -66,6 +66,11 @@
   let required = 0
   let unlockMinutes = 0
   let countdownTimer = null
+  let paperMode = false
+  let paperId = ''
+  let paperToken = ''
+  let paperTotal = 100
+  let paperPass = 60
 
   const screens = [els.start, els.loading, els.error, els.quiz, els.result]
   function showOnly(target) {
@@ -85,6 +90,116 @@
     }
   }
 
+  // v1.8：优先 100 分卷（云端组卷/路由器本地判分）；无卷/离线缓存空时回退本地题库。
+  async function startFlow() {
+    clearTimer()
+    paperMode = false
+    try {
+      const response = await fetch('cgi-bin/exam?op=config', {
+        method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' }
+      })
+      const cfg = await readJson(response)
+      if (cfg && cfg.ok && cfg.exam_mode === 'paper') {
+        await loadPaper()
+        return
+      }
+    } catch {
+      /* 网络/接口不可用 → legacy bank fallback */
+    }
+    loadQuestions()
+  }
+
+  async function loadPaper() {
+    clearTimer()
+    showOnly(els.loading)
+    try {
+      const response = await fetch('cgi-bin/exam?op=paper', {
+        method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' }
+      })
+      const data = await readJson(response)
+      if (data && (data.code === 'bank_fallback' || data.mode === 'bank')) {
+        paperMode = false
+        loadQuestions()
+        return
+      }
+      if (!data || !data.ok || !data.paper_token || !Array.isArray(data.questions)) {
+        showError(data && data.code)
+        return
+      }
+      paperMode = true
+      paperId = String(data.paper_id || '')
+      paperToken = String(data.paper_token || '')
+      questions = data.questions
+      paperTotal = Number(data.total_score) || 100
+      paperPass = Number(data.pass_score) || 60
+      unlockMinutes = Number(data.unlock_minutes) || 30
+      answers = new Array(questions.length).fill('')
+      index = 0
+      els.startTotal.textContent = String(questions.length)
+      els.startMinutes.textContent = String(unlockMinutes)
+      renderQuestion()
+      showOnly(els.quiz)
+    } catch {
+      showError('network_error')
+    }
+  }
+
+  async function submitPaper() {
+    if (answers.some((a) => !a)) return
+    els.next.disabled = true
+    els.next.textContent = '提交中…'
+    try {
+      const response = await fetch('cgi-bin/exam?op=submit', {
+        method: 'POST', cache: 'no-store',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ paper_id: paperId, paper_token: paperToken, answers })
+      })
+      const data = await readJson(response)
+      if (!data) {
+        showError('invalid_request')
+        return
+      }
+      if (data.ok && data.passed) {
+        showOnly(els.result)
+        els.resultIcon.textContent = '✓'
+        els.resultIcon.classList.remove('bad')
+        els.resultTitle.textContent = '通过，已为你放行'
+        els.resultTitle.className = 'result-title ok'
+        els.resultDetail.textContent = '得分 ' + data.score + ' / ' + paperTotal + '（≥' + paperPass + ' 通过）'
+        els.again.classList.add('hidden')
+        showCountdown(data.expires_at)
+        return
+      }
+      if (data.code === 'not_passed') {
+        showOnly(els.result)
+        els.resultIcon.textContent = '!'
+        els.resultIcon.classList.add('bad')
+        els.resultTitle.textContent = '还差一点'
+        els.resultTitle.className = 'result-title bad'
+        els.resultDetail.textContent = '得分 ' + data.score + ' / ' + paperTotal + '，需 ≥' + paperPass + ' 分。' +
+          (data.cooldown_seconds ? ' 冷却 ' + Math.ceil(data.cooldown_seconds / 60) + ' 分钟后可重考。' : '')
+        els.countdown.classList.add('hidden')
+        els.again.classList.remove('hidden')
+        els.again.textContent = '重新出题'
+        return
+      }
+      if (data.code === 'cooldown' || data.code === 'daily_limit' || data.code === 'rate_limited') {
+        showError(data.code)
+        return
+      }
+      if (data.code === 'replay' || data.code === 'expired') {
+        loadPaper()
+        return
+      }
+      els.next.disabled = false
+      els.next.textContent = '提交答案'
+      showError(data.code)
+    } catch {
+      els.next.disabled = false
+      els.next.textContent = '提交答案'
+      showError('network_error')
+    }
+  }
   async function loadQuestions() {
     clearTimer()
     showOnly(els.loading)
@@ -176,6 +291,7 @@
   }
 
   async function submit() {
+    if (paperMode) return submitPaper()
     if (answers.some((a) => !a)) return
     els.next.disabled = true
     els.next.textContent = '提交中…'
@@ -272,11 +388,11 @@
     els.again.textContent = '重新出题'
   }
 
-  els.startBtn.addEventListener('click', loadQuestions)
-  els.reload.addEventListener('click', loadQuestions)
+  els.startBtn.addEventListener('click', startFlow)
+  els.reload.addEventListener('click', startFlow)
   els.next.addEventListener('click', goNext)
   els.back.addEventListener('click', goBack)
-  els.again.addEventListener('click', loadQuestions)
+  els.again.addEventListener('click', startFlow)
 
   showOnly(els.start)
 })()

@@ -115,11 +115,20 @@ jobs:
         with:
           node-version: '24'
           cache: npm
-          cache-dependency-path: admin-api/package-lock.json
-      - name: Install admin-api deps
-        run: cd admin-api && npm ci
+          cache-dependency-path: |
+            admin-api/package-lock.json
+            exam-api/package-lock.json
+            ingest-worker/package-lock.json
+      - name: Install cloud deps
+        run: |
+          cd admin-api && npm ci
+          cd ../exam-api && npm ci
+          cd ../ingest-worker && npm ci
       - name: API tests (PGlite real schema)
-        run: cd admin-api && npm test
+        run: |
+          cd admin-api && npm test
+          cd ../exam-api && npm test
+          cd ../ingest-worker && npm test
       - name: Static contract (admin-api + admin-web)
         run: node tests/admin/contract-check.mjs
 

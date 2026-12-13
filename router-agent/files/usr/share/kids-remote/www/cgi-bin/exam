@@ -1,0 +1,3 @@
+#!/bin/sh
+# uhttpd CGI 入口：固定 exec 到真实 exam CGI（不接受参数）
+exec /usr/share/kids-remote/cgi-bin/exam

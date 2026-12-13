@@ -57,8 +57,8 @@ android {
         applicationId = "com.kidscloud.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.1.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // BuildConfig：源码统一从这里取主机名，禁止在 Kotlin/Manifest 写死域名（静态检查会校验）。
@@ -80,12 +80,15 @@ android {
             buildConfigField("boolean", "MQTT_DIAGNOSTIC_LOGS", "true")
             // 演示模式开关：只有 demo 变体为 true，正式变体恒为 false（静态检查会校验）。
             buildConfigField("boolean", "DEMO_MODE", "false")
+            // APP 升级检查：仅 release 正式版启用（debug/demo 不弹强更）。
+            buildConfigField("boolean", "UPGRADE_ENABLED", "false")
             // debug-overrides 允许用户 CA 抓包联调（见 res/xml/network_security_config.xml）。
             manifestPlaceholders["networkSecurityDebug"] = "true"
         }
         release {
             buildConfigField("boolean", "MQTT_DIAGNOSTIC_LOGS", "false")
             buildConfigField("boolean", "DEMO_MODE", "false")
+            buildConfigField("boolean", "UPGRADE_ENABLED", "true")
             manifestPlaceholders["networkSecurityDebug"] = "false"
             isMinifyEnabled = true
             isShrinkResources = true
@@ -110,6 +113,7 @@ android {
             versionNameSuffix = "-staging"
             buildConfigField("boolean", "MQTT_DIAGNOSTIC_LOGS", "false")
             buildConfigField("boolean", "DEMO_MODE", "false")
+            buildConfigField("boolean", "UPGRADE_ENABLED", "false")
             manifestPlaceholders["networkSecurityDebug"] = "false"
             isMinifyEnabled = true
             isShrinkResources = true
@@ -126,6 +130,7 @@ android {
             applicationIdSuffix = ".demo"
             versionNameSuffix = "-demo"
             buildConfigField("boolean", "DEMO_MODE", "true")
+            buildConfigField("boolean", "UPGRADE_ENABLED", "false")
             buildConfigField("boolean", "MQTT_DIAGNOSTIC_LOGS", "false")
             manifestPlaceholders["networkSecurityDebug"] = "false"
             signingConfig = signingConfigs.getByName("debug")

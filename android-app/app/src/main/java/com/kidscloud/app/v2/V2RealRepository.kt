@@ -50,6 +50,31 @@ object V2RealRepository {
         params: JSONObject? = null,
     ): CommandExecution = MqttManager.executeCommand(deviceId = deviceId, action = action, params = params)
 
+    /** T50b：网络时长/流量聚合（31 天，页面按日/周/月切片）。 */
+    @Throws(ApiException::class)
+    suspend fun telemetrySummary(days: Int = 30): TelemetrySummary {
+        val repo = repository ?: throw IllegalStateException("服务器未初始化，请重新登录")
+        return repo.telemetrySummary(days)
+    }
+
+    /** T50b：事件补齐（since ISO；接口未就绪时抛出由调用方降级为空态）。 */
+    suspend fun events(sinceIso: String?, limit: Int = 100): EventPage {
+        val repo = repository ?: throw IllegalStateException("服务器未初始化，请重新登录")
+        return repo.events(sinceIso, limit)
+    }
+
+    /** T58：事件已读 ack（云端失败时调用方仍保留本地已读）。 */
+    suspend fun ackEvent(eventId: String) {
+        val repo = repository ?: throw IllegalStateException("服务器未初始化，请重新登录")
+        repo.ackEvent(eventId)
+    }
+
+    /** T50b：云端家长动作（走 /api/device/actions，云端 command_jobs + MQTT）。 */
+    suspend fun deviceAction(deviceId: String, request: CloudActionRequest): DeviceActionAck {
+        val repo = repository ?: throw IllegalStateException("服务器未初始化，请重新登录")
+        return repo.deviceAction(deviceId, request)
+    }
+
     /** 退出登录：停止 MQTT/前台服务并清空 Keystore 凭据（demo 数据不受影响）。 */
     fun logout(context: Context) {
         MqttManager.stop()

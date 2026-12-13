@@ -4,6 +4,8 @@ import android.app.Application
 import com.kidscloud.app.mqtt.MqttForegroundService
 import com.kidscloud.app.mqtt.MqttManager
 import com.kidscloud.app.util.Logx
+import com.kidscloud.app.v2.AlertNotifications
+import com.kidscloud.app.v2.AlertStore
 
 /**
  * Application 入口：初始化 MQTT 单例所需的 Context 与凭据存储。
@@ -14,6 +16,9 @@ class KidsCloudApp : Application() {
     override fun onCreate() {
         super.onCreate()
         INSTANCE = this
+        // 告警本地存储 + 通知渠道（demo 也初始化，便于查看设置；不联网）
+        AlertStore.init(this)
+        AlertNotifications.ensureChannels(this)
         if (BuildConfig.DEMO_MODE) {
             // 演示版：不初始化 MQTT、不读取任何网络/凭据配置（demo 变体只展示内置演示数据）。
             Logx.i("KidsCloudApp 启动（演示模式：不联网、不初始化 MQTT）")

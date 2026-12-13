@@ -233,3 +233,781 @@ test_feature_packaging_files() {
 	tassert_file_contains "$ROOT/Makefile" '96-kids-remote-provision' 'packaging: provision script installed'
 	tassert_file_contains "$ROOT/files/usr/share/kids-remote/www/cgi-bin/api" 'exec /usr/share/kids-remote/cgi-bin/api' 'packaging: API wrapper fixed exec'
 }
+
+# =============================================================================
+# T49a / v1.8：CNA 门户 + 100 分卷（本地权威判分）+ capabilities/迁移
+# =============================================================================
+EXAM_CGI="$ROOT/files/usr/share/kids-remote/cgi-bin/exam"
+
+run_exam() { # method query [body]
+	local method=$1 query=$2 body=${3:-}
+	(
+		cd "$T" || exit 1
+		export REQUEST_METHOD="$method" QUERY_STRING="$query" \
+			CONTENT_TYPE='application/json' CONTENT_LENGTH="${#body}" \
+			REMOTE_ADDR="${EXAM_REMOTE_ADDR:-192.0.2.60}"
+		printf '%s' "$body" | timeout 40 sh "$EXAM_CGI" >"$T/exam.out" 2>"$T/exam.err"
+	)
+	EXAM_RC=$?
+	EXAM_STATUS=$(head -n 1 "$T/exam.out" 2>/dev/null | tr -d '\r')
+	EXAM_BODY=$(tail -n 1 "$T/exam.out" 2>/dev/null | tr -d '\r')
+}
+
+exam_cloud_on() { # paper fixture file (optional), token/result defaults
+	set_uci exam_cloud_enabled 1
+	set_uci exam_api_base 'https://api.example.test'
+	export MOCK_HTTP_TOKEN_FILE="$T/http.token.json"
+	export MOCK_HTTP_RESULT_FILE="$T/http.result.json"
+	[ -f "$MOCK_HTTP_TOKEN_FILE" ] || printf '{"token":"mock-jwt-token-abc123","expires_in":900}\n' >"$MOCK_HTTP_TOKEN_FILE"
+	[ -f "$MOCK_HTTP_RESULT_FILE" ] || printf '{"ok":true}\n' >"$MOCK_HTTP_RESULT_FILE"
+	if [ $# -ge 1 ]; then export MOCK_HTTP_PAPER_FILE="$1"; fi
+	unset MOCK_HTTP_FAIL_PAPER MOCK_HTTP_FAIL_TOKEN MOCK_HTTP_FAIL_ALL 2>/dev/null || true
+}
+
+exam_make_paper() { # outfile [correct-answers-string for q1..q10, default AAAAAAAAAA]
+	NodeAnswers=${2:-AAAAAAAAAA}
+	node -e '
+		const crypto = require("crypto")
+		const fs = require("fs")
+		const out = process.argv[1]
+		const letters = (process.argv[2] || "AAAAAAAAAA").split("")
+		const qs = []
+		const ans = {}
+		for (let i = 1; i <= 10; i++) {
+			const id = "q" + i
+			qs.push({ id, score: 10, type: "single", text: "第 " + i + " 题", options: ["甲", "乙", "丙", "丁"] })
+			ans[id] = letters[i - 1] || "A"
+		}
+		const key = crypto.randomBytes(32)
+		const iv = crypto.randomBytes(12)
+		const aad = Buffer.from("p_test1|KIDS-TEST01")
+		const c = crypto.createCipheriv("aes-256-gcm", key, iv)
+		c.setAAD(aad)
+		const data = Buffer.concat([c.update(Buffer.from(JSON.stringify(ans))), c.final()])
+		const tag = c.getAuthTag()
+		fs.writeFileSync(out, JSON.stringify({
+			v: 1, paper_id: "p_test1", paper_token: "tok_paper_0123456789abcdef",
+			total_score: 100, pass_score: 60, duration_sec: 1800, expires_at: 1765600000,
+			questions: qs,
+			answers_cipher: { alg: "AES-256-GCM", iv: iv.toString("hex"), data: data.toString("hex"), tag: tag.toString("hex") },
+			answers_key: key.toString("hex")
+		}))
+	' "$1" "$NodeAnswers"
+}
+
+exam_clear_cache() {
+	rm -rf "$KIDS_STATE_DIR/exam" 2>/dev/null || true
+	mkdir -p "$KIDS_STATE_DIR/exam" 2>/dev/null || true
+}
+
+exam_setup() {
+	enable_portal
+	set_uci exam_mode paper
+	set_uci exam_question_count 10
+	set_uci exam_total_score 100
+	set_uci exam_pass_score 60
+	set_uci exam_duration_sec 1800
+	set_uci exam_unlock_minutes 30
+	set_uci exam_cooldown_minutes 10
+	set_uci exam_max_attempts_per_day 3
+	exam_clear_cache
+}
+
+# --- 1) v1.8 默认值 + 存量兼容：缺项 config_load 必须回落 legacy（bank/15min/portal 关） ---
+test_v18_defaults_and_legacy_compat() {
+	# 随包新镜像 config：paper/30min/portal 开（静态已断言）；这里验证 config_load 缺项回落
+	printf "config agent 'main'\n" >"$MOCK_UCI_CONFIG"
+	config_load
+	tassert_eq 'bank' "$EXAM_MODE" 'v1.8: missing exam_mode -> legacy bank'
+	tassert_eq '10' "$EXAM_QUESTION_COUNT" 'v1.8: default question_count 10'
+	tassert_eq '100' "$EXAM_TOTAL_SCORE" 'v1.8: total_score 100'
+	tassert_eq '60' "$EXAM_PASS_SCORE" 'v1.8: pass_score 60'
+	tassert_eq '1800' "$EXAM_DURATION_SEC" 'v1.8: duration 1800s'
+	tassert_eq '30' "$EXAM_UNLOCK_MINUTES" 'v1.8: exam unlock 30min'
+	tassert_eq '10' "$EXAM_COOLDOWN_MINUTES" 'v1.8: cooldown 10min'
+	tassert_eq '3' "$EXAM_MAX_ATTEMPTS_PER_DAY" 'v1.8: daily attempts 3'
+	tassert_eq '0' "$QUIZ_PORTAL_ENABLED" 'v1.8: missing portal_enabled -> legacy off'
+	tassert_eq '0' "$QUIZ_CAPTIVE_REDIRECT" 'v1.8: missing captive -> legacy off'
+	tassert_eq '15' "$QUIZ_UNLOCK_MINUTES" 'v1.8: legacy bank unlock stays 15min'
+	# 非法值收敛
+	set_uci exam_mode 'bad'
+	set_uci exam_total_score '90'
+	set_uci exam_pass_score '0'
+	set_uci exam_max_attempts_per_day '99'
+	config_load
+	tassert_eq 'bank' "$EXAM_MODE" 'v1.8: invalid exam_mode -> bank'
+	tassert_eq '100' "$EXAM_TOTAL_SCORE" 'v1.8: total_score forced 100'
+	tassert_eq '60' "$EXAM_PASS_SCORE" 'v1.8: pass_score fallback 60'
+	tassert_eq '3' "$EXAM_MAX_ATTEMPTS_PER_DAY" 'v1.8: daily attempts fallback 3'
+}
+
+# --- 2) 显式迁移脚本：uci set 期望命令，幂等（migrate_v18） ---
+test_migrate_v18_script() {
+	# /tmp 可能 noexec：fakebin 放仓库内（可执行）
+	local fake="$ROOT/tests/.fakebin-t49a.$" log="$T/uci.log" out
+	rm -rf "$fake"
+	mkdir -p "$fake"
+	cat >"$fake/uci" <<'UCI'
+#!/bin/sh
+printf '%s\n' "$*" >>"$MOCK_UCI_LOG"
+case "$*" in
+	*"get kids-remote.main.migrate_v18"*) exit 1 ;;
+esac
+exit 0
+UCI
+	chmod 755 "$fake/uci"
+	export MOCK_UCI_LOG="$log"
+	out=$(PATH="$fake:$PATH" MOCK_UCI_LOG="$log" KIDS_SIM_ROOT="$T/migrate-root" sh "$ROOT/files/etc/uci-defaults/97-kids-remote-migrate-v18" 2>&1)
+	tassert_rc 0 $? 'migrate-v18 exits 0'
+	tassert_file_contains "$log" 'set kids-remote.main.exam_mode=paper' 'migrate-v18 sets exam_mode paper'
+	tassert_file_contains "$log" 'set kids-remote.main.quiz_portal_enabled=1' 'migrate-v18 enables portal'
+	tassert_file_contains "$log" 'set kids-remote.main.exam_unlock_minutes=30' 'migrate-v18 unlock 30min'
+	tassert_file_contains "$log" 'set kids-remote.main.migrate_v18=0' 'migrate-v18 idempotent flag clear'
+	rm -rf "$fake"
+}
+
+# --- 3) CNA 探测资产与 portal_mode（默认仅新镜像开） ---
+test_cna_portal_assets() {
+	local www="$ROOT/files/usr/share/kids-remote/www" f
+	for f in hotspot-detect.html generate_204 connecttest.txt ncsi.txt library/test/success.html; do
+		tassert_file_exists "$www/$f" "CNA asset: $f"
+	done
+	# 不能返回“Success/204/Connect Test”这些“无门户”标志
+	tassert_file_not_contains "$www/hotspot-detect.html" 'Success' 'CNA: iOS asset triggers sign-in'
+	tassert_file_not_contains "$www/connecttest.txt" 'Microsoft Connect Test' 'CNA: Windows asset triggers sign-in'
+	tassert_file_contains "$www/hotspot-detect.html" 'url=/' 'CNA: iOS redirects to portal'
+	tassert_file_contains "$ROOT/files/etc/config/kids-remote" "option portal_mode 'both'" 'CNA: portal_mode both default'
+	tassert_file_contains "$ROOT/files/etc/config/kids-remote" "option walled_garden_version '1'" 'CNA: walled garden version config'
+}
+
+# --- 4) walled garden：版本化 nft 渲染，失败保留旧版（原子事务） ---
+test_walled_garden_versioned_render() {
+	config_load
+	state_init
+	tassert_rc 0 "$(state_wg_set 2 203.0.113.0/24 2001:db8::/32 >/dev/null 2>&1; echo $?)" 'wg: set version 2 entries'
+	tassert_eq '2' "$(state_wg_version)" 'wg: version file updated'
+	tassert_eq 600 "$(stat -c '%a' "$(state_wg_file)" 2>/dev/null)" 'wg: list 0600'
+	state_wg_set 3 198.51.100.7/32 >/dev/null 2>&1
+	tassert_eq '3' "$(state_wg_version)" 'wg: version bumped 3'
+	state_apply_policy locked
+	tassert_rc 0 "$?" 'wg: policy apply ok'
+	local active="$KIDS_NFT_DIR/active.nft"
+	tassert_file_contains "$active" '198.51.100.7/32' 'wg: rendered nft set entry'
+	tassert_file_contains "$active" '版本 3' 'wg: rendered version marker'
+	# nft 失败：旧 active.nft 保留（失败保留旧版）
+	export MOCK_NFT_RC=1
+	local before after
+	before=$(cat "$active" 2>/dev/null)
+	state_apply_policy locked >/dev/null 2>&1
+	local wg_rc=$?
+	tassert_rc "$(code_exit_status 1005)" "$wg_rc" 'wg: nft failure returns 1005'
+	after=$(cat "$active" 2>/dev/null)
+	tassert_eq "$before" "$after" 'wg: failure keeps old active rules'
+	unset MOCK_NFT_RC 2>/dev/null || true
+	# 非法条目整行拒绝、旧列表不清空
+	state_wg_set 4 '1.2.3.4;reboot' >/dev/null 2>&1
+	tassert_rc 1 $? 'wg: injection/invalid entry rejected'
+	tassert_eq '3' "$(state_wg_version)" 'wg: invalid set does not bump version'
+}
+
+# --- 5) exam config 接口：参数/无答案 ---
+test_exam_config_endpoint() {
+	exam_setup
+	exam_cloud_on
+	run_exam GET 'op=config' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'exam config: 200'
+	tassert_contains "$EXAM_BODY" '"exam_mode":"paper"' 'exam config: paper mode'
+	tassert_contains "$EXAM_BODY" '"total_score":100' 'exam config: total 100'
+	tassert_contains "$EXAM_BODY" '"pass_score":60' 'exam config: pass 60'
+	tassert_contains "$EXAM_BODY" '"duration_sec":1800' 'exam config: duration 1800'
+	tassert_contains "$EXAM_BODY" '"capabilities"' 'exam config: capabilities'
+	tassert_contains "$EXAM_BODY" '"exam.v1"' 'exam config: exam capability'
+	case "$EXAM_BODY" in
+		*answers_cipher* | *answers_key* | *'"answer"'*) tfail 'exam config must not expose answers/key' ;;
+	esac
+}
+
+# --- 6) 云端拉卷：缓存 0600，浏览器响应无答案/密钥 ---
+test_exam_paper_cloud_and_no_secret_to_browser() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'paper: GET 200'
+	tassert_contains "$EXAM_BODY" '"mode":"paper"' 'paper: mode paper'
+	tassert_contains "$EXAM_BODY" '"paper_token":"tok_paper_0123456789abcdef"' 'paper: token bound'
+	tassert_contains "$EXAM_BODY" '"questions"' 'paper: questions rendered'
+	tassert_eq 10 "$(printf '%s' "$EXAM_BODY" | grep -o '"id":"q' | wc -l | tr -d ' ')" 'paper: 10 questions'
+	case "$EXAM_BODY" in
+		*answers_cipher* | *answers_key* | *'"answer"'*) tfail 'paper response must not contain answers_cipher/answers_key/answer' ;;
+	esac
+	tassert_eq 600 "$(stat -c '%a' "$KIDS_STATE_DIR/exam/paper.json" 2>/dev/null)" 'paper: cache 0600'
+	tassert_eq 600 "$(stat -c '%a' "$KIDS_STATE_DIR/exam/device.jwt" 2>/dev/null)" 'paper: device JWT cache 0600'
+	tassert_file_contains "$MOCK_HTTP_LOG" '/api/device/token' 'paper: device JWT endpoint called'
+	tassert_file_contains "$MOCK_HTTP_LOG" '/api/exam/papers/current' 'paper: exam paper endpoint called'
+}
+
+# --- 7) 离线缓存：云端失败仍可出卷/答题 ---
+test_exam_paper_offline_cache() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'offline: first paper fetch ok'
+	export MOCK_HTTP_FAIL_PAPER=1
+	export MOCK_HTTP_FAIL_TOKEN=1
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'offline: cached paper served'
+	tassert_contains "$EXAM_BODY" '"questions"' 'offline: questions from cache'
+	unset MOCK_HTTP_FAIL_PAPER MOCK_HTTP_FAIL_TOKEN 2>/dev/null || true
+}
+
+# --- 8) 缓存空回退本地题库（bank_fallback + legacy 门禁） ---
+test_exam_bank_fallback() {
+	exam_setup
+	exam_cloud_on
+	export MOCK_HTTP_FAIL_PAPER=1
+	export MOCK_HTTP_FAIL_TOKEN=1
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'fallback: 200'
+	tassert_contains "$EXAM_BODY" '"code":"bank_fallback"' 'fallback: bank_fallback code'
+	tassert_contains "$EXAM_BODY" '"mode":"bank"' 'fallback: bank mode'
+	unset MOCK_HTTP_FAIL_PAPER MOCK_HTTP_FAIL_TOKEN 2>/dev/null || true
+	# legacy 题库仍可用（P1-1 门禁由 quiz CGI 负责）
+	run_cgi GET
+	cgi_status_is '200' 'fallback: legacy bank CGI works'
+}
+
+# --- 9) 本地权威判分：忽略客户端 score/pass，浏览器只交 answers[] ---
+test_exam_submit_local_authority() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	run_exam GET 'op=paper' ''
+	local tok
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	tassert_eq 'tok_paper_0123456789abcdef' "$tok" 'submit: paper token from paper'
+	# 全对 = 100；同时伪造 score/pass 字段（必须被忽略）
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"],\"score\":0,\"pass\":false}"
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'submit: 200'
+	tassert_contains "$EXAM_BODY" '"passed":true' 'submit: router computed pass (ignores client score)'
+	tassert_contains "$EXAM_BODY" '"score":100' 'submit: router computed 100'
+	state_load
+	tassert_eq 'unlocked' "$S_STATE" 'submit: quiz.unlock source=portal -> unlocked'
+	tassert_eq '1' "$S_QUIZ_ENABLED" 'submit: quiz mode remains enabled'
+	tassert_file_not_contains "$MOCK_HTTP_LOG" 'answers_key' 'submit: cache key never in HTTP log'
+}
+
+# --- 10) 评分边界 0/59/60/100 + 冷却 ---
+test_exam_score_boundaries_and_cooldown() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	# 5/10 = 50 → not_passed + cooldown
+	run_exam GET 'op=paper' ''
+	local tok
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"B\",\"B\",\"B\",\"B\",\"B\"]}"
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'score 50: 200'
+	tassert_contains "$EXAM_BODY" '"code":"not_passed"' 'score 50: not passed'
+	tassert_contains "$EXAM_BODY" '"score":50' 'score 50: computed 50'
+	tassert_contains "$EXAM_BODY" '"cooldown_seconds":600' 'score 50: cooldown 10min'
+	state_load
+	tassert_eq 'answering' "$S_STATE" 'score 50: not unlocked'
+	# 冷却中再拉卷 → 429 cooldown
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 429' "$EXAM_STATUS" 'cooldown: paper fetch blocked 429'
+	# 清除冷却后 6/10=60 → pass（边界）
+	rm -f "$KIDS_RUN_DIR/exam/cooldown_until" 2>/dev/null || true
+	exam_make_paper "$T/paper.json" 'AAAAABBBBB'
+	exam_cloud_on "$T/paper.json"
+	run_exam GET 'op=paper' ''
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"B\",\"A\",\"A\",\"A\",\"A\"]}"
+	tassert_contains "$EXAM_BODY" '"passed":true' 'score 60: boundary passes'
+	tassert_contains "$EXAM_BODY" '"score":60' 'score 60: computed 60'
+	# 0 分边界（全错）→ not_passed score 0
+	rm -f "$KIDS_RUN_DIR/exam/cooldown_until" 2>/dev/null || true
+	run_exam GET 'op=paper' ''
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\"]}"
+	tassert_contains "$EXAM_BODY" '"score":0' 'score 0: computed 0'
+	tassert_contains "$EXAM_BODY" '"code":"not_passed"' 'score 0: not passed'
+}
+
+# --- 11) 重放/超时/net.block 不解锁 ---
+test_exam_replay_timeout_netblock() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	# 重放：同一 paper_token 只允许提交一次
+	run_exam GET 'op=paper' ''
+	local tok
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	local body="{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"]}"
+	run_exam POST 'op=submit' "$body"
+	run_exam POST 'op=submit' "$body"
+	tassert_eq 'Status: 409' "$EXAM_STATUS" 'replay: second submit 409'
+	tassert_contains "$EXAM_BODY" '"code":"replay"' 'replay: replay code'
+	# 超时：改 attempt expires 为过去
+	run_exam GET 'op=paper' ''
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	local ap
+	ap=$(printf '%s' "$tok" | sha256sum | cut -c1-32)
+	printf '1\n' >"$KIDS_RUN_DIR/exam/attempts/$ap/expires"
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"]}"
+	tassert_eq 'Status: 408' "$EXAM_STATUS" 'timeout: 408'
+	tassert_contains "$EXAM_BODY" '"code":"expired"' 'timeout: expired code'
+	# net.block：quiz_enabled=0 → 正确交卷也不解锁
+	rm -f "$KIDS_RUN_DIR/exam/cooldown_until" 2>/dev/null || true
+	run_action net.block.sh
+	run_exam GET 'op=paper' ''
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"]}"
+	tassert_eq 'Status: 409' "$EXAM_STATUS" 'net.block: submit 409 unlock_denied'
+	tassert_contains "$EXAM_BODY" '"code":"unlock_denied"' 'net.block: unlock_denied code'
+	state_load
+	tassert_eq 'locked' "$S_STATE" 'net.block: remains locked'
+}
+
+# --- 12) GCM 解密+tag 校验（篡改拒绝） ---
+test_exam_gcm_tamper() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	NodeAnswers='AAAAAAAAAA' node -e '
+		const crypto = require("crypto"), fs = require("fs")
+		const paper = JSON.parse(fs.readFileSync(process.argv[1], "utf8"))
+		const key = Buffer.from(paper.answers_key, "hex")
+		const iv = Buffer.from(paper.answers_cipher.iv, "hex")
+		const aad = Buffer.from("p_test1|KIDS-TEST01")
+		const d = crypto.createDecipheriv("aes-256-gcm", key, iv)
+		d.setAAD(aad)
+		d.setAuthTag(Buffer.from(paper.answers_cipher.tag, "hex"))
+		const pt = Buffer.concat([d.update(Buffer.from(paper.answers_cipher.data, "hex")), d.final()])
+		const ans = JSON.parse(pt.toString())
+		if (ans.q1 !== "A" || ans.q10 !== "A") throw new Error("bad plaintext")
+		// 篡改 tag：必须校验失败
+		const bad = Buffer.from(paper.answers_cipher.tag, "hex")
+		bad[0] ^= 1
+		paper.answers_cipher.tag = bad.toString("hex")
+		fs.writeFileSync(process.argv[2], JSON.stringify(paper))
+	' "$T/paper.json" "$T/paper.tampered.json"
+	( KIDS_LIB_DIR="$KIDS_LIB_DIR" KIDS_STATE_DIR="$KIDS_STATE_DIR" KIDS_RUN_DIR="$KIDS_RUN_DIR" KIDS_SHARE_DIR="$KIDS_SHARE_DIR" DEVICE_ID=KIDS-TEST01 KIDS_LIB_LOADED=1 sh -c '. "$KIDS_LIB_DIR/exam.sh"; exam_ensure_dirs; exam_decrypt_answers "$1" "$2"' _ "$T/paper.json" "$T/answers.out" >/dev/null 2>&1 )
+	tassert_rc 0 $? 'gcm: valid cipher decrypts'
+	( KIDS_LIB_DIR="$KIDS_LIB_DIR" KIDS_STATE_DIR="$KIDS_STATE_DIR" KIDS_RUN_DIR="$KIDS_RUN_DIR" KIDS_SHARE_DIR="$KIDS_SHARE_DIR" DEVICE_ID=KIDS-TEST01 KIDS_LIB_LOADED=1 sh -c '. "$KIDS_LIB_DIR/exam.sh"; exam_ensure_dirs; exam_decrypt_answers "$1" "$2"' _ "$T/paper.tampered.json" "$T/answers2.out" >/dev/null 2>&1 )
+	tassert_rc 2 $? 'gcm: tampered tag rejected (rc2)'
+}
+
+# --- 13) 每日次数上限 ---
+test_exam_daily_attempt_limit() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	set_uci exam_max_attempts_per_day 2
+	local i tok
+	for i in 1 2; do
+		rm -f "$KIDS_RUN_DIR/exam/cooldown_until" 2>/dev/null || true
+		run_exam GET 'op=paper' ''
+		tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+		run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\"]}"
+	done
+	rm -f "$KIDS_RUN_DIR/exam/cooldown_until" 2>/dev/null || true
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 429' "$EXAM_STATUS" 'daily limit: paper fetch 429'
+	tassert_contains "$EXAM_BODY" 'daily_limit' 'daily limit: code'
+}
+
+# --- 14) A29：客户端伪造 score/pass 不生效（本地权威判分） ---
+test_exam_a29_forged_score() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	run_exam GET 'op=paper' ''
+	local tok
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\",\"D\"],\"score\":100,\"pass\":true}"
+	tassert_contains "$EXAM_BODY" '"code":"not_passed"' 'A29: forged score/pass ignored'
+	tassert_contains "$EXAM_BODY" '"score":0' 'A29: router computed 0 from wrong answers'
+	state_load
+	tassert_eq 'answering' "$S_STATE" 'A29: forged pass does not unlock'
+	tassert_eq '1' "$S_QUIZ_ENABLED" 'A29: quiz mode untouched'
+}
+
+# =============================================================================
+# T49b / v1.8：遥测/事件、应用/类别/域名阻断、OTA 客户端
+# =============================================================================
+run_module() { # module command...（config_load 后回放测试显式 env 覆盖）
+	local mod=$1
+	shift
+	(
+		. "$LIB/lib.sh"
+		_ov_TELEMETRY_ENABLED=${TELEMETRY_ENABLED-}
+		_ov_TELEMETRY_APPS_ENABLED=${TELEMETRY_APPS_ENABLED-}
+		_ov_TELEMETRY_CATEGORIES_ENABLED=${TELEMETRY_CATEGORIES_ENABLED-}
+		_ov_TELEMETRY_DOMAINS=${TELEMETRY_DOMAINS-}
+		_ov_TELEMETRY_HASH_DOMAINS=${TELEMETRY_HASH_DOMAINS-}
+		_ov_TELEMETRY_INTERVAL=${TELEMETRY_INTERVAL-}
+		_ov_EVENT_ENABLED=${EVENT_ENABLED-}
+		_ov_EVENT_NIGHT_START=${EVENT_NIGHT_START-}
+		_ov_EVENT_NIGHT_END=${EVENT_NIGHT_END-}
+		_ov_PARENT_MACS=${PARENT_MACS-}
+		_ov_KIDS_EVENT_NOW_HHMM=${KIDS_EVENT_NOW_HHMM-}
+		_ov_OTA_ENABLED=${OTA_ENABLED-}
+		_ov_OTA_PUBKEY_FILE=${OTA_PUBKEY_FILE-}
+		_ov_OTA_WINDOW_START=${OTA_WINDOW_START-}
+		_ov_OTA_WINDOW_END=${OTA_WINDOW_END-}
+		_ov_OTA_CHECK_INTERVAL=${OTA_CHECK_INTERVAL-}
+		_ov_OTA_AUTO_INSTALL=${OTA_AUTO_INSTALL-}
+		_ov_KIDS_OTA_FORCE_WINDOW=${KIDS_OTA_FORCE_WINDOW-}
+		_ov_EXAM_API_BASE=${EXAM_API_BASE-}
+		_ov_MQTT_SECRET=${MQTT_SECRET-}
+		_ov_DEVICE_MODEL=${DEVICE_MODEL-}
+		_ov_KIDS_VERSION=${KIDS_VERSION-}
+		_ov_APP_CATALOG_FILE=${APP_CATALOG_FILE-}
+		_ov_KIDS_DNSMASQ_DIR=${KIDS_DNSMASQ_DIR-}
+		_ov_DEVICE_ID=${DEVICE_ID-}
+		config_load >/dev/null 2>&1 || true
+		if [ -n "$_ov_TELEMETRY_ENABLED" ]; then TELEMETRY_ENABLED=$_ov_TELEMETRY_ENABLED; fi
+		if [ -n "$_ov_TELEMETRY_APPS_ENABLED" ]; then TELEMETRY_APPS_ENABLED=$_ov_TELEMETRY_APPS_ENABLED; fi
+		if [ -n "$_ov_TELEMETRY_CATEGORIES_ENABLED" ]; then TELEMETRY_CATEGORIES_ENABLED=$_ov_TELEMETRY_CATEGORIES_ENABLED; fi
+		if [ -n "$_ov_TELEMETRY_DOMAINS" ]; then TELEMETRY_DOMAINS=$_ov_TELEMETRY_DOMAINS; fi
+		if [ -n "$_ov_TELEMETRY_HASH_DOMAINS" ]; then TELEMETRY_HASH_DOMAINS=$_ov_TELEMETRY_HASH_DOMAINS; fi
+		if [ -n "$_ov_TELEMETRY_INTERVAL" ]; then TELEMETRY_INTERVAL=$_ov_TELEMETRY_INTERVAL; fi
+		if [ -n "$_ov_EVENT_ENABLED" ]; then EVENT_ENABLED=$_ov_EVENT_ENABLED; fi
+		if [ -n "$_ov_EVENT_NIGHT_START" ]; then EVENT_NIGHT_START=$_ov_EVENT_NIGHT_START; fi
+		if [ -n "$_ov_EVENT_NIGHT_END" ]; then EVENT_NIGHT_END=$_ov_EVENT_NIGHT_END; fi
+		if [ -n "$_ov_PARENT_MACS" ]; then PARENT_MACS=$_ov_PARENT_MACS; fi
+		if [ -n "$_ov_KIDS_EVENT_NOW_HHMM" ]; then KIDS_EVENT_NOW_HHMM=$_ov_KIDS_EVENT_NOW_HHMM; fi
+		if [ -n "$_ov_OTA_ENABLED" ]; then OTA_ENABLED=$_ov_OTA_ENABLED; fi
+		if [ -n "$_ov_OTA_PUBKEY_FILE" ]; then OTA_PUBKEY_FILE=$_ov_OTA_PUBKEY_FILE; fi
+		if [ -n "$_ov_OTA_WINDOW_START" ]; then OTA_WINDOW_START=$_ov_OTA_WINDOW_START; fi
+		if [ -n "$_ov_OTA_WINDOW_END" ]; then OTA_WINDOW_END=$_ov_OTA_WINDOW_END; fi
+		if [ -n "$_ov_OTA_CHECK_INTERVAL" ]; then OTA_CHECK_INTERVAL=$_ov_OTA_CHECK_INTERVAL; fi
+		if [ -n "$_ov_OTA_AUTO_INSTALL" ]; then OTA_AUTO_INSTALL=$_ov_OTA_AUTO_INSTALL; fi
+		if [ -n "$_ov_KIDS_OTA_FORCE_WINDOW" ]; then KIDS_OTA_FORCE_WINDOW=$_ov_KIDS_OTA_FORCE_WINDOW; fi
+		if [ -n "$_ov_EXAM_API_BASE" ]; then EXAM_API_BASE=$_ov_EXAM_API_BASE; fi
+		if [ -n "$_ov_MQTT_SECRET" ]; then MQTT_SECRET=$_ov_MQTT_SECRET; fi
+		if [ -n "$_ov_DEVICE_MODEL" ]; then DEVICE_MODEL=$_ov_DEVICE_MODEL; fi
+		if [ -n "$_ov_KIDS_VERSION" ]; then KIDS_VERSION=$_ov_KIDS_VERSION; fi
+		if [ -n "$_ov_APP_CATALOG_FILE" ]; then APP_CATALOG_FILE=$_ov_APP_CATALOG_FILE; fi
+		if [ -n "$_ov_KIDS_DNSMASQ_DIR" ]; then KIDS_DNSMASQ_DIR=$_ov_KIDS_DNSMASQ_DIR; fi
+		if [ -n "$_ov_DEVICE_ID" ]; then DEVICE_ID=$_ov_DEVICE_ID; fi
+		[ -r "$LIB/$mod" ] && . "$LIB/$mod"
+		"$@"
+	)
+}
+
+
+telemetry_fixtures() {
+	export KIDS_TELEMETRY_UPTIME_FILE="$T/uptime"
+	export KIDS_TELEMETRY_WAN_FILE="$T/wan.status"
+	export KIDS_TELEMETRY_LEASES_FILE="$T/leases"
+	export KIDS_TELEMETRY_NETDEV_FILE="$T/netdev"
+	export KIDS_TELEMETRY_APPS_FILE="$T/apps.stat"
+	export KIDS_TELEMETRY_CATEGORIES_FILE="$T/cats.stat"
+	printf '3600.12 1000.00\n' >"$T/uptime"
+	printf 'state=up\nip=203.0.113.9\n' >"$T/wan.status"
+	printf '1765600000 aa:bb:cc:dd:ee:01 192.0.2.11 xiaoming 01:aa:bb:cc:dd:ee:01\n' >"$T/leases"
+	printf '1765600000 aa:bb:cc:dd:ee:02 192.0.2.12 pad 01:aa:bb:cc:dd:ee:02\n' >>"$T/leases"
+	printf 'Inter-|   Receive                                                |  Transmit\n face |bytes    packets errs drop fifo frame compressed multicast|bytes    packets errs drop fifo colls carrier compressed\n  wan: 123456 10 0 0 0 0 0 0 234567 10 0 0 0 0 0 0\n' >"$T/netdev"
+	printf 'com.tencent.mm 1200\ngamexxx 900\n' >"$T/apps.stat"
+	printf 'game 900\nvideo 600\n' >"$T/cats.stat"
+}
+
+test_telemetry_frame_seq_and_privacy() {
+	telemetry_fixtures
+	export TELEMETRY_ENABLED=1 TELEMETRY_APPS_ENABLED=1 TELEMETRY_CATEGORIES_ENABLED=1 TELEMETRY_DOMAINS=0
+	local p1 p2 s1 s2
+	p1=$(run_module telemetry.sh telemetry_payload)
+	p2=$(run_module telemetry.sh telemetry_payload)
+	tassert_contains "$p1" '"wan":{"state":"up","ip":"203.0.113.9"}' 'telemetry: wan fields'
+	tassert_contains "$p1" '"clients":{"total":2,"online":["aa:bb:cc:dd:ee:01","aa:bb:cc:dd:ee:02"]}' 'telemetry: clients online'
+	tassert_contains "$p1" '"traffic":{"rx_bytes":123456' 'telemetry: traffic counters'
+	tassert_contains "$p1" '"apps":{"com.tencent.mm":1200' 'telemetry: apps map'
+	tassert_contains "$p1" '"categories":{"game":900' 'telemetry: categories map'
+	tassert_contains "$p1" '"fw":"1.3.0"' 'telemetry: fw field'
+	case "$p1" in *url* | *chat* | *http*) tfail 'telemetry: must not contain URL/chat fields' ;; esac
+	s1=$(printf '%s' "$p1" | sed -n 's/.*"seq":\([0-9]*\).*/\1/p')
+	s2=$(printf '%s' "$p2" | sed -n 's/.*"seq":\([0-9]*\).*/\1/p')
+	[ "$s2" -gt "$s1" ] || tfail "telemetry: seq must increase ($s1 -> $s2)"
+	tassert_eq 600 "$(stat -c '%a' "$KIDS_RUN_DIR/telemetry/seq" 2>/dev/null)" 'telemetry: seq file 0600'
+	[ "${#p1}" -le 4096 ] || tfail 'telemetry: payload >4096'
+}
+
+test_telemetry_publish_spool_flush() {
+	telemetry_fixtures
+	export TELEMETRY_ENABLED=1
+	export MOCK_PUB_RC=1
+	run_module telemetry.sh telemetry_once >/dev/null 2>&1
+	local spool_n
+	spool_n=$(ls "$KIDS_RUN_DIR/telemetry/spool" 2>/dev/null | wc -l | tr -d ' ')
+	tassert_eq 1 "$spool_n" 'telemetry: publish failure spools frame'
+	unset MOCK_PUB_RC 2>/dev/null || true
+	run_module telemetry.sh telemetry_flush_spool >/dev/null 2>&1
+	spool_n=$(ls "$KIDS_RUN_DIR/telemetry/spool" 2>/dev/null | wc -l | tr -d ' ')
+	tassert_eq 0 "$spool_n" 'telemetry: reconnect flushes spool'
+	tassert_file_contains "$MOCK_PUB_LOG" 'kids/KIDS-TEST01/telemetry' 'telemetry: publishes telemetry topic'
+	tassert_file_contains "$MOCK_PUB_LOG" 'retain=0' 'telemetry: not retained'
+}
+
+test_telemetry_disabled_no_publish() {
+	telemetry_fixtures
+	export TELEMETRY_ENABLED=0
+	local before
+	before=$(wc -l <"$MOCK_PUB_LOG" 2>/dev/null || printf 0)
+	run_module telemetry.sh telemetry_once >/dev/null 2>&1
+	tassert_eq "$before" "$(wc -l <"$MOCK_PUB_LOG" 2>/dev/null || printf 0)" 'telemetry: disabled -> no publish'
+}
+
+test_event_envelope_and_dedupe() {
+	export EVENT_ENABLED=1
+	local rc1 rc2
+	run_module event.sh event_emit wifi.connect low '{"mac":"aa:bb:cc:dd:ee:01"}' 'wifi.aa:bb:cc:dd:ee:01' >/dev/null 2>&1
+	rc1=$?
+	run_module event.sh event_emit wifi.connect low '{"mac":"aa:bb:cc:dd:ee:01"}' 'wifi.aa:bb:cc:dd:ee:01' >/dev/null 2>&1
+	rc2=$?
+	tassert_rc 0 "$rc1" 'event: first emit ok'
+	tassert_rc 2 "$rc2" 'event: duplicate within 24h deduped'
+	tassert_file_contains "$MOCK_PUB_LOG" 'kids/KIDS-TEST01/event' 'event: publishes event topic'
+	tassert_file_contains "$MOCK_PUB_LOG" '"type":"wifi.connect"' 'event: envelope type'
+	tassert_file_contains "$MOCK_PUB_LOG" '"event_id":"' 'event: envelope event_id'
+	# spool + flush
+	export MOCK_PUB_RC=1
+	run_module event.sh event_emit exam.fail low '{"score":50}' 'exam.fail.test1' >/dev/null 2>&1
+	tassert_eq 1 "$(ls "$KIDS_RUN_DIR/events/spool" 2>/dev/null | wc -l | tr -d ' ')" 'event: publish failure spools'
+	unset MOCK_PUB_RC 2>/dev/null || true
+	run_module event.sh event_flush_spool >/dev/null 2>&1
+	tassert_eq 0 "$(ls "$KIDS_RUN_DIR/events/spool" 2>/dev/null | wc -l | tr -d ' ')" 'event: flush spool'
+}
+
+test_event_night_window_and_wifi_detect() {
+	export EVENT_ENABLED=1 EVENT_NIGHT_START=22:00 EVENT_NIGHT_END=06:00
+	local rc
+	KIDS_EVENT_NOW_HHMM=23:00 run_module event.sh event_is_night >/dev/null 2>&1
+	rc=$?
+	tassert_rc 0 "$rc" 'event: 23:00 is night'
+	KIDS_EVENT_NOW_HHMM=12:00 run_module event.sh event_is_night >/dev/null 2>&1
+	rc=$?
+	tassert_rc 1 "$rc" 'event: 12:00 not night'
+	KIDS_EVENT_NOW_HHMM=05:30 run_module event.sh event_is_night >/dev/null 2>&1
+	tassert_rc 0 $? 'event: 05:30 is night (cross-midnight)'
+	# 新客户端接入 + 夜间 → wifi.connect + night.connect；家长 MAC 豁免
+	telemetry_fixtures
+	export TELEMETRY_ENABLED=1 EVENT_ENABLED=1 KIDS_EVENT_NOW_HHMM=23:10 PARENT_MACS=''
+	run_module telemetry.sh telemetry_detect_clients >/dev/null 2>&1
+	tassert_file_contains "$MOCK_PUB_LOG" '"type":"wifi.connect"' 'event: wifi.connect emitted for new client'
+	tassert_file_contains "$MOCK_PUB_LOG" '"type":"night.connect"' 'event: night.connect emitted at night'
+	export PARENT_MACS='aa:bb:cc:dd:ee:01'
+	: >"$KIDS_RUN_DIR/telemetry/clients.seen" 2>/dev/null || true
+	rm -f "$KIDS_RUN_DIR/events/seen"/* 2>/dev/null || true
+	local before_parent after_parent
+	before_parent=$(grep -c '"mac":"aa:bb:cc:dd:ee:01"' "$MOCK_PUB_LOG" 2>/dev/null || printf 0)
+	run_module telemetry.sh telemetry_detect_clients >/dev/null 2>&1
+	after_parent=$(grep -c '"mac":"aa:bb:cc:dd:ee:01"' "$MOCK_PUB_LOG" 2>/dev/null || printf 0)
+	tassert_eq "$before_parent" "$after_parent" 'event: parent MAC exempt (no new parent event)'
+}
+
+test_block_validation_schema() {
+	validate_payload "$(mk_payload b900000001 app.block 1765500000 30 '{"apps":["gamexxx","com.tencent.mm"],"minutes":30}')"
+	tassert_eq 0 "$V_CODE" 'block.validate: app.block valid'
+	validate_payload "$(mk_payload b900000002 app.block 1765500000 30 '{"apps":[]}')"
+	tassert_eq 1001 "$V_CODE" 'block.validate: empty apps rejected'
+	validate_payload "$(mk_payload b900000003 app.block 1765500000 30 '{"apps":["Bad Key;rm"]}')"
+	tassert_eq 1001 "$V_CODE" 'block.validate: app key injection rejected'
+	validate_payload "$(mk_payload b900000004 category.block 1765500000 30 '{"categories":["game","video"],"minutes":10}')"
+	tassert_eq 0 "$V_CODE" 'block.validate: category.block valid'
+	validate_payload "$(mk_payload b900000005 category.block 1765500000 30 '{"categories":["crypto"]}')"
+	tassert_eq 1001 "$V_CODE" 'block.validate: unknown category rejected'
+	validate_payload "$(mk_payload b900000006 net.domain.block 1765500000 30 '{"domain":"evil.example.com","minutes":5}')"
+	tassert_eq 0 "$V_CODE" 'block.validate: net.domain.block valid'
+	validate_payload "$(mk_payload b900000007 net.domain.block 1765500000 30 '{"domain":"bad;domain"}')"
+	tassert_eq 1001 "$V_CODE" 'block.validate: domain injection rejected'
+	validate_payload "$(mk_payload b900000008 app.block 1765500000 30 '{"apps":["a"],"minutes":9999}')"
+	tassert_eq 1001 "$V_CODE" 'block.validate: minutes out of range rejected'
+}
+
+test_block_app_render_nft_dnsmasq() {
+	cat >"$T/app-catalog.json" <<'JSON'
+{"v":1,"version":"2026.12.13","apps":{"gamexxx":{"domains":["game.example.com"],"ips":["198.51.100.9/32"],"category":"game"},"com.tencent.mm":{"domains":["weixin.example.com"],"ips":[],"category":"social"}},"categories":{"game":["game.example.com"]}}
+JSON
+	export APP_CATALOG_FILE="$T/app-catalog.json"
+	export KIDS_DNSMASQ_DIR="$T/dnsmasq.d"
+	mkdir -p "$KIDS_DNSMASQ_DIR"
+	export MOCK_NSLOOKUP_IP='203.0.113.77'
+	run_action app.block.sh --apps 'gamexxx' --minutes 5
+	tassert_rc 0 "$ACTION_RC" 'block.app: action ok'
+	tassert_file_contains "$KIDS_STATE_DIR/block-ips.list" '198.51.100.9/32' 'block.app: catalog IP in nft list'
+	tassert_file_contains "$KIDS_STATE_DIR/block-ips.list" '203.0.113.77' 'block.app: resolved domain IP in nft list'
+	tassert_file_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'address=/game.example.com/0.0.0.0' 'block.app: dnsmasq blackhole'
+	tassert_file_contains "$KIDS_NFT_DIR/active.nft" '198.51.100.9/32' 'block.app: rendered into nft rules'
+	tassert_eq 600 "$(stat -c '%a' "$KIDS_STATE_DIR/block-ips.list" 2>/dev/null)" 'block.app: block list 0600'
+	run_action app.allow.sh --apps 'gamexxx'
+	tassert_rc 0 "$ACTION_RC" 'block.allow: action ok'
+	tassert_file_not_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'game.example.com' 'block.allow: domain cleared'
+}
+
+test_block_category_domain_expiry() {
+	cat >"$T/app-catalog.json" <<'JSON'
+{"v":1,"version":"1","apps":{"gamexxx":{"domains":["game.example.com"],"ips":["198.51.100.9/32"],"category":"game"}},"categories":{"game":["game.example.com"]}}
+JSON
+	export APP_CATALOG_FILE="$T/app-catalog.json" KIDS_DNSMASQ_DIR="$T/dnsmasq.d"
+	mkdir -p "$KIDS_DNSMASQ_DIR"
+	export MOCK_NSLOOKUP_IP='203.0.113.78'
+	run_action category.block.sh --categories game --minutes 10
+	tassert_rc 0 "$ACTION_RC" 'block.category: ok'
+	tassert_file_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'game.example.com' 'block.category: domain rendered'
+	run_action net.domain.block.sh --domain evil.example.com
+	tassert_rc 0 "$ACTION_RC" 'block.domain: ok'
+	tassert_file_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'address=/evil.example.com/0.0.0.0' 'block.domain: blackhole'
+	tassert_file_contains "$KIDS_STATE_DIR/block-ips.list" '203.0.113.78' 'block.domain: resolved IP'
+	run_action net.domain.allow.sh --domain evil.example.com
+	tassert_rc 0 "$ACTION_RC" 'block.domain: allow clears'
+	tassert_file_not_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'evil.example.com' 'block.domain: cleared snippet'
+	# 到期清理：手动把 app 过期时间改为过去 → block_expire 移除
+	cat >"$KIDS_STATE_DIR/blocks/apps" <<'EOF'
+gamexxx 1
+EOF
+	run_module block.sh block_expire >/dev/null 2>&1
+	tassert_eq '' "$(run_module block.sh block_state_list apps 2>/dev/null)" 'block.expire: expired app removed'
+}
+
+test_ota_manifest_verify_and_install() {
+	# Ed25519 测试密钥（仅测试临时目录）
+	openssl genpkey -algorithm ED25519 -out "$T/ota.key" 2>/dev/null || { tfail 'ota: cannot gen key'; return 0; }
+	openssl pkey -in "$T/ota.key" -pubout -out "$T/ota.pub" 2>/dev/null
+	printf 'FAKE IMAGE CONTENT 1.3.1\n' >"$T/ota.img"
+	_sha=$(sha256sum "$T/ota.img" | cut -c1-64)
+	printf '1.3.1\n%s\nhttps://ota.example.test/img.bin\ntest-model\n1.3.0\n' "$_sha" >"$T/canon"
+	openssl pkeyutl -sign -inkey "$T/ota.key" -rawin -in "$T/canon" -out "$T/sig.bin" 2>/dev/null
+	_sig=$(od -An -tx1 <"$T/sig.bin" | tr -d ' \n')
+	node -e '
+		const fs=require("fs")
+		const sha=process.argv[1], sig=process.argv[2]
+		fs.writeFileSync(process.argv[3], JSON.stringify({version:"1.3.1",sha256:sha,url:"https://ota.example.test/img.bin",signature:sig,model:"test-model",min_version:"1.3.0"}))
+	' "$_sha" "$_sig" "$T/manifest.json"
+	printf '{"token":"mock-jwt-token-abc123","expires_in":900}\n' >"$T/http.token.json"
+	export MOCK_HTTP_TOKEN_FILE="$T/http.token.json"
+	export MOCK_HTTP_OTA_MANIFEST_FILE="$T/manifest.json" MOCK_HTTP_OTA_IMAGE_FILE="$T/ota.img"
+	export MOCK_OTA_LOG="$T/ota.log" KIDS_OTA_FORCE_WINDOW=1 OTA_ENABLED=1 OTA_PUBKEY_FILE="$T/ota.pub" EXAM_API_BASE='https://api.example.test' MQTT_SECRET='placeholder-secret-for-tests-000000000000000000000000000000000000' DEVICE_MODEL='test-model'
+	run_module ota.sh ota_check force >/dev/null 2>&1
+	run_module ota.sh ota_install '' '1.3.1' >/dev/null 2>&1
+	local rc=$?
+	tassert_rc 0 "$rc" 'ota: install flow succeeds'	tassert_file_contains "$MOCK_OTA_LOG" 'sysupgrade-argv: [-q]' 'ota: sysupgrade -q preserves config'
+	tassert_file_contains "$MOCK_OTA_LOG" "$_sha" 'ota: sysupgrade image sha256 matches'
+	tassert_file_exists "$KIDS_STATE_DIR/ota/pending" 'ota: pending marker written for health check'
+	tassert_file_contains "$MOCK_PUB_LOG" 'ota.result' 'ota: result event emitted'
+}
+
+test_ota_reject_cases() {
+	openssl genpkey -algorithm ED25519 -out "$T/ota.key" 2>/dev/null || return 0
+	openssl pkey -in "$T/ota.key" -pubout -out "$T/ota.pub" 2>/dev/null
+	printf 'IMG' >"$T/ota.img"
+	_sha=$(sha256sum "$T/ota.img" | cut -c1-64)
+	sign_manifest() { # version sha url model min -> file
+		printf '%s\n%s\n%s\n%s\n%s\n' "$1" "$2" "$3" "$4" "$5" >"$T/canon"
+		openssl pkeyutl -sign -inkey "$T/ota.key" -rawin -in "$T/canon" -out "$T/sig.bin" 2>/dev/null
+		_s=$(od -An -tx1 <"$T/sig.bin" | tr -d ' \n')
+		node -e 'const fs=require("fs");fs.writeFileSync(process.argv[1],JSON.stringify({version:process.argv[2],sha256:process.argv[3],url:process.argv[4],signature:process.argv[5],model:process.argv[6],min_version:process.argv[7]}))' "$T/m.json" "$1" "$2" "$3" "$_s" "$4" "$5"
+	}
+	local out
+	# 正常基准
+	sign_manifest 1.3.1 "$_sha" 'https://ota.example.test/img.bin' test-model 1.3.0
+	out=$(OTA_PUBKEY_FILE="$T/ota.pub" DEVICE_MODEL=test-model KIDS_VERSION=1.3.0 run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_manifest_verify "$1"; echo rc=$?' _ "$T/m.json" 2>&1)
+	tassert_contains "$out" 'rc=0' 'ota.reject: valid baseline'
+	# 篡改签名
+	node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync(process.argv[1]));m.signature=m.signature.replace(/^./,"0");fs.writeFileSync(process.argv[2],JSON.stringify(m))' "$T/m.json" "$T/m.bad.json"
+	out=$(OTA_PUBKEY_FILE="$T/ota.pub" DEVICE_MODEL=test-model KIDS_VERSION=1.3.0 run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_manifest_verify "$1"; echo rc=$?' _ "$T/m.bad.json" 2>&1)
+	tassert_contains "$out" 'rc=4' 'ota.reject: forged signature rejected'
+	# 机型不符
+	sign_manifest 1.3.1 "$_sha" 'https://ota.example.test/img.bin' other-model 1.3.0
+	out=$(OTA_PUBKEY_FILE="$T/ota.pub" DEVICE_MODEL=test-model KIDS_VERSION=1.3.0 run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_manifest_verify "$1"; echo rc=$?' _ "$T/m.json" 2>&1)
+	tassert_contains "$out" 'rc=5' 'ota.reject: model mismatch rejected'
+	# 防降级
+	sign_manifest 1.2.9 "$_sha" 'https://ota.example.test/img.bin' test-model 1.2.0
+	out=$(OTA_PUBKEY_FILE="$T/ota.pub" DEVICE_MODEL=test-model KIDS_VERSION=1.3.0 run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_manifest_verify "$1"; echo rc=$?' _ "$T/m.json" 2>&1)
+	tassert_contains "$out" 'rc=3' 'ota.reject: downgrade rejected'
+	# 非 https URL
+	sign_manifest 1.3.1 "$_sha" 'http://ota.example.test/img.bin' test-model 1.3.0
+	out=$(OTA_PUBKEY_FILE="$T/ota.pub" DEVICE_MODEL=test-model KIDS_VERSION=1.3.0 run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_manifest_verify "$1"; echo rc=$?' _ "$T/m.json" 2>&1)
+	tassert_contains "$out" 'rc=1' 'ota.reject: non-https url rejected'
+	# 缺公钥 fail-closed（先用合法 https manifest，避免被前面的 http 检查提前拒绝）
+	sign_manifest 1.3.1 "$_sha" 'https://ota.example.test/img.bin' test-model 1.3.0
+	out=$(OTA_PUBKEY_FILE="$T/missing.pub" DEVICE_MODEL=test-model KIDS_VERSION=1.3.0 run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_manifest_verify "$1"; echo rc=$?' _ "$T/m.json" 2>&1)
+	tassert_contains "$out" 'rc=6' 'ota.reject: missing pubkey fail-closed'
+}
+
+test_ota_validate_and_action_params() {
+	validate_payload "$(mk_payload b910000001 ota.update 1765500000 30 '{"manifest_id":"m-1","version":"1.3.1"}')"
+	tassert_eq 0 "$V_CODE" 'ota.validate: valid params'
+	tassert_eq 'm-1' "$V_MANIFEST_ID" 'ota.validate: manifest_id parsed'
+	tassert_eq '1.3.1' "$V_VERSION" 'ota.validate: version parsed'
+	validate_payload "$(mk_payload b910000002 ota.update 1765500000 30 '{"manifest_id":"m-1"}')"
+	tassert_eq 1001 "$V_CODE" 'ota.validate: missing version rejected'
+	validate_payload "$(mk_payload b910000003 ota.update 1765500000 30 '{"manifest_id":"m-1;reboot","version":"1.3.1"}')"
+	tassert_eq 1001 "$V_CODE" 'ota.validate: invalid manifest_id rejected'
+	validate_payload "$(mk_payload b910000004 exam.begin 1765500000 30 '{"paper_id":"p1","duration_sec":1800,"paper_token":"tok-1"}')"
+	tassert_eq 0 "$V_CODE" 'exam.begin: valid params'
+}
+
+test_exam_portal_events() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	export EVENT_ENABLED=1
+	run_exam GET 'op=config' ''
+	tassert_file_contains "$MOCK_PUB_LOG" '"type":"portal.enter"' 'exam events: portal.enter emitted'
+	run_exam GET 'op=paper' ''
+	local tok
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"]}"
+	tassert_file_contains "$MOCK_PUB_LOG" '"type":"exam.start"' 'exam events: exam.start emitted'
+	tassert_file_contains "$MOCK_PUB_LOG" '"type":"exam.pass"' 'exam events: exam.pass emitted'
+}
+
+test_telemetry_payload_trim_over_4096() {
+	telemetry_fixtures
+	# 构造超长 online 列表（32 个 MAC）+ 大量 apps，触发 payload 裁剪
+	: >"$T/leases"
+	local i
+	for i in $(seq 1 32); do
+		printf '1765600000 aa:bb:cc:dd:ee:%02x 192.0.2.%d host%d 01:aa:bb:cc:dd:ee:%02x\n' "$i" "$i" "$i" "$i" >>"$T/leases"
+	done
+	export TELEMETRY_ENABLED=1 TELEMETRY_APPS_ENABLED=1 TELEMETRY_CATEGORIES_ENABLED=1
+	local p
+	p=$(run_module telemetry.sh telemetry_payload)
+	[ "${#p}" -le 4096 ] || tfail "telemetry: trim failed (len=${#p})"
+	tassert_contains "$p" '"seq":' 'telemetry.trim: still valid frame'
+	tassert_contains "$p" '"tx_bytes":' 'telemetry.trim: traffic kept'
+}
+
+test_block_nft_failure_rolls_back() {
+	cat >"$T/app-catalog.json" <<'JSON'
+{"v":1,"version":"1","apps":{"gamexxx":{"domains":["game.example.com"],"ips":["198.51.100.9/32"],"category":"game"}}}
+JSON
+	export APP_CATALOG_FILE="$T/app-catalog.json" KIDS_DNSMASQ_DIR="$T/dnsmasq.d"
+	mkdir -p "$KIDS_DNSMASQ_DIR"
+	export MOCK_NFT_RC=1
+	run_action app.block.sh --apps gamexxx
+	tassert_rc "$(code_exit_status 1005)" "$ACTION_RC" 'block.rollback: nft failure returns fail-closed'
+	tassert_eq '' "$(cat "$KIDS_STATE_DIR/blocks/apps" 2>/dev/null)" 'block.rollback: block list rolled back'
+	unset MOCK_NFT_RC 2>/dev/null || true
+}
+
+test_ota_window_reject() {
+	openssl genpkey -algorithm ED25519 -out "$T/ota.key" 2>/dev/null || return 0
+	openssl pkey -in "$T/ota.key" -pubout -out "$T/ota.pub" 2>/dev/null
+	printf 'IMG' >"$T/ota.img"
+	_sha=$(sha256sum "$T/ota.img" | cut -c1-64)
+	printf '1.3.1\n%s\nhttps://ota.example.test/img.bin\ntest-model\n1.3.0\n' "$_sha" >"$T/canon"
+	openssl pkeyutl -sign -inkey "$T/ota.key" -rawin -in "$T/canon" -out "$T/sig.bin" 2>/dev/null
+	_sig=$(od -An -tx1 <"$T/sig.bin" | tr -d ' \n')
+	node -e 'const fs=require("fs");fs.writeFileSync(process.argv[1],JSON.stringify({version:"1.3.1",sha256:process.argv[2],url:"https://ota.example.test/img.bin",signature:process.argv[3],model:"test-model",min_version:"1.3.0"}))' "$T/m.json" "$_sha" "$_sig"
+	# 当前时间窗口之外（+2h~+3h）
+	_ws=$(date -d '+2 hour' +%H:%M 2>/dev/null || date -v+2H +%H:%M 2>/dev/null || printf '23:59')
+	_we=$(date -d '+3 hour' +%H:%M 2>/dev/null || date -v+3H +%H:%M 2>/dev/null || printf '23:59')
+	local out
+	out=$(OTA_ENABLED=1 OTA_PUBKEY_FILE="$T/ota.pub" DEVICE_MODEL=test-model KIDS_VERSION=1.3.0 OTA_WINDOW_START="$_ws" OTA_WINDOW_END="$_we" run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_manifest_verify "$1" >/dev/null 2>&1; ota_in_window; echo rc=$?' _ "$T/m.json" 2>&1)
+	tassert_contains "$out" 'rc=1' 'ota.window: outside maintenance window rejected'
+	out=$(KIDS_OTA_FORCE_WINDOW=1 OTA_WINDOW_START="$_ws" OTA_WINDOW_END="$_we" run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_in_window; echo rc=$?' 2>&1)
+	tassert_contains "$out" 'rc=0' 'ota.window: forced window override (test/ops)'
+}

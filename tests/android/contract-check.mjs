@@ -30,6 +30,7 @@
  *   N. 演示版（demo 变体）：DEMO_MODE 仅 demo=true、演示数据无网络/密钥、跳过登录、deliverables 产物
  *   O. 正式版新 UI（v2，src/main）：5 Tab/管控中心/登录+服务器设置/真实接线/示例空态
  *   P. release 正式版构建：测试签名(.signing,gitignore)/四变体/deliverables
+ *   Q. APP 1.1（T52a）：版本 API/升级弹窗/FileProvider、告警中心/通知权限/免打扰、usr 事件订阅
  *   K. XML 良构性（简易解析，无第三方依赖）
  */
 import fs from 'node:fs';
@@ -254,9 +255,10 @@ try {
     'android.permission.FOREGROUND_SERVICE_DATA_SYNC',
     'android.permission.INTERNET',
     'android.permission.POST_NOTIFICATIONS',
+    'android.permission.REQUEST_INSTALL_PACKAGES',
   ].sort();
   check(
-    '权限为最小集（INTERNET/ACCESS_NETWORK_STATE/FGS/FGS_DATA_SYNC/POST_NOTIFICATIONS）',
+    '权限为最小集（INTERNET/ACCESS_NETWORK_STATE/FGS/FGS_DATA_SYNC/POST_NOTIFICATIONS/REQUEST_INSTALL_PACKAGES）',
     JSON.stringify(perms) === JSON.stringify(expectedPerms),
     perms.join(', '),
   );
@@ -1200,7 +1202,7 @@ try {
   must('示例数据横幅（明确标注「示例数据」）', v2ui, /示例数据 · 仅用于预览界面/);
   must('后端未就绪空态 + 「查看示例」按钮', v2ui, /backendEmptyState[\s\S]{0,3000}查看示例/);
   const statsPage = v2Read('StatsPage.kt');
-  must('统计页真实模式空态+查看示例', statsPage, /if \(!DemoV2Data\.isDemoMode\)[\s\S]{0,500}realEmptyPage/);
+  must('统计页正式版接真实遥测（T52b）', statsPage, /if \(!DemoV2Data\.isDemoMode\) return buildReal\(host\)/);
   const planPage = v2Read('PlanPage.kt');
   must('计划页真实模式空态+查看示例', planPage, /if \(!DemoV2Data\.isDemoMode\)[\s\S]{0,500}realEmptyPage/);
   for (const [name, file, feature] of [
@@ -1268,6 +1270,173 @@ try {
   must('README 记录未验证项（真机登录联调/正式签名/lintVital）', readme, /未验证[\s\S]{0,1200}(真机|lintVital|签名)/);
 } catch (e) {
   bad('P. release 正式版构建检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// Q. APP 1.1（T52a）：版本 API/升级弹窗/安装、告警中心/通知权限/免打扰、usr 事件订阅
+// ---------------------------------------------------------------------------
+try {
+  const v2 = A('app/src/main/java/com/kidscloud/app/v2');
+  const v2Read = (rel) => {
+    const file = path.join(v2, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const appGradle = read('app/build.gradle.kts');
+  must('版本号升级（versionCode>=2 / versionName 1.1.x）', appGradle, /versionCode = [2-9][0-9]*[\s\S]{0,120}versionName = "1\.1\./);
+  must('升级检查仅 release 启用（UPGRADE_ENABLED）', appGradle, /buildConfigField\("boolean", "UPGRADE_ENABLED", "true"\)/);
+  const upgradeFalseCount = (appGradle.match(/buildConfigField\("boolean", "UPGRADE_ENABLED", "false"\)/g) || []).length;
+  check('debug/staging/demo 升级检查关闭（UPGRADE_ENABLED=false ×3）', upgradeFalseCount === 3, 'count=' + upgradeFalseCount);
+
+  // 版本 API / 升级
+  const updateClient = v2Read('AppUpdateClient.kt');
+  must('版本 API 客户端（GET /api/app/version?platform=android）', updateClient, /\/api\/app\/version\?platform=android&channel=/);
+  const versionParser = v2Read('AppVersionParser.kt');
+  must('版本响应字段：version_code/version_name/min_version_code/sha256/force/changelog', versionParser, /version_code[\s\S]{0,400}sha256[\s\S]{0,400}changelog[\s\S]{0,400}force/);
+  const versionInfo = v2Read('AppVersionInfo.kt');
+  must('升级策略纯函数（强更/可选/忽略/MinVersion）', versionInfo, /object UpgradePolicy[\s\S]{0,600}fun decide\([\s\S]{0,600}FORCE[\s\S]{0,400}OPTIONAL/);
+  must('下载校验 sha256（不伪造成功）', versionInfo, /fun downloadValid[\s\S]{0,300}sha256Matches/);
+  const upgradeManager = v2Read('UpgradeManager.kt');
+  must('升级弹窗：强更/可选 + 下载 + sha256 校验', upgradeManager, /UpgradeAction\.FORCE[\s\S]{0,6000}MessageDigest\.getInstance\("SHA-256"\)/);
+  must('FileProvider 安装 intent（ACTION_VIEW + package-archive）', upgradeManager, /FileProvider\.getUriForFile[\s\S]{0,600}application\/vnd\.android\.package-archive/);
+  must('未知来源安装引导（MANAGE_UNKNOWN_APP_SOURCES）', upgradeManager, /ACTION_MANAGE_UNKNOWN_APP_SOURCES/);
+
+  const manifest = read('app/src/main/AndroidManifest.xml');
+  must('Manifest 声明 REQUEST_INSTALL_PACKAGES（升级安装）', manifest, /android\.permission\.REQUEST_INSTALL_PACKAGES/);
+  must('Manifest FileProvider + file_paths', manifest, /FileProvider[\s\S]{0,600}@xml\/file_paths/);
+  check('FileProvider paths 资源存在（res/xml/file_paths.xml）', fs.existsSync(A('app/src/main/res/xml/file_paths.xml')));
+
+  // 告警中心 / 通知设置
+  must('告警中心页面存在', v2Read('AlertCenterActivity.kt'), /class AlertCenterActivity[\s\S]{0,3000}AlertRules\.FILTERS/);
+  must('告警中心：未读/已读/全部已读/空态', v2Read('AlertCenterActivity.kt'), /unreadCount\(\)[\s\S]{0,1500}markAllRead\(\)[\s\S]{0,1500}暂无告警/);
+  must('通知设置页存在（免打扰/告警类型/权限）', v2Read('NotificationSettingsActivity.kt'), /class NotificationSettingsActivity[\s\S]{0,4000}免打扰[\s\S]{0,2000}POST_NOTIFICATIONS/);
+  must('Manifest 声明告警中心/通知设置 Activity（exported=false）', manifest, /AlertCenterActivity"[\s\S]{0,300}exported="false"[\s\S]{0,300}NotificationSettingsActivity/);
+  const mainActivityForNotify = read('app/src/main/java/com/kidscloud/app/v2/MainActivity.kt');
+  must('Android 13 通知权限运行时申请（RequestPermission）', mainActivityForNotify, /ActivityResultContracts\.RequestPermission\(\)/);
+  must('通知权限申请使用 POST_NOTIFICATIONS', mainActivityForNotify, /POST_NOTIFICATIONS/);
+  must('通知渠道：告警 HIGH + 服务 LOW', v2Read('AlertNotifications.kt'), /CHANNEL_ALERTS[\s\S]{0,400}IMPORTANCE_HIGH[\s\S]{0,600}CHANNEL_SERVICE[\s\S]{0,400}IMPORTANCE_LOW/);
+  must('免打扰跨零点规则 + 类型订阅（纯逻辑）', v2Read('AlertEvent.kt'), /fun withinDnd\([\s\S]{0,600}fun shouldNotify\(/);
+  must('告警去重（eventId / 10 分钟窗口）', v2Read('AlertStore.kt'), /it\.eventId == event\.eventId/);
+  must('首页红点入口（告警未读）', v2Read('HomePage.kt'), /alertEntry\([\s\S]{0,600}unreadCount\(\)/);
+  must('我的：告警中心/通知设置/检查更新入口', v2Read('ProfilePage.kt'), /告警中心[\s\S]{0,800}通知设置[\s\S]{0,800}检查更新/);
+  must('通知设置可打开系统通知设置', v2Read('NotificationSettingsActivity.kt'), /ACTION_APP_NOTIFICATION_SETTINGS/);
+
+  // MQTT usr 事件订阅
+  const topicBuilder = read('app/src/main/java/com/kidscloud/app/mqtt/TopicBuilder.kt');
+  must('TopicBuilder 支持 usr/{uid}/events（仅本人）', topicBuilder, /fun userEventsTopic\(userId: String\)[\s\S]{0,600}USER_ROOT[\s\S]{0,300}events/);
+  must('MqttManager 订阅 usr 事件主题（best-effort，不破坏设备连接）', read('app/src/main/java/com/kidscloud/app/mqtt/MqttManager.kt'), /subscribeUserEventsQuietly[\s\S]{0,600}userEventsTopic/);
+  must('事件入库 + 通知（AlertParser/AlertStore/AlertNotifications）', read('app/src/main/java/com/kidscloud/app/mqtt/MqttManager.kt'), /handleUserEvent[\s\S]{0,800}AlertStore\.add[\s\S]{0,400}AlertNotifications\.show/);
+  check('告警事件解析器存在', fs.existsSync(path.join(v2, 'AlertParser.kt')));
+  must('离线事件补齐（GET /api/events?since=）', v2Read('EventSyncClient.kt'), /\/api\/events\?since=/);
+  must('本地 last-seen（AlertPrefs.lastEventSinceIso）', v2Read('AlertPrefs.kt'), /fun lastEventSinceIso\([\s\S]{0,300}fun setLastEventSinceIso\(/);
+
+  // JVM 单测与 runner 纳入
+  const runner = read('../tests/android/run-jvm-tests.sh');
+  must('JVM runner 纳入 UpgradePolicy/AlertRules 纯逻辑与单测', runner, /v2\/AppVersionInfo\.kt[\s\S]{0,3000}v2\/UpgradePolicyTest\.kt[\s\S]{0,1500}v2\/AlertRulesTest\.kt/);
+  check('升级策略单测文件存在', fs.existsSync(A('app/src/test/java/com/kidscloud/app/v2/UpgradePolicyTest.kt')));
+  check('告警规则单测文件存在', fs.existsSync(A('app/src/test/java/com/kidscloud/app/v2/AlertRulesTest.kt')));
+
+  // 无 GMS：不引入 Firebase/Play Services
+  const deps = appGradle;
+  mustNot('未引入 GMS/Firebase 依赖（无 Google Play Services 场景）', deps, /com\.google\.firebase|com\.google\.android\.gms/);
+} catch (e) {
+  bad('Q. APP 1.1（升级/告警/通知）检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// R. APP 1.1 第二包（T52b）：遥测统计接线、应用/类别阻断（/api/device/actions）、事件补齐
+// ---------------------------------------------------------------------------
+try {
+  const v2 = A('app/src/main/java/com/kidscloud/app/v2');
+  const v2Read = (rel) => {
+    const file = path.join(v2, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const apiClient = read('app/src/main/java/com/kidscloud/app/net/ApiClient.kt');
+  must('ApiClient：GET /api/telemetry/summary?days=', apiClient, /\/api\/telemetry\/summary\?days=/);
+  must('ApiClient：GET /api/events?since=', apiClient, /\/api\/events\?limit=[\s\S]{0,300}since=/);
+  must('ApiClient：POST /api/device/actions', apiClient, /\/api\/device\/actions/);
+  must('家长接口均带 Bearer 鉴权（newJsonRequest authenticated=true）', apiClient, /telemetrySummary[\s\S]{0,800}authenticated = true/);
+  must('device/actions 带 Bearer 鉴权', apiClient, /deviceAction[\s\S]{0,2600}authenticated = true/);
+  const telemetryParser = v2Read('TelemetryParser.kt');
+  must('telemetry summary 解析 totals/daily/devices', telemetryParser, /optJSONObject\("totals"\)[\s\S]{0,3000}optJSONArray\("daily"\)[\s\S]{0,3000}optJSONArray\("devices"\)/);
+  must('apps/categories 可选解析（缺失时空态，不伪造）', telemetryParser, /optJSONObject\("apps"\)[\s\S]{0,400}optJSONObject\("categories"\)/);
+
+  const statsPage = v2Read('StatsPage.kt');
+  must('统计页正式版接真实 summary（非空态占位）', statsPage, /private fun buildReal\(host: MainActivity\)[\s\S]{0,1200}DemoV2Data\.realSummary/);
+  must('统计页日/周/月按 days 切片 + 趋势折线', statsPage, /daysForPeriod\(period\)[\s\S]{0,5000}LineChartView/);
+  must('统计页加载/错误重试/空态', statsPage, /realSummaryLoading[\s\S]{0,600}realSummaryError[\s\S]{0,800}暂无统计数据/);
+  must('统计页口径标注（网络时长/域名级识别，非屏幕时间）', statsPage, /网络使用时长口径[\s\S]{0,400}域名级识别/);
+  must('分应用/类别：接 summary.apps/categories（流量字节）', statsPage, /categoryUsageRows\(summary\)[\s\S]{0,1500}appUsageRows\(summary\)/);
+  must('分应用/类别为空时真实空态（不伪造示例）', statsPage, /暂无应用\/类别数据/);
+  mustNot('统计页真实模式不再使用「查看示例」占位', statsPage, /查看示例（示例数据）/);
+
+  const homePage = v2Read('HomePage.kt');
+  must('首页设备卡真实今日网络时长（summary）', homePage, /todayMinutes\(summary, device\.id\)[\s\S]{0,500}网络时长口径/);
+  must('首页刷新同时刷新遥测', homePage, /refreshRealDevices\(\)[\s\S]{0,200}refreshTelemetry\(\)/);
+  const mainActivity = read('app/src/main/java/com/kidscloud/app/v2/MainActivity.kt');
+  must('MainActivity 拉取 30 天遥测并缓存', mainActivity, /fun refreshTelemetry\(\)[\s\S]{0,900}telemetrySummary\(30\)[\s\S]{0,600}realSummary = summary/);
+
+  const cloudCatalog = v2Read('CloudActionCatalog.kt');
+  must('云端动作白名单：app.block/app.allow/category.block/category.allow', cloudCatalog, /APP_BLOCK[\s\S]{0,200}APP_ALLOW[\s\S]{0,200}CATEGORY_BLOCK[\s\S]{0,200}CATEGORY_ALLOW/);
+  must('动作参数约束（≤20 项/±分钟 1–240/类别合法）', cloudCatalog, /MAX_ITEMS = 20[\s\S]{0,5000}request\.minutes !in 1\.\.240/);
+  const deviceDetail = v2Read('DeviceDetailActivity.kt');
+  must('设备详情按类别阻断/放行走 /api/device/actions', deviceDetail, /confirmCloudAction\([\s\S]{0,1200}V2RealRepository\.deviceAction/);
+  must('设备详情二次确认 + 云端受理回显', deviceDetail, /AlertDialog\.Builder\(this\)[\s\S]{0,600}CloudActionCatalog\.describe[\s\S]{0,1200}云端已受理/);
+  must('设备详情应用级 app.block 入口（输入 app key）', deviceDetail, /showAppKeyDialog[\s\S]{0,600}appBlock\/app\.allow|输入应用 key/);
+  const controlPage = v2Read('ControlPage.kt');
+  must('管控中心应用管控入口打开设备详情应用 Tab（正式版）', controlPage, /realDevices\.isNotEmpty\(\)[\s\S]{0,300}openDeviceDetail\(DemoV2Data\.realDevices\.first\(\)\.id, 1\)/);
+
+  const eventSync = v2Read('EventSyncClient.kt');
+  must('EventSyncClient 使用 /api/events?since= 分页 + 合并 next_since', eventSync, /V2RealRepository\.events\(since, limit = 100\)[\s\S]{0,1200}mergePages/);
+  const alertCenter = v2Read('AlertCenterActivity.kt');
+  must('告警中心打开时云端补齐事件', alertCenter, /syncFromCloud\(\)[\s\S]{0,900}EventSyncClient/);
+  must('事件 ISO ts/acked：AlertParser 解析 ISO ts + acked→已读', v2Read('AlertParser.kt'), /parseTimestamp\(json\.opt\("ts"\)\)[\s\S]{0,5000}read = acked/);
+  must('事件增量同步使用 next_since（MainActivity）', mainActivity, /lastEventSinceIso[\s\S]{0,2500}setLastEventSinceIso/);
+
+  const runner = read('../tests/android/run-jvm-tests.sh');
+  must('JVM runner 纳入 TelemetryModels/CloudActionCatalog 与单测', runner, /v2\/TelemetryModels\.kt[\s\S]{0,1500}v2\/CloudActionCatalog\.kt[\s\S]{0,4000}v2\/TelemetryModelsTest\.kt[\s\S]{0,3000}v2\/CloudActionCatalogTest\.kt/);
+  check('遥测/动作单测文件存在', fs.existsSync(A('app/src/test/java/com/kidscloud/app/v2/TelemetryModelsTest.kt')) && fs.existsSync(A('app/src/test/java/com/kidscloud/app/v2/CloudActionCatalogTest.kt')));
+} catch (e) {
+  bad('R. APP 1.1 第二包（统计/阻断/事件）检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// S. APP 1.1 收尾（T61）：summary apps/categories 展示、事件分页与 ack
+// ---------------------------------------------------------------------------
+try {
+  const v2 = A('app/src/main/java/com/kidscloud/app/v2');
+  const v2Read = (rel) => {
+    const file = path.join(v2, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const apiClient = read('app/src/main/java/com/kidscloud/app/net/ApiClient.kt');
+  must('事件接口解析 has_more/next_since', apiClient, /hasMore = json\.optBoolean\("has_more", false\)/);
+  must('已读 ack：POST /api/events/{event_id}/ack', apiClient, /\/api\/events\/[\s\S]{0,160}\/ack/);
+  const eventPage = v2Read('CloudApiModels.kt');
+  must('EventPage 携带 hasMore（T58 分页）', eventPage, /val hasMore: Boolean = false/);
+  const eventRules = v2Read('EventSyncRules.kt');
+  must('分页合并/去重/已读优先纯逻辑（mergePages/effectiveRead）', eventRules, /fun mergePages[\s\S]{0,1200}fun effectiveRead/);
+  must('分页上限（防异常服务端无限 has_more）', eventRules, /fun shouldRequestNext[\s\S]{0,300}maxPages/);
+  const eventSync = v2Read('EventSyncClient.kt');
+  must('EventSyncClient 按 has_more 循环拉取并合并', eventSync, /shouldRequestNext\(page\.hasMore[\s\S]{0,600}mergePages/);
+  const alertCenter = v2Read('AlertCenterActivity.kt');
+  must('告警中心已读调用云端 ack（V2RealRepository.ackEvent）', alertCenter, /fun ackRemote\([\s\S]{0,500}V2RealRepository\.ackEvent/);
+  must('ack 失败降级本地已读（LOCAL_FALLBACK 提示）', alertCenter, /LOCAL_FALLBACK[\s\S]{0,300}本地已读|云端已读同步失败，已按本地已读处理/);
+  must('全部已读批量 ack（失败停止）', alertCenter, /ackRemoteBatch\([\s\S]{0,1200}return@launch/);
+  const alertStore = v2Read('AlertStore.kt');
+  must('云端 acked 可把本地未读升级为已读（不反向回退）', alertStore, /EventSyncRules\.effectiveRead\(existing\.read, event\.read\)/);
+  const statsPage = v2Read('StatsPage.kt');
+  must('分应用/类别按流量展示（字节格式化，非秒/分钟）', statsPage, /formatBytes\(rowData\.value\)/);
+  must('统计页文档口径：域名级识别/非屏幕时间', statsPage, /域名级识别/);
+  const runner = read('../tests/android/run-jvm-tests.sh');
+  must('JVM runner 纳入 EventSyncRules/CloudApiModels 与单测', runner, /v2\/CloudApiModels\.kt[\s\S]{0,800}v2\/EventSyncRules\.kt[\s\S]{0,800}v2\/EventSyncRulesTest\.kt/);
+  check('事件分页/ack 单测文件存在', fs.existsSync(A('app/src/test/java/com/kidscloud/app/v2/EventSyncRulesTest.kt')));
+  check('telemetry usage rows 单测覆盖（usageRows/appUsageRows）', /usageRowsSorted|appAndCategoryUsageRows/.test(read('app/src/test/java/com/kidscloud/app/v2/TelemetryModelsTest.kt')));
+} catch (e) {
+  bad('S. APP 1.1 收尾（apps/categories + 分页 ack）检查', String(e.message || e));
 }
 
 // ---------------------------------------------------------------------------

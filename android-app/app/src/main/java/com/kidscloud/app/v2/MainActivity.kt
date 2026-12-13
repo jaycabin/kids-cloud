@@ -1,7 +1,12 @@
 package com.kidscloud.app.v2
 
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AlertDialog
 import android.view.ViewGroup
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -34,6 +39,24 @@ class MainActivity : AppCompatActivity() {
     private lateinit var nav: BottomNavView
     private var tabIndex = 0
     private var realInitialized = false
+    private var lastEventSyncMs = 0L
+
+    /** 通知权限（Android 13+）：拒绝也不影响告警入库/红点，只影响系统通知。 */
+    private val notificationPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        V2.toast(
+            this,
+            if (granted) "通知权限已开启" else "未开启通知权限：告警仍会在告警中心显示，但不会弹系统通知",
+        )
+    }
+
+    /** 告警变化时刷新首页红点（仅当前在首页时重建，避免打断其他 Tab 操作）。 */
+    private val alertListener: () -> Unit = {
+        runOnUiThread {
+            if (::content.isInitialized && tabIndex == 0) switchTab(0)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -56,8 +79,18 @@ class MainActivity : AppCompatActivity() {
         root.addView(nav, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 58f)))
         setContentView(root)
 
+        AlertStore.init(this)
+        AlertNotifications.ensureChannels(this)
+        AlertStore.addListener(alertListener)
+        requestNotificationPermissionIfNeeded()
         if (!DemoV2Data.isDemoMode) initReal()
         switchTab(0)
+        if (!DemoV2Data.isDemoMode) UpgradeManager.maybeCheck(this)
+    }
+
+    override fun onDestroy() {
+        AlertStore.removeListener(alertListener)
+        super.onDestroy()
     }
 
     override fun onResume() {
@@ -65,6 +98,10 @@ class MainActivity : AppCompatActivity() {
         if (!::content.isInitialized) return
         if (!DemoV2Data.isDemoMode && !DemoV2Data.realLoading && DemoV2Data.realDevices.isEmpty()) {
             refreshRealDevices()
+        }
+        syncEventsFromCloud()
+        if (!DemoV2Data.isDemoMode && DemoV2Data.realSummary == null && !DemoV2Data.realSummaryLoading) {
+            refreshTelemetry()
         }
         switchTab(tabIndex)
     }
@@ -102,6 +139,31 @@ class MainActivity : AppCompatActivity() {
             }
         }
         refreshRealDevices()
+        refreshTelemetry()
+    }
+
+    /** T50b：拉取 30 天遥测汇总（页面按日/周/月切片）；失败保留旧缓存并展示错误。 */
+    fun refreshTelemetry() {
+        if (DemoV2Data.isDemoMode) return
+        DemoV2Data.realSummaryLoading = true
+        DemoV2Data.realSummaryError = null
+        if (::content.isInitialized) switchTab(tabIndex)
+        lifecycleScope.launch {
+            try {
+                val summary = V2RealRepository.telemetrySummary(30)
+                DemoV2Data.realSummary = summary
+                DemoV2Data.realSummaryLoading = false
+            } catch (e: ApiException) {
+                DemoV2Data.realSummaryLoading = false
+                DemoV2Data.realSummaryError = e.userMessage
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                DemoV2Data.realSummaryLoading = false
+                DemoV2Data.realSummaryError = "统计数据加载失败：" + (e.message ?: "网络异常")
+            }
+            if (::content.isInitialized) switchTab(tabIndex)
+        }
     }
 
     /** 重新拉取真实设备列表；失败时展示可操作错误（重试/重新登录）。 */
@@ -248,6 +310,54 @@ class MainActivity : AppCompatActivity() {
 
     fun openGuest() {
         startActivity(GuestActivity.intent(this))
+    }
+
+    fun openAlertCenter() {
+        startActivity(AlertCenterActivity.intent(this))
+    }
+
+    fun openNotificationSettings() {
+        startActivity(NotificationSettingsActivity.intent(this))
+    }
+
+    /** 手动检查更新（「我的」入口；release 才实际请求版本 API）。 */
+    fun checkUpdateManually() {
+        UpgradeManager.maybeCheck(this, manual = true)
+    }
+
+    /** Android 13+ 首次进主界面时解释并申请通知权限（拒绝不阻塞使用）。 */
+    private fun requestNotificationPermissionIfNeeded() {
+        if (!AlertNotifications.permissionRequired() || AlertNotifications.canPost(this)) return
+        if (DemoV2Data.isDemoMode) return
+        if (AlertPrefs.permissionAsked(this)) return
+        AlertPrefs.markPermissionAsked(this)
+        AlertDialog.Builder(this)
+            .setTitle("开启通知")
+            .setMessage(
+                "开启通知后，可及时收到深夜连接 WiFi、进入认证门户、答题结果、设备离线等告警。\n\n" +
+                    "即使不开启，告警仍会记录在「告警中心」并显示红点。",
+            )
+            .setNegativeButton("暂不", null)
+            .setPositiveButton("开启") { _, _ ->
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+            .show()
+    }
+
+    /** 离线/被杀期间事件补齐（GET /api/events?since=ISO，1 分钟节流；read 取云端 acked）。 */
+    private fun syncEventsFromCloud() {
+        if (DemoV2Data.isDemoMode || DemoV2Data.demoSession) return
+        val now = System.currentTimeMillis()
+        if (now - lastEventSyncMs < 60_000L) return
+        lastEventSyncMs = now
+        lifecycleScope.launch {
+            val page = EventSyncClient(this@MainActivity).fetch(AlertPrefs.lastEventSinceIso(this@MainActivity))
+            if (page.events.isNotEmpty()) {
+                page.events.forEach { event -> AlertStore.add(event) }
+            }
+            AlertPrefs.setLastEventSinceIso(this@MainActivity, page.nextSince)
+            if (::content.isInitialized && tabIndex == 0) switchTab(0)
+        }
     }
 
     private fun goLogin() {

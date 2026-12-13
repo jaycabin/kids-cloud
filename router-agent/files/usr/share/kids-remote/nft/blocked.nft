@@ -21,6 +21,18 @@ flush table inet kids_remote
 add chain inet kids_remote forward { type filter hook forward priority filter; policy accept; }
 add rule inet kids_remote forward ip daddr { @WHITELIST4@ } accept
 add rule inet kids_remote forward ip6 daddr { @WHITELIST6@ } accept
+# @BLOCK_BEGIN@
+# ---- 应用/类别/域名阻断（T49b）：白名单 accept 之后 drop（家长 allow 优先；net.block 最高）----
+add rule inet kids_remote forward ip daddr { @BLOCK4@ } drop
+add rule inet kids_remote forward ip6 daddr { @BLOCK6@ } drop
+# @BLOCK_END@
+# @WG_BEGIN@
+# ---- walled garden（v1.8）：版本化 IP/CIDR 放行（门户/云 API/MQTT/试卷/OTA/NTP/激活）----
+#      版本 @WGVER@；列表来自 /etc/kids-remote/walled-garden.list（仅 IP/CIDR，域名由云端解析）
+#      为空时整段不渲染（保持 legacy 行为）
+add rule inet kids_remote forward ip daddr { @WG4@ } accept
+add rule inet kids_remote forward ip6 daddr { @WG6@ } accept
+# @WG_END@
 add rule inet kids_remote forward counter
 add rule inet kids_remote forward drop
 # @CAPTIVE_BEGIN@

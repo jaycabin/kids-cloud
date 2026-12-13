@@ -75,6 +75,10 @@ for (const relative of [
   'package.json',
   'sql/001_admin.sql',
   'sql/002_v15.sql',
+  'sql/003_exam.sql',
+  'sql/004_telemetry.sql',
+  'sql/005_ota_appver.sql',
+  'sql/006_telemetry_categories.sql',
   'scripts/seed.mjs',
   'src/app.js',
   'src/index.js',
@@ -127,6 +131,30 @@ for (const table of ['firmware', 'ota_jobs', 'content_banks', 'tickets', 'ticket
 }
 check('V1.5 admins.totp_enabled ALTER ADD COLUMN IF NOT EXISTS', /ALTER TABLE admins ADD COLUMN IF NOT EXISTS totp_enabled/.test(v15sql));
 check('V1.5 SQL 幂等（CREATE INDEX IF NOT EXISTS）', /CREATE INDEX IF NOT EXISTS/.test(v15sql));
+
+const examSqlPath = ADMIN_API + '/sql/003_exam.sql';
+check('存在 V1.8 SQL 003_exam.sql', existsSync(examSqlPath));
+const examSql = existsSync(examSqlPath) ? read(examSqlPath) : '';
+for (const table of ['question_bank', 'exam_templates', 'exam_papers', 'exam_attempts', 'exam_events']) {
+  check(`SQL 包含 V1.8 表 ${table}`, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`).test(examSql));
+}
+check('V1.8 answers_cipher/answers_key 分离且 answers_key 列幂等', /answers_key\s+text NOT NULL/.test(examSql) && /ADD COLUMN IF NOT EXISTS answers_key/.test(examSql));
+check('V1.8 SQL 幂等（CREATE INDEX IF NOT EXISTS）', /CREATE INDEX IF NOT EXISTS/.test(examSql));
+
+const telemetrySql = fsReadSafe(ADMIN_API + '/sql/004_telemetry.sql');
+for (const table of ['telemetry_raw', 'telemetry_hourly', 'telemetry_daily', 'telemetry_dlq', 'event_rules']) {
+  check(`SQL 包含 T50b 遥测表 ${table}`, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`).test(telemetrySql));
+}
+check('T50b 遥测幂等（partial unique + CREATE INDEX IF NOT EXISTS）', /telemetry_raw_telemetry_uniq/.test(telemetrySql) && /telemetry_raw_event_uniq/.test(telemetrySql) && /CREATE INDEX IF NOT EXISTS/.test(telemetrySql));
+const categoriesSql = fsReadSafe(ADMIN_API + '/sql/006_telemetry_categories.sql');
+check('T58 006：telemetry_daily.top_categories + event_acks（幂等）', /ADD COLUMN IF NOT EXISTS top_categories/.test(categoriesSql) && /CREATE TABLE IF NOT EXISTS event_acks/.test(categoriesSql));
+check('admin-migrate 已扩 001→006', /006_telemetry_categories\.sql/.test(fsReadSafe(REPO_ROOT + '/scripts/admin-migrate.sh')));
+const otaAppverSql = fsReadSafe(ADMIN_API + '/sql/005_ota_appver.sql');
+for (const table of ['command_jobs', 'ota_devices', 'app_versions']) {
+  check(`SQL 包含 T50b 表 ${table}`, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`).test(otaAppverSql));
+}
+check('T50b devices.secret_version + firmware/ota_jobs 增量 + alerts 类型扩展幂等', /ALTER TABLE devices ADD COLUMN IF NOT EXISTS secret_version/.test(otaAppverSql) && /ALTER TABLE firmware ADD COLUMN IF NOT EXISTS signature/.test(otaAppverSql) && /ALTER TABLE ota_jobs ADD COLUMN IF NOT EXISTS executor_state/.test(otaAppverSql) && /alerts_type_check/.test(otaAppverSql));
+check('admin-migrate 已扩 001→005', /004_telemetry\.sql/.test(fsReadSafe(REPO_ROOT + '/scripts/admin-migrate.sh')) && /005_ota_appver\.sql/.test(fsReadSafe(REPO_ROOT + '/scripts/admin-migrate.sh')));
 check('admins.role CHECK 五角色', /role\s+text NOT NULL CHECK \(role IN \('superadmin','operator','support','tech','viewer'\)\)/.test(sql));
 check('activation_codes CHECK 16位 [A-Z2-9]', /\^\[A-Z2-9\]\{16\}\$/.test(sql));
 check('admin_audit 索引存在', /admin_audit_ts_idx/.test(sql) && /admin_audit_action_idx/.test(sql));
@@ -194,6 +222,40 @@ const EXPECTED_ROUTES = [
   ['POST', '/api/admin/auth/2fa/disable'],
   ['POST', '/api/admin/internal/heartbeat'],
   ['POST', '/api/admin/alerts/refresh'],
+  // V1.8 题库/试卷/记录（docs/02 §6.5）
+  ['GET', '/api/admin/question-bank'],
+  ['GET', '/api/admin/question-bank/:id'],
+  ['POST', '/api/admin/question-bank'],
+  ['PATCH', '/api/admin/question-bank/:id'],
+  ['DELETE', '/api/admin/question-bank/:id'],
+  ['POST', '/api/admin/question-bank/import'],
+  ['GET', '/api/admin/exam-templates'],
+  ['GET', '/api/admin/exam-templates/:id'],
+  ['POST', '/api/admin/exam-templates'],
+  ['PATCH', '/api/admin/exam-templates/:id'],
+  ['POST', '/api/admin/exam-templates/:id/publish'],
+  ['POST', '/api/admin/exam-templates/:id/gray'],
+  ['POST', '/api/admin/exam-templates/:id/archive'],
+  ['GET', '/api/admin/exam-papers'],
+  ['GET', '/api/admin/exam-papers/:id'],
+  ['GET', '/api/admin/exam-papers/export'],
+  ['GET', '/api/admin/exam-attempts'],
+  ['GET', '/api/admin/exam-attempts/export'],
+  // T50b（docs/02 v1.8 §6.5）
+  ['GET', '/api/admin/telemetry/overview'],
+  ['GET', '/api/admin/telemetry/devices/:device_id'],
+  ['GET', '/api/admin/events'],
+  ['POST', '/api/admin/events/:id/ack'],
+  ['GET', '/api/admin/commands'],
+  ['POST', '/api/admin/commands/:id/retry'],
+  ['POST', '/api/admin/ota-jobs/:id/execute'],
+  ['POST', '/api/admin/ota-jobs/:id/pause'],
+  ['GET', '/api/admin/ota-jobs/:id/progress'],
+  ['GET', '/api/admin/app-versions'],
+  ['POST', '/api/admin/app-versions'],
+  ['PATCH', '/api/admin/app-versions/:id'],
+  ['POST', '/api/admin/app-versions/:id/publish'],
+  ['POST', '/api/admin/app-versions/:id/archive'],
 ];
 for (const [method, routePath] of EXPECTED_ROUTES) {
   check(`路由 ${method} ${routePath}`, registered.has(`${method} ${routePath}`));
@@ -214,7 +276,7 @@ if (!webExists) {
   check('无外部 CDN 依赖', !/https?:\/\/(cdn|unpkg|jsdelivr|fonts\.googleapis)/i.test(indexHtml + webSource));
   check('同源资源（assets/app.js）', /assets\/app\.js/.test(indexHtml));
 
-  const webRoutes = new Set((webSource.match(/#\/[a-z-]*/g) ?? []).map((item) => item.trim()));
+  const webRoutes = new Set((webSource.match(/#\/[a-z/-]*/g) ?? []).map((item) => item.trim()));
   for (const pageRoute of ['#/login', '#/devices', '#/families', '#/orders', '#/codes', '#/service', '#/alerts', '#/audit', '#/operators']) {
     check(`页面路由 ${pageRoute}`, webRoutes.has(pageRoute));
   }
@@ -232,6 +294,26 @@ if (!webExists) {
     }
   } else {
     skip('V1.5 页面路由（#/firmware/#/content/#/tickets）', 'admin-web V1.5 页面尚未交付（前端并行 Agent）');
+  }
+
+  // V1.8 题库/试卷/记录页面（T51）：交付后自动转为硬断言
+  const v18PageRoutes = ['#/exam/bank', '#/exam/templates', '#/exam/records'];
+  const webHasV18Pages = v18PageRoutes.some((pageRoute) => webRoutes.has(pageRoute));
+  if (webHasV18Pages) {
+    for (const pageRoute of v18PageRoutes) check(`V1.8 页面路由 ${pageRoute}`, webRoutes.has(pageRoute));
+    for (const copy of ['题库', '试卷', '考试记录', '灰度']) check(`V1.8 关键文案“${copy}”`, webSource.includes(copy));
+  } else {
+    skip('V1.8 页面路由（#/exam/*）', 'admin-web T51 页面尚未交付（后续任务）');
+  }
+
+  // T50b 页面（T51b）：交付后自动硬断言
+  const t50bPageRoutes = ['#/telemetry', '#/events', '#/commands', '#/ota', '#/app-versions'];
+  const webHasT50bPages = t50bPageRoutes.some((pageRoute) => webRoutes.has(pageRoute));
+  if (webHasT50bPages) {
+    for (const pageRoute of t50bPageRoutes) check(`T50b 页面路由 ${pageRoute}`, webRoutes.has(pageRoute));
+    for (const copy of ['遥测', '事件', '命令', 'OTA', 'APP 版本']) check(`T50b 关键文案“${copy}”`, webSource.includes(copy));
+  } else {
+    skip('T50b 页面路由（#/telemetry/#/events/#/commands/#/ota/#/app-versions）', 'admin-web T51b 页面尚未交付（后续任务）');
   }
 
   // 前端实际消费的 API 路径必须全部在后端注册
@@ -289,6 +371,53 @@ check('README 说明生产 pg / 本地 PGlite / 默认密码仅本地 / JWT secr
 const seedLogic = fsReadSafe(ADMIN_API + '/src/seed.js');
 check('seed 数据库无明文密码（argon2 hash）', /hashPassword/.test(seedLogic) && /INSERT INTO admins[\s\S]{0,200}password_hash/.test(seedLogic));
 check('seed 默认密码仅本地常量且有警告（scripts + index）', /123456/.test(seedLogic) && /WARN|warn/.test(seedSource));
+
+// V1.8 exam（docs/02 v1.8 §6.5/§7.4；A29–A34 的静态面）
+check('V1.8 迁移链 003 进入 admin-api PGlite schemaFiles', /003_exam\.sql/.test(read(ADMIN_API + '/src/index.js')));
+check('V1.8 权限 exam:read/exam:write 存在', /exam:read/.test(read(ADMIN_API + '/src/policy.js')) && /exam:write/.test(read(ADMIN_API + '/src/policy.js')));
+const examRecordsSource = fsReadSafe(ADMIN_API + '/src/routes/exam-records.js');
+const examRecordsCode = examRecordsSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+check('V1.8 管理端记录/导出剔除答案与密钥', !/answers_cipher|answers_key/.test(examRecordsCode) && /csv/i.test(examRecordsSource));
+const EXAM_API = path.join(REPO_ROOT, 'exam-api');
+for (const relative of ['package.json', 'src/app.js', 'src/index.js', 'src/config.js', 'src/db.js', 'src/auth.js', 'src/paper.js', 'src/routes/exam.js', 'src/routes/health.js', 'scripts/dev.mjs', 'test/exam.test.js']) {
+  check(`存在 exam-api/${relative}`, existsSync(path.join(EXAM_API, relative)));
+}
+const examAuthSource = fsReadSafe(EXAM_API + '/src/auth.js');
+check('A30 静态面：exam-api 校验 aud/scope/sec_ver/ttl', ['aud', 'scope', 'sec_ver', 'ttl'].every((token) => examAuthSource.includes(token)));
+check('A30 静态面：rotate/disable/unbind 后旧 token 失效', /token_revoked/.test(examAuthSource) && /owner_user/.test(examAuthSource) && /device_forbidden/.test(examAuthSource));
+const examPaperSource = fsReadSafe(EXAM_API + '/src/paper.js');
+check('A29 静态面：answers_cipher 与 answers_key 分离下发', /answers_cipher/.test(examPaperSource) && /answers_key/.test(examPaperSource) && /encryptAnswers/.test(examPaperSource));
+check('A29 静态面：云端不判分/不解锁（无 quiz.unlock）', !/quiz\.unlock/.test(examPaperSource) && /recordResult/.test(examPaperSource));
+check('A29 静态面：AES-256-GCM + 日志 redact answers 密钥', /aes-256-gcm/i.test(examPaperSource) && /answers_cipher\.key/.test(read(EXAM_API + '/src/app.js')));
+check('V1.8 默认值 10 题/100 分/60 通过/30min', /question_count: 10/.test(examPaperSource) && /pass_score: 60/.test(examPaperSource) && /duration_sec: 1800/.test(examPaperSource));
+
+// T50b：bind-api 设备 JWT / 家长事件遥测动作 / svc:ingest（A30/A31）
+const BIND_API = path.join(REPO_ROOT, 'bind-api');
+for (const relative of ['src/routes/device-token.js', 'src/routes/events.js', 'src/routes/telemetry.js', 'src/routes/actions.js', 'src/routes/app-version.js']) {
+  check(`存在 bind-api/${relative}`, existsSync(path.join(BIND_API, relative)));
+}
+const bindRoutesSource = ['device-token', 'events', 'telemetry', 'actions', 'app-version'].map((file) => fsReadSafe(`${BIND_API}/src/routes/${file}.js`)).join('\n');
+for (const endpoint of ['/api/device/token', '/api/events', '/api/telemetry/summary', '/api/device/actions', '/api/app/version']) {
+  check(`bind-api 路由 ${endpoint}`, bindRoutesSource.includes(endpoint));
+}
+check('T58 bind-api 事件分页 + 家长 ack + summary apps/categories', /has_more/.test(fsReadSafe(BIND_API + '/src/routes/events.js')) && /event_acks/.test(fsReadSafe(BIND_API + '/src/routes/events.js')) && /top_categories/.test(fsReadSafe(BIND_API + '/src/routes/telemetry.js')));
+const deviceTokenSource = fsReadSafe(BIND_API + '/src/routes/device-token.js');
+check('A30 bind-api 设备 JWT：aud/scope/sec_ver/ttl + 锁定', /aud/.test(deviceTokenSource) && /scope/.test(deviceTokenSource) && /sec_ver/.test(deviceTokenSource) && /locked/.test(deviceTokenSource) && /secret_version/.test(deviceTokenSource));
+const mqttRouteSource = fsReadSafe(BIND_API + '/src/routes/mqtt.js');
+check('A31 svc:ingest 内部身份 + 只订阅 4 类主题/禁止发布', /svc:ingest/.test(mqttRouteSource) && /service_cannot_publish/.test(mqttRouteSource) && mqttRouteSource.includes('cmd/result'));
+const bindConfigSource = fsReadSafe(BIND_API + '/src/config.js');
+check('bind-api 配置 DEVICE_JWT_SECRET / INGEST_MQTT_PASSWORD', /DEVICE_JWT_SECRET/.test(bindConfigSource) && /INGEST_MQTT_PASSWORD/.test(bindConfigSource));
+
+// T50b：ingest-worker 交付物
+const INGEST = path.join(REPO_ROOT, 'ingest-worker');
+for (const relative of ['package.json', 'src/worker.js', 'src/mqtt.js', 'src/config.js', 'src/index.js', 'src/publisher.js', 'test/worker.test.js']) {
+  check(`存在 ingest-worker/${relative}`, existsSync(path.join(INGEST, relative)));
+}
+const workerSource = fsReadSafe(INGEST + '/src/worker.js');
+check('T50b worker 幂等/乱序/聚合/事件规则/命令重试/OTA 进度', /ON CONFLICT/.test(workerSource) && /stale/.test(workerSource) && /telemetry_hourly/.test(workerSource) && /event_rules/.test(workerSource) && /pumpCommands/.test(workerSource) && /ota_devices/.test(workerSource));
+check('T58 worker 聚合 top_categories Top10', /top_categories/.test(workerSource) && /jsonb_each_text/.test(workerSource));
+const workerPkg = JSON.parse(read(INGEST + '/package.json'));
+check('ingest-worker 依赖 mqtt/pg/pino/zod + aedes/pglite 测试', ['mqtt', 'pg', 'pino', 'zod'].every((name) => Boolean(workerPkg.dependencies?.[name])) && Boolean(workerPkg.devDependencies?.aedes) && Boolean(workerPkg.devDependencies?.['@electric-sql/pglite']));
 
 const scanFiles = [
   ...walkFiles(path.join(ADMIN_API, 'src'), (file) => /\.(js|mjs)$/.test(file)),

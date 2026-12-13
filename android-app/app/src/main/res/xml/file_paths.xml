@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- APP 升级下载目录：仅暴露 cache/updates（FileProvider 按需临时授权读）。 -->
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path
+        name="updates"
+        path="updates/" />
+    <external-cache-path
+        name="external_updates"
+        path="updates/" />
+</paths>

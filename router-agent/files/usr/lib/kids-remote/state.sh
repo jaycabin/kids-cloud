@@ -238,6 +238,86 @@ state_summary_json() {
 # ---------------------------------------------------------------------------
 # 白名单（nftables 只能匹配 IP/CIDR，不能匹配域名）
 # ---------------------------------------------------------------------------
+# ---------------------------------------------------------------------------
+# walled garden（v1.8/T49a）：版本化的放行 IP/CIDR 列表（域名由云端解析后下发）
+#   * 列表/版本写在 $KIDS_STATE_DIR，0600；渲染进 blocked.nft 的 anonymous nft set；
+#   * 版本原子替换：state_wg_set 先写候选列表+版本，nft -f 成功后才算生效；
+#     nft 失败时旧 active.nft/旧内核规则保留（state_apply_policy 语义），列表不丢；
+#   * 只允许 IP/CIDR（nft 不能匹配域名）；非法行整行拒绝（fail-closed，不清空旧列表）。
+# ---------------------------------------------------------------------------
+state_wg_file() { printf '%s' "${KIDS_WG_FILE:-$KIDS_STATE_DIR/walled-garden.list}"; }
+state_wg_version_file() { printf '%s' "$(state_wg_file).version"; }
+state_wg_version() {
+	_f=$(state_wg_version_file)
+	[ -r "$_f" ] || { printf '0'; return 0; }
+	_v=$(head -n 1 "$_f" 2>/dev/null | tr -d ' \n')
+	is_uint "${_v:-}" && printf '%s' "$_v" || printf '0'
+}
+state_wg_get() {
+	_f=$(state_wg_file)
+	[ -s "$_f" ] || return 0
+	while IFS= read -r _e; do
+		valid_cidr "$_e" || continue
+		printf '%s\n' "$_e"
+	done <"$_f"
+}
+state_wg_get4() { state_wg_get | awk 'index($0, ":") == 0 { if (n++) printf ", "; printf "%s", $0 }'; }
+state_block_file() { printf '%s' "$KIDS_STATE_DIR/block-ips.list"; }
+state_block_get() { _f=$(state_block_file); [ -s "$_f" ] || return 0; while IFS= read -r _e; do valid_cidr "$_e" || continue; printf '%s\n' "$_e"; done <"$_f"; }
+state_block_get4() { state_block_get | awk 'index($0, ":") == 0 { if (n++) printf ", "; printf "%s", $0 }'; }
+state_block_get6() { state_block_get | awk 'index($0, ":") > 0 { if (n++) printf ", "; printf "%s", $0 }'; }
+state_wg_get6() { state_wg_get | awk 'index($0, ":") > 0 { if (n++) printf ", "; printf "%s", $0 }'; }
+state_wg_set() { # version cidr...
+	_wgv=$1
+	shift
+	valid_uint_range "$_wgv" 0 65535 || {
+		log_err 'walled garden: invalid version'
+		return 1
+	}
+	[ $# -gt 0 ] || {
+		log_err 'walled garden: refusing empty list'
+		return 1
+	}
+	ensure_state_dir
+	_tmp="$(state_wg_file).tmp.$$"
+	: >"$_tmp" 2>/dev/null || return 1
+	_n=0
+	for _e in "$@"; do
+		case "$_e" in
+			*[!0-9A-Fa-f:./]*) log_err 'walled garden: invalid entry rejected'; rm -f "$_tmp"; return 1 ;;
+		esac
+		valid_cidr "$_e" || {
+			log_err 'walled garden: invalid cidr rejected'
+			rm -f "$_tmp" 2>/dev/null
+			return 1
+		}
+		printf '%s\n' "$_e" >>"$_tmp"
+		_n=$((_n + 1))
+	done
+	[ "$_n" -le 256 ] || {
+		log_err 'walled garden: too many entries'
+		rm -f "$_tmp" 2>/dev/null
+		return 1
+	}
+	chmod 600 "$_tmp" 2>/dev/null || true
+	mv -f "$_tmp" "$(state_wg_file)" || {
+		rm -f "$_tmp" 2>/dev/null
+		return 1
+	}
+	_vtmp="$(state_wg_version_file).tmp.$"
+	printf '%s\n' "$_wgv" >"$_vtmp" 2>/dev/null || {
+		rm -f "$_vtmp" 2>/dev/null
+		return 1
+	}
+	chmod 600 "$_vtmp" 2>/dev/null || true
+	mv -f "$_vtmp" "$(state_wg_version_file)" || {
+		rm -f "$_vtmp" 2>/dev/null
+		return 1
+	}
+	log_info "walled garden updated (version=$_wgv entries=$_n)"
+	return 0
+}
+
 state_whitelist_defaults() {
 	printf '%s' "${QUIZ_WHITELIST:-203.0.113.0/24 2001:db8::/32}"
 }
@@ -330,6 +410,22 @@ state_render_ruleset() { # template_name -> $KIDS_NFT_DIR/active.nft.new
 	mkdir -p "$KIDS_NFT_DIR" 2>/dev/null || true
 	_wl4=$(state_whitelist_get4)
 	_wl6=$(state_whitelist_get6)
+	# walled garden（版本化列表；为空时整段删除，保持 legacy 行为）
+	_wg4=$(state_wg_get4)
+	_wg6=$(state_wg_get6)
+	# v1.8/T49b：应用/类别/域名阻断 IP（drop，位于 whitelist accept 之后 → 家长 allow 优先）
+	_blk4=$(state_block_get4)
+	_blk6=$(state_block_get6)
+	_wgver=$(state_wg_version)
+	_wg_enabled=${WALLED_GARDEN_VERSION:-0}
+	if [ "$_wgver" -le 0 ] && [ "$_wg_enabled" -gt 0 ]; then
+		_wgver=$_wg_enabled
+	fi
+	if [ "$_wgver" -le 0 ] || { [ -z "$_wg4" ] && [ -z "$_wg6" ]; }; then
+		_wg4=''
+		_wg6=''
+		_wgver=0
+	fi
 	# 可选 captive redirect（默认关）：仅 blocked 模板含占位行；关闭时整段删除。
 	# 只在 locked/answering 态注入，unlocked 模板无该段。
 	# 守卫（T23 P2）：captive=1 但 portal=0 时禁止渲染 redirect——答题页未启动时
@@ -343,13 +439,20 @@ state_render_ruleset() { # template_name -> $KIDS_NFT_DIR/active.nft.new
 	fi
 	_out="$KIDS_NFT_DIR/active.nft.new"
 	_tmp="$_out.tmp.$$"
-	awk -v w4="$_wl4" -v w6="$_wl6" -v cap="$_cap" -v cif="$_cap_if" -v cport="$_cap_port" '
+	awk -v w4="$_wl4" -v w6="$_wl6" -v wg4="$_wg4" -v wg6="$_wg6" -v wgver="$_wgver" \
+		-v blk4="$_blk4" -v blk6="$_blk6" \
+		-v cap="$_cap" -v cif="$_cap_if" -v cport="$_cap_port" '
 		BEGIN { skip = 0 }
 		/@CAPTIVE_BEGIN@/ { if (cap == "1") next; skip = 1; next }
 		/@CAPTIVE_END@/ { if (skip) skip = 0; next }
 		skip { next }
 		/@WHITELIST4@/ { if (w4 == "") next; gsub(/@WHITELIST4@/, w4) }
 		/@WHITELIST6@/ { if (w6 == "") next; gsub(/@WHITELIST6@/, w6) }
+		/@WG4@/ { if (wg4 == "") next; gsub(/@WG4@/, wg4) }
+		/@WG6@/ { if (wg6 == "") next; gsub(/@WG6@/, wg6) }
+		/@WGVER@/ { gsub(/@WGVER@/, wgver) }
+		/@BLOCK4@/ { if (blk4 == "") next; gsub(/@BLOCK4@/, blk4) }
+		/@BLOCK6@/ { if (blk6 == "") next; gsub(/@BLOCK6@/, blk6) }
 		{
 			if (cap == "1") {
 				gsub(/@CAPTIVE_IF@/, cif)

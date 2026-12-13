@@ -19,6 +19,9 @@
     <!-- Android 13+ 展示前台服务/连接状态通知 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <!-- APP 升级：下载 APK 后通过系统安装器安装（无 GMS 侧载；不静默安装）。 -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <application
         android:name=".KidsCloudApp"
         android:allowBackup="false"
@@ -66,6 +69,14 @@
             android:name=".v2.GuestActivity"
             android:exported="false"
             android:theme="@style/Theme.KidsCloud.V2" />
+        <activity
+            android:name=".v2.AlertCenterActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2" />
+        <activity
+            android:name=".v2.NotificationSettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2" />
 
         <!-- 旧登录/设备列表/控制页保留为非主入口兜底（旧流程代码，不再从桌面进入）。 -->
         <activity
@@ -81,6 +92,17 @@
             android:name=".ui.ControlActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+
+        <!-- APP 升级 APK 的 FileProvider（仅本应用可授权读；authority 随 applicationId 变化）。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
 
         <!-- MQTT 前台服务：connection 生命周期 + 常驻通知；不接收外部 Intent。 -->
         <service

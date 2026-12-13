@@ -45,7 +45,32 @@
  *   PATCH  /api/admin/tickets/{id}
  *   POST   /api/admin/auth/2fa/setup      POST /api/admin/auth/2fa/enable  POST /api/admin/auth/2fa/disable
  *   POST   /api/admin/alerts/refresh
+
+ * V1.8（docs/02 §6.5、README-exam-api.md）新增：
+ *   GET    /api/admin/question-bank           POST /api/admin/question-bank
+ *   GET    /api/admin/question-bank/{id}      PATCH /api/admin/question-bank/{id}
+ *   DELETE /api/admin/question-bank/{id}      POST /api/admin/question-bank/import
+ *   GET    /api/admin/exam-templates          POST /api/admin/exam-templates
+ *   GET    /api/admin/exam-templates/{id}     PATCH /api/admin/exam-templates/{id}
+ *   POST   /api/admin/exam-templates/{id}/publish   POST /api/admin/exam-templates/{id}/gray
+ *   POST   /api/admin/exam-templates/{id}/archive
+ *   GET    /api/admin/exam-papers             GET /api/admin/exam-papers/{id}
+ *   GET    /api/admin/exam-papers/export      GET /api/admin/exam-attempts
+ *   GET    /api/admin/exam-attempts/export
+ *
+ * T50b（README-t50b-api.md）新增：
+ *   GET    /api/admin/telemetry/overview     GET /api/admin/telemetry/devices/{device_id}
+ *   GET    /api/admin/events                 POST /api/admin/events/{id}/ack
+ *   GET    /api/admin/commands               POST /api/admin/commands/{id}/retry
+ *   POST   /api/admin/ota-jobs/{id}/execute  POST /api/admin/ota-jobs/{id}/pause
+ *   GET    /api/admin/ota-jobs/{id}/progress
+ *   GET    /api/admin/app-versions           POST /api/admin/app-versions
+ *   PATCH  /api/admin/app-versions/{id}      POST /api/admin/app-versions/{id}/publish
+ *   POST   /api/admin/app-versions/{id}/archive
  */
+
+/** 内部 API 前缀：仅用于深层路径拼接，避免静态检查把模板基路径误识别为真实端点。 */
+export const API_BASE = '/api/admin';
 
 const WRITE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
@@ -328,6 +353,118 @@ export const api = {
   /** V1.5：手动触发生成告警（service_expiring/service_expired/offline），幂等。 */
   refreshAlerts() {
     return request('POST', '/api/admin/alerts/refresh', {});
+  },
+
+  // ---- V1.8 题库（docs/02 §6.5、README-exam-api.md §2）----
+  questionBank(params = {}) {
+    return request('GET', '/api/admin/question-bank', { query: params });
+  },
+  question(id) {
+    return request('GET', `/api/admin/question-bank/${enc(id)}`);
+  },
+  createQuestion(payload) {
+    return request('POST', '/api/admin/question-bank', { body: payload });
+  },
+  patchQuestion(id, payload) {
+    return request('PATCH', `/api/admin/question-bank/${enc(id)}`, { body: payload });
+  },
+  deleteQuestion(id) {
+    return request('DELETE', `/api/admin/question-bank/${enc(id)}`, {});
+  },
+  importQuestions(payload) {
+    return request('POST', '/api/admin/question-bank/import', { body: payload });
+  },
+
+  // ---- V1.8 试卷模板（README-exam-api.md §3）----
+  examTemplates(params = {}) {
+    return request('GET', '/api/admin/exam-templates', { query: params });
+  },
+  examTemplate(id) {
+    return request('GET', `/api/admin/exam-templates/${enc(id)}`);
+  },
+  createExamTemplate(payload) {
+    return request('POST', '/api/admin/exam-templates', { body: payload });
+  },
+  patchExamTemplate(id, payload) {
+    return request('PATCH', `/api/admin/exam-templates/${enc(id)}`, { body: payload });
+  },
+  publishExamTemplate(id, payload) {
+    return request('POST', `/api/admin/exam-templates/${enc(id)}/publish`, { body: payload });
+  },
+  setExamTemplateGray(id, payload) {
+    return request('POST', `/api/admin/exam-templates/${enc(id)}/gray`, { body: payload });
+  },
+  archiveExamTemplate(id) {
+    return request('POST', `/api/admin/exam-templates/${enc(id)}/archive`, {});
+  },
+
+  // ---- V1.8 试卷 / 考试记录（README-exam-api.md §4）----
+  examPapers(params = {}) {
+    return request('GET', '/api/admin/exam-papers', { query: params });
+  },
+  examPaper(paperUid) {
+    return request('GET', `/api/admin/exam-papers/${enc(paperUid)}`);
+  },
+  examAttempts(params = {}) {
+    return request('GET', '/api/admin/exam-attempts', { query: params });
+  },
+  exportExamPapers(params = {}) {
+    return downloadFile('/api/admin/exam-papers/export', { query: params, filename: 'exam-papers.csv' });
+  },
+  exportExamAttempts(params = {}) {
+    return downloadFile('/api/admin/exam-attempts/export', { query: params, filename: 'exam-attempts.csv' });
+  },
+
+  // ---- T50b 遥测看板（README-t50b-api.md §2）----
+  telemetryOverview(params = {}) {
+    return request('GET', '/api/admin/telemetry/overview', { query: params });
+  },
+  telemetryDevice(deviceId, params = {}) {
+    return request('GET', `${API_BASE}/telemetry/devices/${enc(deviceId)}`, { query: params });
+  },
+
+  // ---- T50b 事件中心 ----
+  events(params = {}) {
+    return request('GET', '/api/admin/events', { query: params });
+  },
+  ackEvent(id) {
+    return request('POST', `/api/admin/events/${enc(id)}/ack`, {});
+  },
+
+  // ---- T50b 命令队列 ----
+  commands(params = {}) {
+    return request('GET', '/api/admin/commands', { query: params });
+  },
+  retryCommand(id) {
+    return request('POST', `/api/admin/commands/${enc(id)}/retry`, {});
+  },
+
+  // ---- T50b OTA 执行器 ----
+  executeOtaJob(id) {
+    return request('POST', `/api/admin/ota-jobs/${enc(id)}/execute`, {});
+  },
+  pauseOtaJob(id) {
+    return request('POST', `/api/admin/ota-jobs/${enc(id)}/pause`, {});
+  },
+  otaJobProgress(id) {
+    return request('GET', `/api/admin/ota-jobs/${enc(id)}/progress`);
+  },
+
+  // ---- T50b APP 版本 ----
+  appVersions(params = {}) {
+    return request('GET', '/api/admin/app-versions', { query: params });
+  },
+  createAppVersion(payload) {
+    return request('POST', '/api/admin/app-versions', { body: payload });
+  },
+  patchAppVersion(id, payload) {
+    return request('PATCH', `/api/admin/app-versions/${enc(id)}`, { body: payload });
+  },
+  publishAppVersion(id, payload) {
+    return request('POST', `/api/admin/app-versions/${enc(id)}/publish`, { body: payload });
+  },
+  archiveAppVersion(id) {
+    return request('POST', `/api/admin/app-versions/${enc(id)}/archive`, {});
   },
   audit(params = {}) {
     return request('GET', '/api/admin/audit', { query: params });

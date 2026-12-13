@@ -15,14 +15,17 @@
     "verify:android-jvm": "bash tests/android/run-jvm-tests.sh",
     "verify:e2e": "cd tests/local-e2e && npm test",
     "verify:android-apk": "bash tests/android/build-apk.sh",
-    "verify:full": "npm run verify && npm run verify:router-lifecycle && npm run verify:staging-mock && npm run verify:load && npm run verify:android-apk && npm run verify:android-apk-staging",
+    "verify:full": "npm run verify && npm run verify:cloud && npm run verify:router-lifecycle && npm run verify:staging-mock && npm run verify:load && npm run verify:android-apk && npm run verify:android-apk-staging",
     "verify:android-apk-staging": "bash tests/android/build-apk.sh --variant staging",
     "verify:router-lifecycle": "node router-agent/tools/simulate-install.mjs && bash router-agent/tests/tool-tests.sh",
     "verify:load": "cd tests/load && npm test",
     "verify:staging-mock": "bash tests/staging-mock/run.sh",
     "admin:dev": "cd admin-api && npm run dev",
     "admin:seed": "cd admin-api && npm run seed",
-    "verify:admin": "cd admin-api && npm test && node ../tests/admin/contract-check.mjs"
+    "verify:admin": "cd admin-api && npm test && cd ../exam-api && npm test && cd ../ingest-worker && npm test && cd .. && node tests/admin/contract-check.mjs",
+    "verify:exam": "cd exam-api && npm test",
+    "verify:ingest": "cd ingest-worker && npm test",
+    "verify:cloud": "npm run verify:admin && npm run verify:exam && npm run verify:ingest"
   },
   "engines": {
     "node": ">=20"

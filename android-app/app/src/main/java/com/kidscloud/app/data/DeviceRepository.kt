@@ -6,7 +6,11 @@ import com.kidscloud.app.net.ApiClient
 import com.kidscloud.app.net.BindResult
 import com.kidscloud.app.net.DeviceInfo
 import com.kidscloud.app.net.SessionToken
+import com.kidscloud.app.v2.CloudActionRequest
+import com.kidscloud.app.v2.DeviceActionAck
+import com.kidscloud.app.v2.EventPage
 import com.kidscloud.app.v2.ServerSettings
+import com.kidscloud.app.v2.TelemetrySummary
 
 /**
  * 账号/绑定/设备数据仓库：组合 [ApiClient]（HTTP）与 [TokenStore]（加密凭据）。
@@ -39,6 +43,19 @@ class DeviceRepository(context: Context) {
 
     /** P4 设备列表。 */
     suspend fun listDevices(): List<DeviceInfo> = api.devices()
+
+    /** T50b：网络时长/流量聚合（days 1–30）。 */
+    suspend fun telemetrySummary(days: Int = 30): TelemetrySummary = api.telemetrySummary(days)
+
+    /** T50b：家长事件补齐（since ISO / next_since）。 */
+    suspend fun events(sinceIso: String?, limit: Int = 100): EventPage = api.events(sinceIso, limit)
+
+    /** T58：事件已读 ack（家长本人；失败由 APP 降级本地已读）。 */
+    suspend fun ackEvent(eventId: String) = api.ackEvent(eventId)
+
+    /** T50b：家长云端动作（app.block/app.allow/category.block/category.allow）。 */
+    suspend fun deviceAction(deviceId: String, request: CloudActionRequest, reason: String? = null): DeviceActionAck =
+        api.deviceAction(deviceId, request, reason)
 
     /** P5 绑定设备（400 invalid_bind_code / 403 forbidden / 409 already_bound / 429 locked）。 */
     suspend fun bindDevice(deviceId: String, bindCode: String): BindResult =

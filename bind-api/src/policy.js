@@ -15,8 +15,10 @@ import { BlockList, isIP } from 'node:net';
 
 /** 契约 §0：device_id / user_id 正则 */
 export const ID_RE = /^[A-Za-z0-9_-]{3,64}$/;
-/** 主题设备段提取（契约 §5.1 第 4 条，精确匹配，禁止通配） */
-const TOPIC_RE = /^kids\/([A-Za-z0-9_-]{3,64})\/(cmd|cmd\/result|status)$/;
+/** 主题设备段提取（契约 §5.1 第 4 条；v1.8 增加 telemetry/event；不含通配） */
+const TOPIC_RE = /^kids\/([A-Za-z0-9_-]{3,64})\/(cmd|cmd\/result|status|telemetry|event)$/;
+/** 家庭事件推送主题（v1.8） */
+const USR_EVENT_RE = /^usr\/([A-Za-z0-9_-]{3,64})\/events$/;
 /** MQTT 协议主题长度上限（EMQX 实际限制 65535 字节，此处只防异常输入） */
 const MAX_TOPIC_LENGTH = 65535;
 
@@ -161,9 +163,20 @@ export function precheckAclRequest(request = {}) {
     return { ok: false, reason: 'wildcard_or_reserved_topic' };
   }
   const match = TOPIC_RE.exec(topic);
-  if (!match) return { ok: false, reason: 'invalid_topic' };
-  const kind = match[2] === 'cmd' ? 'cmd' : match[2] === 'cmd/result' ? 'cmd_result' : 'status';
-  return { ok: true, action, topic: { deviceId: match[1], kind } };
+  if (match) {
+    const kind =
+      match[2] === 'cmd' ? 'cmd'
+        : match[2] === 'cmd/result' ? 'cmd_result'
+          : match[2] === 'telemetry' ? 'telemetry'
+            : match[2] === 'event' ? 'event'
+              : 'status';
+    return { ok: true, action, topic: { deviceId: match[1], kind } };
+  }
+  const usrMatch = USR_EVENT_RE.exec(topic);
+  if (usrMatch) {
+    return { ok: true, action, topic: { userId: usrMatch[1], kind: 'usr_events' } };
+  }
+  return { ok: false, reason: 'invalid_topic' };
 }
 
 /**
@@ -181,13 +194,22 @@ export function precheckAclRequest(request = {}) {
  * @returns {{result:'allow'|'deny', reason:string}}
  */
 export function decideAclMatrix(input = {}) {
-  const { action, kind, topicDeviceId, principal } = input;
+  const { action, kind, topicDeviceId, topicUserId, principal } = input;
   if (action !== 'publish' && action !== 'subscribe') return DENY('invalid_action');
-  if (!topicDeviceId) return DENY('invalid_topic');
+  if (kind !== 'usr_events' && !topicDeviceId) return DENY('invalid_topic');
   if (!principal || !principal.id || !principal.type) return DENY('unknown_principal');
 
   const retain = parseRetain(input.retain);
   const retainPoisoned = retain === true || retain === 'invalid';
+
+  if (kind === 'usr_events') {
+    if (!topicUserId) return DENY('invalid_topic');
+    if (principal.type === PRINCIPAL_PARENT) {
+      if (principal.id !== topicUserId) return DENY('cross_user');
+      return action === 'subscribe' ? ALLOW('parent_sub_usr_events') : DENY('parent_pub_usr_events');
+    }
+    return DENY('device_usr_events');
+  }
 
   if (principal.type === PRINCIPAL_DEVICE) {
     if (principal.id !== topicDeviceId) return DENY('cross_device');
@@ -200,6 +222,10 @@ export function decideAclMatrix(input = {}) {
     }
     if (kind === 'status') {
       return action === 'subscribe' ? DENY('device_sub_status') : ALLOW('device_pub_status');
+    }
+    if (kind === 'telemetry' || kind === 'event') {
+      if (action === 'subscribe') return DENY(`device_sub_${kind}`);
+      return retainPoisoned ? DENY(`device_pub_${kind}_retained`) : ALLOW(`device_pub_${kind}`);
     }
     return DENY('invalid_topic');
   }
@@ -216,6 +242,8 @@ export function decideAclMatrix(input = {}) {
     if (kind === 'status') {
       return action === 'publish' ? DENY('parent_pub_status') : ALLOW('parent_sub_status');
     }
+    // v1.8：家长不直接订阅设备 telemetry/event（由 worker 消费 → usr/{uid}/events）
+    if (kind === 'telemetry' || kind === 'event') return DENY(`parent_${kind}_not_allowed`);
     return DENY('invalid_topic');
   }
 
@@ -234,6 +262,7 @@ export function decideAcl(input = {}) {
     action: pre.action,
     kind: pre.topic.kind,
     topicDeviceId: pre.topic.deviceId,
+    topicUserId: pre.topic.userId,
     principal: input.principal ?? null,
     retain: input.retain,
   });

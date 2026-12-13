@@ -39,6 +39,15 @@ const EnvSchema = z.object({
   DB_STATEMENT_TIMEOUT_MS: z.coerce.number().int().min(100).max(60000).default(3000),
 
   API_TOKEN_SECRET: z.string().min(32),
+  /** 设备 JWT 签名密钥（T50b；与 exam-api/ingest-worker 共享；缺省回退 API_TOKEN_SECRET）。 */
+  DEVICE_JWT_SECRET: z.string().min(32).optional(),
+  /** 设备 token 有效期（分钟，契约 30–120）。 */
+  DEVICE_TOKEN_TTL_MINUTES: z.coerce.number().int().min(30).max(120).default(60),
+  DEVICE_TOKEN_WINDOW_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  DEVICE_TOKEN_MAX_FAILS: z.coerce.number().int().min(1).max(100).default(5),
+  DEVICE_TOKEN_LOCK_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
+  /** ingest-worker MQTT 内部身份（svc:ingest）密码；未配置则拒绝该身份。 */
+  INGEST_MQTT_PASSWORD: z.string().min(16).max(256).optional(),
   TOKEN_TTL_HOURS: z.coerce.number().min(1).max(8760).optional(),
   INTERNAL_TOKEN: z.string().min(32),
 
@@ -225,6 +234,14 @@ export function loadConfig(env = process.env) {
     statementTimeoutMs: parsed.DB_STATEMENT_TIMEOUT_MS,
 
     apiTokenSecret: parsed.API_TOKEN_SECRET,
+    deviceJwtSecret: parsed.DEVICE_JWT_SECRET ?? parsed.API_TOKEN_SECRET,
+    deviceToken: Object.freeze({
+      ttlMinutes: parsed.DEVICE_TOKEN_TTL_MINUTES,
+      windowSeconds: parsed.DEVICE_TOKEN_WINDOW_MINUTES * 60,
+      maxFails: parsed.DEVICE_TOKEN_MAX_FAILS,
+      lockSeconds: parsed.DEVICE_TOKEN_LOCK_MINUTES * 60,
+    }),
+    ingestMqttPassword: parsed.INGEST_MQTT_PASSWORD ?? null,
     tokenTtlHours,
     internalToken: parsed.INTERNAL_TOKEN,
 

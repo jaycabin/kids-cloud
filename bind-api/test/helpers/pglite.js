@@ -19,6 +19,10 @@ import { DbError } from '../../src/errors.js';
 
 /** 仓库根 postgres/init/002_schema.sql（测试直接执行真 DDL，绝不复制/改写）。 */
 export const SCHEMA_PATH = fileURLToPath(new URL('../../../postgres/init/002_schema.sql', import.meta.url));
+/** V1.5/V1.8 迁移链（与生产 scripts/admin-migrate.sh 顺序一致；均幂等）。 */
+export const MIGRATION_PATHS = ['001_admin.sql', '002_v15.sql', '003_exam.sql', '004_telemetry.sql', '005_ota_appver.sql', '006_telemetry_categories.sql'].map(
+  (file) => fileURLToPath(new URL(`../../../admin-api/sql/${file}`, import.meta.url)),
+);
 
 export function readSchemaSql() {
   return readFileSync(SCHEMA_PATH, 'utf8');
@@ -38,6 +42,10 @@ export async function createPgliteDb({ withSchema = true } = {}) {
   if (withSchema) {
     // exec() 支持多语句 DDL；schema 文件是纯 SQL（无 \set 等 psql 元命令）
     await pglite.exec(readSchemaSql());
+    // T50b：应用 admin/exam/telemetry/ota 迁移（幂等），使 bind-api 测试覆盖 command_jobs/app_versions 等表
+    for (const migration of MIGRATION_PATHS) {
+      await pglite.exec(readFileSync(migration, 'utf8'));
+    }
   }
 
   async function run(text, params = []) {

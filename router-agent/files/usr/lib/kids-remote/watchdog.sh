@@ -34,6 +34,8 @@ watchdog_tick() {
 	# 1) 到期自动回 locked（state_reconcile 内部会应用 blocked 策略）
 	if state_reconcile; then
 		log_info 'watchdog: unlock expired, internet re-locked'
+		[ -r "$KIDS_LIB_DIR/block.sh" ] && . "$KIDS_LIB_DIR/block.sh" && block_expire >/dev/null 2>&1 || true
+		[ -r "$KIDS_LIB_DIR/event.sh" ] && . "$KIDS_LIB_DIR/event.sh" && event_emit unlock.expire low '{}' unlock.expire >/dev/null 2>&1 || true
 	fi
 	# 1b) 上次 nft 应用失败（例如 nft -f 报错）→ 周期补偿重试；期间旧规则保持 fail-closed
 	if state_policy_pending; then

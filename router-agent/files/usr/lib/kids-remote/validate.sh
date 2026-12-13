@@ -30,6 +30,13 @@ V_MINUTES=''
 V_CIDR=''
 V_GRADE=''
 V_MAC=''
+V_APPS=''
+V_CATEGORIES=''
+V_DOMAIN=''
+V_MANIFEST_ID=''
+V_PAPER_ID=''
+V_DURATION=''
+V_PAPER_TOKEN=''
 V_TTL=30
 V_TS=0
 V_DUP=0
@@ -163,7 +170,25 @@ params_schema_ok() { # allowed_keys params_json
 	return 0
 }
 
+# 扩展 schema：允许指定字段为字符串数组（app/category 动作专用），其余仍禁止嵌套
+params_schema_ok_arrays() { # allowed_keys array_keys params_json
+	_allowed=$1
+	_arrays=$2
+	_pj=${3:-}
+	[ -n "$_pj" ] || return 0
+	case "$_pj" in \{*\}) : ;; *) return 1 ;; esac
+	for _k in $(params_keys "$_pj"); do
+		case " $_allowed " in *" $_k "*) : ;; *) return 1 ;; esac
+	done
+	# 去掉已知数组字段后，剩余部分不得再有对象/数组（防嵌套注入）
+	_stripped=$(printf '%s' "$_pj" | sed -E 's/"(apps|categories)"[[:space:]]*:[[:space:]]*\[[^]]*\]//g')
+	_stripped=${_stripped#\{}; _stripped=${_stripped%\}}
+	case "$_stripped" in *'{'* | *'['*) return 1 ;; esac
+	return 0
+}
+
 _invalid() { # code msg
+
 	V_CODE=$1
 	V_MSG=$2
 	return 0
@@ -225,6 +250,13 @@ validate_payload() { # payload
 	V_CIDR=''
 	V_GRADE=''
 	V_MAC=''
+	V_APPS=''
+	V_CATEGORIES=''
+	V_DOMAIN=''
+	V_MANIFEST_ID=''
+	V_PAPER_ID=''
+	V_DURATION=''
+	V_PAPER_TOKEN=''
 	V_TTL=$KIDS_DEFAULT_TTL
 	V_TS=0
 	V_DUP=0
@@ -366,6 +398,73 @@ validate_payload() { # payload
 				V_MAC=$(printf '%s' "$_mac" | tr 'A-F' 'a-f')
 			fi
 			V_GRADE=$_grade
+			;;
+		app.block | app.allow)
+			params_schema_ok_arrays 'apps minutes' 'apps' "$_params" || {
+				_invalid 1001 'params schema violation (apps[], minutes?)'
+				return 1
+			}
+			_apps=$(jf_get "$_payload" '@.params.apps[*]')
+			_n=0
+			for _a in $_apps; do
+				case "$_a" in [a-z]*) : ;; *) _invalid 1001 'invalid app key'; return 1 ;; esac
+				case "$_a" in *[!a-z0-9._-]*) _invalid 1001 'invalid app key'; return 1 ;; esac
+				[ "${#_a}" -le 32 ] || { _invalid 1001 'app key too long'; return 1; }
+				_n=$((_n + 1))
+			done
+			[ "$_n" -ge 1 ] && [ "$_n" -le 20 ] || { _invalid 1001 'apps must be 1..20'; return 1; }
+			_min=$(jf_get "$_payload" '@.params.minutes')
+			if [ -n "$_min" ]; then valid_uint_range "$_min" 1 1440 || { _invalid 1001 'minutes out of range'; return 1; }; else _min=0; fi
+			V_APPS=$_apps
+			V_MINUTES=$_min
+			;;
+		category.block | category.allow)
+			params_schema_ok_arrays 'categories minutes' 'categories' "$_params" || {
+				_invalid 1001 'params schema violation (categories[], minutes?)'
+				return 1
+			}
+			_cats=$(jf_get "$_payload" '@.params.categories[*]')
+			_n=0
+			for _c in $_cats; do
+				case "$_c" in game | video | social | study | other) : ;; *) _invalid 1001 'invalid category'; return 1 ;; esac
+				_n=$((_n + 1))
+			done
+			[ "$_n" -ge 1 ] && [ "$_n" -le 5 ] || { _invalid 1001 'categories must be 1..5'; return 1; }
+			_min=$(jf_get "$_payload" '@.params.minutes')
+			if [ -n "$_min" ]; then valid_uint_range "$_min" 1 1440 || { _invalid 1001 'minutes out of range'; return 1; }; else _min=0; fi
+			V_CATEGORIES=$_cats
+			V_MINUTES=$_min
+			;;
+		net.domain.block | net.domain.allow)
+			params_schema_ok 'domain minutes' "$_params" || { _invalid 1001 'params schema violation (domain, minutes?)'; return 1; }
+			_dom=$(jf_get "$_payload" '@.params.domain')
+			[ "${#_dom}" -ge 3 ] && [ "${#_dom}" -le 253 ] || { _invalid 1001 'invalid domain'; return 1; }
+			case "$_dom" in *[!a-z0-9.-]* | .* | -*) _invalid 1001 'invalid domain'; return 1 ;; esac
+			V_DOMAIN=$_dom
+			_min=$(jf_get "$_payload" '@.params.minutes')
+			if [ -n "$_min" ]; then valid_uint_range "$_min" 0 1440 || { _invalid 1001 'minutes out of range'; return 1; }; else _min=0; fi
+			V_MINUTES=$_min
+			;;
+		ota.update)
+			params_schema_ok 'manifest_id version' "$_params" || { _invalid 1001 'params schema violation (manifest_id, version)'; return 1; }
+			_mid=$(jf_get "$_payload" '@.params.manifest_id')
+			_ver=$(jf_get "$_payload" '@.params.version')
+			case "$_mid" in '' | *[!A-Za-z0-9._-]*) _invalid 1001 'invalid manifest_id'; return 1 ;; esac
+			case "$_ver" in '' | *[!A-Za-z0-9._-]*) _invalid 1001 'invalid version'; return 1 ;; esac
+			V_MANIFEST_ID=$_mid
+			V_VERSION=$_ver
+			;;
+		exam.begin)
+			params_schema_ok 'paper_id duration_sec paper_token' "$_params" || { _invalid 1001 'params schema violation'; return 1; }
+			_pid=$(jf_get "$_payload" '@.params.paper_id')
+			_dur=$(jf_get "$_payload" '@.params.duration_sec')
+			_ptok=$(jf_get "$_payload" '@.params.paper_token')
+			case "$_pid" in '' | *[!A-Za-z0-9._-]*) _invalid 1001 'invalid paper_id'; return 1 ;; esac
+			valid_uint_range "$_dur" 60 7200 || { _invalid 1001 'duration_sec out of range'; return 1; }
+			case "$_ptok" in '' | *[!A-Za-z0-9._-]*) _invalid 1001 'invalid paper_token'; return 1 ;; esac
+			V_PAPER_ID=$_pid
+			V_DURATION=$_dur
+			V_PAPER_TOKEN=$_ptok
 			;;
 		*)
 			params_schema_ok '' "$_params" || {

@@ -84,19 +84,21 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 | 套件 | 命令 | 覆盖 |
 |---|---|---|
 | 静态契约 | `npm run verify:static` | compose 拓扑/端口/网络、EMQX fail-closed、nginx、DDL 一致、变量/链接/密钥基线（101 项断言） |
-| 后端集成 | `npm run verify:backend` | bind-api 143 用例：PGlite 真 Postgres 执行 DDL + 认证/ACL/绑定/锁定/踢会话（~70s） |
-| 路由器插件 | `npm run verify:router` | OpenWrt 插件 90 个 bash 用例（答题页安全加固：默认题库门禁/断网权威/并发限速/HMAC/防重放/答案不下发） |
+| 后端集成 | `npm run verify:backend` | bind-api 158 用例：PGlite 真 Postgres + 认证/ACL（含 v1.8 新主题）/绑定/锁定/设备 JWT/家长事件/遥测/动作/OTA manifest/APP 版本 |
+| 考试服务 | `npm run verify:exam` | exam-api 21 用例：试卷/答案加密/设备 JWT/结果幂等/过期与 paper_token 校验（云端不判分） |
+| 遥测 worker | `npm run verify:ingest` | ingest-worker 10 用例：遥测幂等/乱序/小时日聚合/事件规则/命令队列/OTA 进度/aedes 端到端 |
+| 路由器插件 | `npm run verify:router` | OpenWrt 插件 **125** 个 bash 用例（1.3.0：CNA/拉卷/本地权威判分、遥测/事件、应用类别域名阻断、OTA 验签/防降级 + v1.2.5 回归） |
 | 路由器真 broker | `npm run verify:router-e2e` | aedes + mqtt 参数 shim，真实运行 agent.sh：上线/指令闭环/LWT/kill-9→重启恢复/P0 clientid 回归（36 断言；同进程自动重连未覆盖） |
-| 插件打包 | `npm run verify:router-pack` | 无 SDK 生成可复现 `.ipk`（ar+control+data）并校验 89 项结构/权限/无密钥/portal 文件 |
-| 插件生命周期 | `npm run verify:router-lifecycle` | `.ipk` 安装/幂等/升级保留/卸载模拟（62 断言）+ 题库 CSV 导入工具测试（独立入口 3 断言） |
+| 插件打包 | `npm run verify:router-pack` | 无 SDK 生成可复现 `.ipk`（ar+control+data）并校验 **116** 项结构/权限/无密钥/CNA/16 动作/OTA 文件 |
+| 插件生命周期 | `npm run verify:router-lifecycle` | `.ipk` 安装/幂等/升级保留/卸载模拟（**83** 断言）+ 工具测试（3 断言） |
 | 后端并发演练 | `npm run verify:load` | 50 并发 /mqtt/auth+acl、锁定竞态、解绑/改密竞态、DB 故障 fail-closed（7 用例，输出 p95/QPS 参考） |
 | staging 脚本 | `npm run verify:staging-mock` | mock docker/curl/openssl 全链路 + 4 负向（预检阻断/healthy 超时/冒烟失败），断言 65 项 |
-| Android 源码 | `npm run verify:android` | 335 项静态契约断言（主题/TLS/凭据/错误码/BuildConfig/JVM/APK/R8 基建） |
-| Android 单测 | `npm run verify:android-jvm` | 便携 JDK17+Kotlin 编译运行纯逻辑单测（41 个 @Test，证据非伪造） |
-| Android APK | `npm run verify:android-apk` | 便携 SDK 真实构建 debug APK + aapt2 badging 校验（7.3MiB；`verify:android-apk-staging` 为 R8 staging 构建 2.1MiB/−71%） |
+| Android 源码 | `npm run verify:android` | **480** 项静态契约断言（主题/TLS/凭据/升级/告警/统计/阻断动作/APK/R8 基建） |
+| Android 单测 | `npm run verify:android-jvm` | 便携 JDK17+Kotlin 编译运行纯逻辑单测（**85** 个 @Test） |
+| Android APK | `npm run verify:android-apk` | 便携 SDK 真实构建 debug APK + aapt2 badging 校验（1.1.0 / 7.85MiB；release 2.27MiB，`verify:android-apk-staging` 为 R8 构建） |
 | 本地 MQTT E2E | `npm run verify:e2e` | aedes + 真 mqtt 客户端 + PGlite：A1–A14、retained、fail-closed（16 用例）+ TLS/证书 7 用例（近似 A15/A4） |
-| 商家后台 | `npm run verify:admin` | admin-api 64 个 API 测试（PGlite 真 schema）+ 147 项 admin-web/API 静态契约 |
-| 全量 | `npm run verify` | 8 套件（static/backend/router/router-e2e/router-pack/android/android-jvm/e2e）；`npm run verify:full` 追加生命周期/并发/staging-mock/APK |
+| 商家后台 | `npm run verify:admin` | admin-api **114** + exam-api **21** + ingest-worker **10** 测试 + admin-web **344** 项静态契约（含考试/云运营页面） |
+| 全量 | `npm run verify` | 8 套件（static/backend/router/router-e2e/router-pack/android/android-jvm/e2e）；`npm run verify:full` 追加云侧（admin/exam/ingest）生命周期/并发/staging-mock/APK |
 
 首次运行需分别安装依赖：`cd bind-api && npm ci`、`cd tests/static && npm i`、`cd tests/router-e2e && npm i`、`cd tests/local-e2e && npm i`；Android JVM 单测首次会下载便携 JDK/Kotlin 到仓库外缓存（约 680MB，可 `KIDS_JVM_CACHE` 覆盖）；Android APK 构建需再缓存 SDK/Gradle（约 1.8G，可 `KIDS_APK_CACHE` 覆盖）。
 
@@ -113,6 +115,40 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 | `ipk` | 通用 OpenWrt `.ipk` 构建 + 89 项结构校验 | ~5 秒 | `openwrt-ipk` artifact（14 天） |
 
 手动触发：仓库 **Actions → ci → Run workflow**。CI 不读取任何 GitHub/业务密钥；release 包仅供测试，正式发布需替换正式签名。
+
+另有 `.github/workflows/release.yml`（**tag `v*` 触发**）：构建 APK（debug/demo）/ipk/x86+ARM64 固件矩阵 → 校验 checksum/manifest →
+上传发布 bundle；`sign` job 需受保护 Environment `release-signing` + 自托管 runner/HSM，**无密钥只标 UNVERIFIED，不生成假签名**。
+发布物托管/签名 URL 见 `scripts/ota-serve.md`，产线命令见下节与 [docs/03 §3.6](docs/03-编排与配置.md)。
+
+## 构建与发布（固件 / APK / ipk，P0）
+
+> 产线细节：docs/03 §3.6、docs/09 §3.6、`scripts/ota-serve.md`。**未签名/UNVERIFIED 产物不得对外发布。**
+
+| 产物 | 命令 | 说明 |
+|---|---|---|
+| x86/64 UEFI | `bash router-agent/build-image.sh --preset x86_64-uefi --out dist/firmware` | 无无线认证风险，可 VM 验证 |
+| x86/64 Legacy | `bash router-agent/build-image.sh --preset x86_64-legacy --out dist/firmware` | 老主板 |
+| x86/64 双镜像 | `bash router-agent/build-image.sh --preset x86_64 --out dist/firmware` | release.yml 使用 |
+| ARM64（模板） | `bash router-agent/build-image.sh --preset arm64-generic --target <target> --profile <model>` | 机型需选定并真机验证，未定机型不量产 |
+| APK | `bash tests/android/build-apk.sh --variant debug` / `demo` | release 正式签名离线进行（CI 只出 debug/demo） |
+| ipk | `node router-agent/tools/build-ipk.mjs && node router-agent/tools/verify-ipk.mjs` | 通用插件 |
+
+```bash
+# 固件构建（需 bash/curl/tar/xz|zstd/python3/make/gcc/git；本机无 ImageBuilder，须在构建机执行）
+SOURCE_DATE_EPOCH=$(git log -1 --format=%ct) bash router-agent/build-image.sh \
+  --preset x86_64 --version 24.10.5 --fw-version 1.0.0 --model kids-x86-64 \
+  --out dist/firmware --expect-imagebuilder-sha256 <64hex>
+node scripts/verify-image.mjs --manifest dist/firmware/manifest.json --dir dist/firmware
+# 正式签名（离线 Ed25519 私钥放仓库外/HSM；不得入库）
+# bash router-agent/build-image.sh --preset x86_64 --sign --sign-key /secure/ed25519.pem ...
+# 发布清单（tag 触发 release.yml；或本地生成草稿）
+node scripts/release-manifest.mjs build --kind all --input dist --out dist/release-manifest.json \
+  --version v1.0.0 --git-sha "$(git rev-parse HEAD)" \
+  --url-base https://firmware.<DOMAIN>/releases --checksums
+node scripts/release-manifest.mjs verify --manifest dist/release-manifest.json --pubkey <ed25519-public.pem>
+```
+
+安全：签名私钥不得进入仓库/CI 日志/artifact；fork PR 不可触达签名 Environment；生产上线仍按 docs/09 人工执行。
 
 ## 商家后台（admin-api + admin-web）
 
@@ -132,7 +168,7 @@ npm run admin:dev      # 根目录执行：PGlite 内存库 + 自动建表 + see
   然后 `scripts/admin-migrate.sh`（幂等建表）→ `scripts/admin-init.sh`（只建超管）→ `docker compose up -d --build`；
   迁移/回滚/备份/改密/上线清单见 [docs/09 §3.5](docs/09-上线检查单.md) 与 [docs/03 §7.1](docs/03-编排与配置.md)。
 - **staging 演示数据**：`ADMIN_SEED=true + ADMIN_SEED_PASSWORD` 可写 demo 家庭/设备（仅 staging；seed 后必须改回 false 并删密码）。
-- 测试：`npm run verify:admin`（64 个 API 测试 + 147 项静态契约检查）。
+- 测试：`npm run verify:admin`（admin 114 + exam 21 + ingest 10 + 344 项静态契约）。
 
 ## 文档索引
 

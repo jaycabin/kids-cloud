@@ -35,6 +35,12 @@ import { registerDeviceRoutes } from './routes/devices.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerInternalRoutes } from './routes/internal.js';
 import { registerMqttRoutes } from './routes/mqtt.js';
+import { registerAppVersionRoutes } from './routes/app-version.js';
+import { registerDeviceTokenRoutes } from './routes/device-token.js';
+import { registerOtaDeviceRoutes } from './routes/ota-device.js';
+import { registerEventRoutes } from './routes/events.js';
+import { registerTelemetryRoutes } from './routes/telemetry.js';
+import { registerActionRoutes } from './routes/actions.js';
 import { warmUpDummyHash } from './security/hash.js';
 import { createTokenService } from './security/jwt.js';
 
@@ -84,7 +90,7 @@ export function createLogger(config) {
  * 组装依赖上下文（DB 门面/审计/JWT/锁定/EMQX 客户端/守卫）。
  * @param {{config: object, db: object, emqxClient: object, logger: object}} deps
  */
-export async function createContext({ config, db, emqxClient, logger }) {
+export async function createContext({ config, db, emqxClient, logger, commandPublisher = null }) {
   const database = createDbService(db);
   const tokens = createTokenService({ secret: config.apiTokenSecret, ttlHours: config.tokenTtlHours });
   const lockout = createLockoutStore(database);
@@ -101,8 +107,11 @@ export async function createContext({ config, db, emqxClient, logger }) {
     lockoutPolicies: config.lockoutPolicies,
     audit,
     emqx: emqxClient,
+    // 命令发布器：生产 = EMQX REST（clients/emqx.js publishCommand）；测试可注入存根；未配置时降级为 pending 由 worker 重试
+    commandPublisher: commandPublisher ?? { publish: async () => ({ ok: false, skipped: true, reason: 'command_publisher_unavailable' }) },
     requireParent,
     requireInternalToken,
+    logger,
   };
 }
 
@@ -112,7 +121,7 @@ export async function createContext({ config, db, emqxClient, logger }) {
  * @param {{config: object, db: object, emqxClient: object, logger?: object}} deps
  * @returns {Promise<import('fastify').FastifyInstance>}
  */
-export async function buildApp({ config, db, emqxClient, logger } = {}) {
+export async function buildApp({ config, db, emqxClient, logger, commandPublisher = null } = {}) {
   if (!config || typeof config !== 'object') {
     throw new TypeError('buildApp requires config (loadConfig() output)');
   }
@@ -216,13 +225,19 @@ export async function buildApp({ config, db, emqxClient, logger } = {}) {
     return reply.code(500).send({ error: 'internal_error', request_id: request.id });
   });
 
-  const context = await createContext({ config, db, emqxClient, logger: app.log });
+  const context = await createContext({ config, db, emqxClient, logger: app.log, commandPublisher });
 
   registerHealthRoutes(app, context);
   registerAuthRoutes(app, context);
   registerDeviceRoutes(app, context);
   registerBindRoutes(app, context);
   registerInternalRoutes(app, context);
+  registerDeviceTokenRoutes(app, context);
+  registerOtaDeviceRoutes(app, context);
+  registerActionRoutes(app, context);
+  registerEventRoutes(app, context);
+  registerTelemetryRoutes(app, context);
+  registerAppVersionRoutes(app, context);
   registerMqttRoutes(app, context);
 
   app.addHook('onClose', async () => {

@@ -1,0 +1,34 @@
+#!/bin/sh
+# =============================================================================
+# kids-remote · v1.8 显式迁移（T49a，A28/D15）
+# 只在管理员/云端置 kids-remote.main.migrate_v18=1 时执行：
+#   portal/captive 开、exam_mode=paper、放行 30min、冷却 10min、日限 3 次。
+# 存量设备升级默认不执行（conffiles 保留旧 0/0/15min）；新镜像随包 config 已是新默认。
+# KIDS_SIM_ROOT 仅离线模拟；幂等，执行后把 migrate_v18 置 0。
+# =============================================================================
+[ -n "$IPKG_INSTROOT" ] && exit 0
+_R="${KIDS_SIM_ROOT:-}"
+if [ -z "$_R" ]; then
+	_pending=$(uci -q get kids-remote.main.migrate_v18 2>/dev/null)
+	[ "$_pending" = 1 ] || exit 0
+	uci set kids-remote.main.quiz_portal_enabled=1
+	uci set kids-remote.main.quiz_captive_redirect=1
+	uci set kids-remote.main.exam_mode=paper
+	uci set kids-remote.main.exam_unlock_minutes=30
+	uci set kids-remote.main.exam_cooldown_minutes=10
+	uci set kids-remote.main.exam_max_attempts_per_day=3
+	uci set kids-remote.main.migrate_v18=0
+	uci commit kids-remote
+	logger -t kids-remote 'migrated to v1.8 defaults (portal/exam paper/30min)' 2>/dev/null || true
+else
+	# 离线模拟：绕过 uci（测试用 mock uci 记录 set/commit 期望）
+	uci set kids-remote.main.quiz_portal_enabled=1
+	uci set kids-remote.main.quiz_captive_redirect=1
+	uci set kids-remote.main.exam_mode=paper
+	uci set kids-remote.main.exam_unlock_minutes=30
+	uci set kids-remote.main.exam_cooldown_minutes=10
+	uci set kids-remote.main.exam_max_attempts_per_day=3
+	uci set kids-remote.main.migrate_v18=0
+	uci commit kids-remote
+fi
+exit 0

@@ -185,6 +185,12 @@ MAIN_SOURCES=(
     "$APP_DIR/app/src/main/java/com/kidscloud/app/command/CommandBuilder.kt"
     "$APP_DIR/app/src/main/java/com/kidscloud/app/command/CommandResult.kt"
     "$APP_DIR/app/src/main/java/com/kidscloud/app/command/CommandCatalog.kt"
+    "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/AppVersionInfo.kt"
+    "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/AlertEvent.kt"
+    "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/TelemetryModels.kt"
+    "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/CloudActionCatalog.kt"
+    "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/CloudApiModels.kt"
+    "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/EventSyncRules.kt"
 )
 TEST_SOURCES=(
     "$APP_DIR/app/src/test/java/com/kidscloud/app/util/ValidatorsTest.kt"
@@ -192,6 +198,11 @@ TEST_SOURCES=(
     "$APP_DIR/app/src/test/java/com/kidscloud/app/mqtt/ResultMatcherTest.kt"
     "$APP_DIR/app/src/test/java/com/kidscloud/app/command/CommandCatalogTest.kt"
     "$APP_DIR/app/src/test/java/com/kidscloud/app/command/CommandBuilderTest.kt"
+    "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/UpgradePolicyTest.kt"
+    "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/AlertRulesTest.kt"
+    "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/TelemetryModelsTest.kt"
+    "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/CloudActionCatalogTest.kt"
+    "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/EventSyncRulesTest.kt"
 )
 STUB_SOURCE="$SCRIPT_DIR/jvm-stubs/org/json/JSONObject.kt"
 RUNNER_SOURCE="$SCRIPT_DIR/jvm-runner/JvmTestRunner.kt"
@@ -227,7 +238,12 @@ set +e
     com.kidscloud.app.mqtt.TopicBuilderTest \
     com.kidscloud.app.mqtt.ResultMatcherTest \
     com.kidscloud.app.command.CommandCatalogTest \
-    com.kidscloud.app.command.CommandBuilderTest
+    com.kidscloud.app.command.CommandBuilderTest \
+    com.kidscloud.app.v2.UpgradePolicyTest \
+    com.kidscloud.app.v2.AlertRulesTest \
+    com.kidscloud.app.v2.TelemetryModelsTest \
+    com.kidscloud.app.v2.CloudActionCatalogTest \
+    com.kidscloud.app.v2.EventSyncRulesTest
 TEST_RC=$?
 set -e
 if [ "$TEST_RC" -ne 0 ]; then

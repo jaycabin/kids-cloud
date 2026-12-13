@@ -23,6 +23,10 @@ const REPO_ROOT = path.resolve(SRC_DIR, '../..');
 const CORE_SCHEMA_PATH = path.join(REPO_ROOT, 'postgres/init/002_schema.sql');
 const ADMIN_SCHEMA_PATH = path.join(SRC_DIR, '../sql/001_admin.sql');
 const ADMIN_V15_SCHEMA_PATH = path.join(SRC_DIR, '../sql/002_v15.sql');
+const ADMIN_EXAM_SCHEMA_PATH = path.join(SRC_DIR, '../sql/003_exam.sql');
+const ADMIN_TELEMETRY_SCHEMA_PATH = path.join(SRC_DIR, '../sql/004_telemetry.sql');
+const ADMIN_OTA_APPVER_SCHEMA_PATH = path.join(SRC_DIR, '../sql/005_ota_appver.sql');
+const ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH = path.join(SRC_DIR, '../sql/006_telemetry_categories.sql');
 
 /** 按 config.dbDriver 创建 DB（pg Pool / PGlite）。 */
 export async function createDatabase(config, logger) {
@@ -31,7 +35,7 @@ export async function createDatabase(config, logger) {
     const { createPgliteDb } = await import('./pglite.js');
     return createPgliteDb({
       dataDir: config.pgliteDataDir,
-      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH],
+      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH],
       logger,
     });
   }

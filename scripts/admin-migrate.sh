@@ -11,6 +11,12 @@
 #                                       （002 与契约 DDL 逐字一致、本身**非幂等**，已存在则跳过）
 #   2) admin-api/sql/001_admin.sql    —— 全部 CREATE TABLE/INDEX IF NOT EXISTS，永远执行
 #   2b) admin-api/sql/002_v15.sql     —— V1.5 增量表/ALTER（幂等），永远执行
+#   2c) admin-api/sql/003_exam.sql    —— V1.8 试卷/题库表（幂等），永远执行
+#   2d) admin-api/sql/004_telemetry.sql —— V1.8 遥测/事件/规则（幂等），永远执行
+#   2e) admin-api/sql/005_ota_appver.sql —— V1.8 命令/OTA/APP 版本/设备 secret_version（幂等），永远执行
+#   2f) admin-api/sql/006_telemetry_categories.sql —— T58 分类聚合 + 家长事件已读（幂等），永远执行
+#   2d) admin-api/sql/004_telemetry.sql  —— V1.8 遥测/事件表（存在则执行，幂等）
+#   2e) admin-api/sql/005_ota_appver.sql  —— V1.8 OTA/APP 版本/命令表（存在则执行，幂等）
 #   3) GRANT 兜底：给 DB_APP_USER 补齐 public schema 的 DML/sequence 权限 + 默认权限
 #      （001_roles.sh 的 ALTER DEFAULT PRIVILEGES 已覆盖常规路径；这里兜底历史卷/手工场景）
 #
@@ -39,6 +45,23 @@ COMPOSE_FILE="${PROJECT_DIR}/docker-compose.yml"
 CORE_SQL="${PROJECT_DIR}/postgres/init/002_schema.sql"
 ADMIN_SQL="${PROJECT_DIR}/admin-api/sql/001_admin.sql"
 V15_SQL="${PROJECT_DIR}/admin-api/sql/002_v15.sql"
+EXAM_SQL="${PROJECT_DIR}/admin-api/sql/003_exam.sql"
+TELEMETRY_SQL="${PROJECT_DIR}/admin-api/sql/004_telemetry.sql"
+OTA_APPVER_SQL="${PROJECT_DIR}/admin-api/sql/005_ota_appver.sql"
+TELEMETRY_CATEGORIES_SQL="${PROJECT_DIR}/admin-api/sql/006_telemetry_categories.sql"
+
+# V1.8 增量迁移（004 telemetry / 005 ota_appver）：文件存在才执行/校验，
+# 避免 cloud 任务尚未落地 SQL 时阻断既有环境；文件一旦加入即自动纳入 --check/apply。
+V18_EXTRA_SQLS=()
+V18_EXTRA_TABLES=()
+for _f in "$PROJECT_DIR"/admin-api/sql/004_*.sql "$PROJECT_DIR"/admin-api/sql/005_*.sql; do
+  [[ -r "$_f" ]] || continue
+  V18_EXTRA_SQLS+=("$_f")
+  case "$(basename "$_f")" in
+    004_*) V18_EXTRA_TABLES+=(telemetry_raw telemetry_hourly telemetry_daily telemetry_dlq event_rules) ;;
+    005_*) V18_EXTRA_TABLES+=(command_jobs ota_devices app_versions) ;;
+  esac
+done
 
 MODE="compose"      # compose | dsn
 DSN=""
@@ -47,7 +70,8 @@ DRY_RUN=0
 SKIP_GRANTS=0
 FORCE_CORE=0
 
-ADMIN_TABLES=(admins orders activation_codes families_service renewals devices_admin_meta alerts admin_audit firmware ota_jobs content_banks tickets ticket_replies)
+ADMIN_TABLES=(admins orders activation_codes families_service renewals devices_admin_meta alerts admin_audit firmware ota_jobs content_banks tickets ticket_replies question_bank exam_templates exam_papers exam_attempts exam_events telemetry_raw telemetry_hourly telemetry_daily telemetry_dlq event_rules command_jobs ota_devices app_versions event_acks)
+[[ ${#V18_EXTRA_TABLES[@]} -gt 0 ]] && ADMIN_TABLES+=("${V18_EXTRA_TABLES[@]}")
 
 usage() { sed -n '2,34p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 log()  { printf '[%s] [admin-migrate] %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
@@ -91,10 +115,26 @@ env_get() {
 [[ -r "$CORE_SQL" ]] || die "缺少核心 schema：${CORE_SQL}" 2
 [[ -r "$ADMIN_SQL" ]] || die "缺少 admin schema：${ADMIN_SQL}" 2
 [[ -r "$V15_SQL" ]] || die "缺少 V1.5 schema：${V15_SQL}" 2
+[[ -r "$EXAM_SQL" ]] || die "缺少 V1.8 exam schema：${EXAM_SQL}" 2
+[[ -r "$TELEMETRY_SQL" ]] || die "缺少 V1.8 telemetry schema：${TELEMETRY_SQL}" 2
+[[ -r "$OTA_APPVER_SQL" ]] || die "缺少 V1.8 OTA/APP schema：${OTA_APPVER_SQL}" 2
+[[ -r "$TELEMETRY_CATEGORIES_SQL" ]] || die "缺少 T58 telemetry categories schema：${TELEMETRY_CATEGORIES_SQL}" 2
 grep -q 'CREATE TABLE IF NOT EXISTS admins' "$ADMIN_SQL" \
   || die "admin-api/sql/001_admin.sql 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS admins）" 2
 grep -q 'CREATE TABLE IF NOT EXISTS firmware' "$V15_SQL" \
   || die "admin-api/sql/002_v15.sql 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS firmware）" 2
+grep -q 'CREATE TABLE IF NOT EXISTS question_bank' "$EXAM_SQL" \
+  || die "admin-api/sql/003_exam.sql 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS question_bank）" 2
+grep -q 'CREATE TABLE IF NOT EXISTS telemetry_raw' "$TELEMETRY_SQL" \
+  || die "admin-api/sql/004_telemetry.sql 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS telemetry_raw）" 2
+grep -q 'CREATE TABLE IF NOT EXISTS command_jobs' "$OTA_APPVER_SQL" \
+  || die "admin-api/sql/005_ota_appver.sql 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS command_jobs）" 2
+grep -q 'ADD COLUMN IF NOT EXISTS top_categories' "$TELEMETRY_CATEGORIES_SQL" \
+  || die "admin-api/sql/006_telemetry_categories.sql 未找到预期幂等 DDL（top_categories）" 2
+for _f in "${V18_EXTRA_SQLS[@]}"; do
+  grep -qE 'CREATE TABLE IF NOT EXISTS|ALTER TABLE' "$_f" \
+    || die "$(basename "$_f") 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS / ALTER TABLE）" 2
+done
 
 # -----------------------------------------------------------------------------
 # 连接方式：compose（默认）或 dsn
@@ -172,6 +212,9 @@ if [[ "$DRY_RUN" -eq 1 ]]; then
     log "[dry-run] 跳过 002_schema.sql（核心表已存在；002 非幂等）"
   fi
   log "[dry-run] 将执行 ${ADMIN_SQL}（幂等，${#MISSING_TABLES[@]} 张 admin 表缺失）"
+  for _f in "${V18_EXTRA_SQLS[@]}"; do
+    log "[dry-run] 将执行 $(basename "$_f")（存在即执行，幂等）"
+  done
   if [[ "$SKIP_GRANTS" -eq 0 ]]; then
     log "[dry-run] 将给 $(env_get DB_APP_USER kids_app) 补齐 GRANT/默认权限"
   fi
@@ -200,6 +243,22 @@ log "admin schema 完成"
 log "执行 V1.5 schema：${V15_SQL} ..."
 run_sql_file "$V15_SQL" || die "V1.5 schema 执行失败（admin-api/sql/002_v15.sql）" 1
 log "V1.5 schema 完成"
+log "执行 V1.8 exam schema：${EXAM_SQL} ..."
+run_sql_file "$EXAM_SQL" || die "V1.8 exam schema 执行失败（admin-api/sql/003_exam.sql）" 1
+log "V1.8 exam schema 完成"
+log "执行 V1.8 telemetry schema：${TELEMETRY_SQL} ..."
+run_sql_file "$TELEMETRY_SQL" || die "V1.8 telemetry schema 执行失败（admin-api/sql/004_telemetry.sql）" 1
+log "V1.8 telemetry schema 完成"
+log "执行 V1.8 OTA/APP schema：${OTA_APPVER_SQL} ..."
+run_sql_file "$OTA_APPVER_SQL" || die "V1.8 OTA/APP schema 执行失败（admin-api/sql/005_ota_appver.sql）" 1
+log "V1.8 OTA/APP schema 完成"
+log "执行 T58 telemetry categories schema：${TELEMETRY_CATEGORIES_SQL} ..."
+run_sql_file "$TELEMETRY_CATEGORIES_SQL" || die "T58 telemetry categories schema 执行失败（admin-api/sql/006_telemetry_categories.sql）" 1
+log "T58 telemetry categories schema 完成"
+for _f in "${V18_EXTRA_SQLS[@]}"; do
+  log "执行 V1.8 增量 schema：$(basename "$_f") ..."
+  run_sql_file "$_f" || die "V1.8 增量 schema 执行失败（$(basename "$_f")）" 1
+done
 
 # -----------------------------------------------------------------------------
 # 3) GRANT 兜底（给应用角色最小权限；失败即报错，避免"迁移成功但 API 无权限"）
@@ -236,6 +295,6 @@ if [[ ${#FINAL_MISSING[@]} -gt 0 ]]; then
   die "迁移后仍有表缺失：${FINAL_MISSING[*]}" 1
 fi
 TOTAL_TABLES="$(sql_scalar "SELECT count(*) FROM information_schema.tables WHERE table_schema='public'")"
-log "✅ 迁移完成：核心表存在，admin 表 8/8 存在（public schema 共 ${TOTAL_TABLES} 张表）"
+log "✅ 迁移完成：核心表存在，admin/exam 表 ${#ADMIN_TABLES[@]}/${#ADMIN_TABLES[@]} 存在（public schema 共 ${TOTAL_TABLES} 张表）"
 log "下一步：初始化超管账号 → scripts/admin-init.sh（或 staging 用 ADMIN_SEED 流程）；"
 log "        健康检查 → curl -fsS https://\$ADMIN_HOST/api/admin/health；回滚/备份见 docs/09 §6/§3.5"

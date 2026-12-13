@@ -54,6 +54,16 @@ const ALL_PERMISSIONS = Object.freeze([
   'content:write',
   'tickets:read',
   'tickets:write',
+  // V1.8（docs/02 §6.5 / docs/16 §4.6）
+  'exam:read',
+  'exam:write',
+  // T50b（docs/02 v1.8 §6.5）
+  'telemetry:read',
+  'events:read',
+  'events:manage',
+  'remote:execute',
+  'appver:read',
+  'appver:write',
 ]);
 
 /** 角色 → 权限集合（§3.2）。dashboard:read 对所有可登录角色开放（只读总览，便于登录后首屏）。 */
@@ -82,6 +92,14 @@ const ROLE_MATRIX = Object.freeze({
     'content:write',
     'tickets:read',
     'tickets:write',
+    'exam:read',
+    'exam:write',
+    'telemetry:read',
+    'events:read',
+    'events:manage',
+    'remote:execute',
+    'appver:read',
+    'appver:write',
   ]),
   support: new Set([
     'dashboard:read',
@@ -100,6 +118,11 @@ const ROLE_MATRIX = Object.freeze({
     'content:read',
     'tickets:read',
     'tickets:write',
+    'exam:read',
+    'telemetry:read',
+    'events:read',
+    'events:manage',
+    'appver:read',
   ]),
   tech: new Set([
     'dashboard:read',
@@ -115,6 +138,11 @@ const ROLE_MATRIX = Object.freeze({
     'ota:write',
     'content:read',
     'tickets:read',
+    'exam:read',
+    'telemetry:read',
+    'events:read',
+    'remote:execute',
+    'appver:read',
   ]),
   viewer: new Set([
     'dashboard:read',
@@ -128,6 +156,10 @@ const ROLE_MATRIX = Object.freeze({
     'ota:read',
     'content:read',
     'tickets:read',
+    'exam:read',
+    'telemetry:read',
+    'events:read',
+    'appver:read',
   ]),
 });
 

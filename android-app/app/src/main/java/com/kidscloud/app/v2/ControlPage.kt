@@ -139,11 +139,11 @@ object ControlPage {
         grid.addView(entryRow2(ctx, host, "应用管控", "按应用禁/放、限额", R.color.v2_info) {
             if (DemoV2Data.isDemoMode) {
                 if (DemoV2Data.devices.isNotEmpty()) host.openDeviceDetail(DemoV2Data.devices.first().id, 1)
+            } else if (DemoV2Data.realDevices.isNotEmpty()) {
+                // 正式版：设备详情「应用」Tab 提供按类别/应用阻断（POST /api/device/actions）
+                host.openDeviceDetail(DemoV2Data.realDevices.first().id, 1)
             } else {
-                exampleDialog(ctx, host, "应用管控", "需要服务端应用分类/规则接口，当前版本尚未接入；可先查看示例。") {
-                    host.enterDemoFromReal()
-                    host.openDeviceDetail(DemoV2Data.devices.first().id, 1)
-                }
+                V2.toast(ctx, "还没有绑定设备，无法进行应用管控")
             }
         })
         grid.addView(V2.spacer(ctx, 12f))

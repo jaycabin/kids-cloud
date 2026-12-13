@@ -3,14 +3,14 @@
 > 本文件对应本轮交付：Android debug APK、OpenWrt 通用插件 `.ipk`（架构 all）、以及可直接刷写的 **x86/64 通用 OpenWrt 整机固件**（适用于 x86 软路由/PC/虚拟机）。
 > 交付目录：`deliverables/`（已 gitignore，不随仓库分发；重生成命令见下）。**所有文件已校验 sha256**（来源：OpenWrt 官方 `sha256sums`）。
 
-## 1. 交付物清单（2026-12-13）
+## 1. 交付物清单（2026-12-14）
 
 | 文件 | 大小 | sha256 | 用途 |
 |---|---|---|---|
-| `kidscloud-app-debug.apk` | 7,771,023 B | `5403592d0416c143a708b6d9f78b0b9c38e84a682fe17a3908be233d472cbfe6` | Android 调试 APK（新 UI，minSdk 24 / targetSdk 34） |
-| `kidscloud-app-demo.apk` | 6,275,730 B | `bcac2de3aed7678096b5e1c3c29860e49bb5a9c198cc8e2f1af5eb58483a6b88` | **新 UI 演示版 APK**：跳过登录、本地演示数据（5 Tab 同正式版），不联网（不可分发） |
-| `kidscloud-app-release.apk` | 2,234,654 B | `680f8e8a47af1a49f2d4624eec944371cba7ed46b4db3bccd130fb51d28ca780` | **正式版内测 APK**：5 Tab 管控中心、真实登录/设备/MQTT 指令、服务器可配置；R8 混淆，本地测试签名（不可上架） |
-| `kids-remote_1.2.5-1_all.ipk` | 60,612 B | `8726c70af3ea8b0a2b30228c164280c4786d3955f895c7218e018590bc177f06` | OpenWrt「答题上网」插件 v1.2.5（架构 all，8 动作：答题/断网/年级同步/本地 API；适用 OpenWrt 23.05.x） |
+| `kidscloud-app-debug.apk` | 7,848,739 B | `fd9b35658788fae752c10459d1bbd31cca26e00481ea00f0999db6b8abb3a942` | Android 调试 APK（1.1.0，新 UI，minSdk 24 / targetSdk 34） |
+| `kidscloud-app-demo.apk` | 6,331,366 B | `983016b1b8cb16b2f7fcbe952ec88132e4afa079847c441e95b0d89a7b456fb1` | **新 UI 演示版 APK**：跳过登录、本地演示数据（5 Tab 同正式版），不联网（不可分发） |
+| `kidscloud-app-release.apk` | 2,268,562 B | `2fadf9b4d28f3ba722f0b71713b87b3426553c6324d697163f895e59aca47289` | **正式版内测 APK 1.1.0**：5 Tab + 告警中心/统计/应用阻断/升级；R8 混淆，本地测试签名（不可上架） |
+| `kids-remote_1.3.0-1_all.ipk` | 88,876 B | `50afcaf8a44659aa064a8166b9850985d4630f77dea16d3932b753b145f5bdcd` | OpenWrt「答题上网」插件 v1.3.0（架构 all，16 动作：答题/断网/应用/类别/域名/考试/OTA；CNA 门户/遥测/事件；适用 OpenWrt 23.05.x） |
 | `openwrt-23.05.5-x86-64-generic-squashfs-combined-efi.img.gz` | 10,671,304 B | `e5300e3cb4c32029c3eec5cf8e85ac99222233a231b35e2175608badb10a7638` | x86/64 通用固件（UEFI 启动） |
 | `openwrt-23.05.5-x86-64-generic-squashfs-combined.img.gz` | 10,485,443 B | `788a786a7c2692cce1ac8922b71c4030958cb8ddd7f6b507fbba79c757a04fdf` | x86/64 通用固件（Legacy BIOS 启动） |
 | `sha256sums` | 124,703 B | — | OpenWrt 官方校验清单（已 `sha256sum -c` 验证两镜像 OK） |
@@ -19,7 +19,7 @@
 
 ```bash
 npm run verify:android-apk                       # 产出 android-app/dist/app-debug.apk
-node router-agent/tools/build-ipk.mjs            # 产出 router-agent/dist/kids-remote_1.2.5-1_all.ipk
+node router-agent/tools/build-ipk.mjs            # 产出 router-agent/dist/kids-remote_1.3.0-1_all.ipk
 scripts/openwrt-firmware-fetch.sh --target x86/64 --image openwrt-23.05.5-x86-64-generic-squashfs-combined-efi.img.gz --out deliverables
 ```
 
@@ -36,11 +36,11 @@ scripts/openwrt-firmware-fetch.sh --target x86/64 --image openwrt-23.05.5-x86-64
 
 ### 2.2 正式版内测 APK（release，推荐试用）
 
-- 文件：`deliverables/kidscloud-app-release.apk`（2.23MB，`package=com.kidscloud.app`，launchable=`com.kidscloud.app.v2.MainActivity`，R8/shrinkResources，非 debuggable）。
+- 文件：`deliverables/kidscloud-app-release.apk`（2.27MB，`package=com.kidscloud.app`，launchable=`com.kidscloud.app.v2.MainActivity`，R8/shrinkResources，非 debuggable）。
 - **5 Tab**：首页 / 管控 / 统计 / 计划 / 我的。首页设备卡直接给「断网/放行30分/应用/详情」；**管控中心**平铺每台设备的断网/放行/答题 + 应用管控/时段/访客/答题设置（任何管控 ≤2 次点击）；设备详情底部常驻操作条。
 - 登录页可展开**服务器设置**：API 基址、MQTT host/port（持久化，默认 BuildConfig）；TLS 证书需与域名匹配；另有「体验演示（本地数据，不联网）」入口。
 - 真实链路：登录→设备列表→MQTT 状态/指令回执（8s 超时）；Token 失效回登录；退出清凭据停服务。
-- 统计/计划/应用管控/访客/答题数据：后端接口未就绪时显示真实空态，可点「查看示例」预览，页面明确标注“示例数据”。
+- 统计 / 告警 / 应用阻断 / 升级：已接 T50b/T58 家长接口（summary apps/categories、events 分页+ack、/api/device/actions、/api/app/version）；接口失败显示错误/空态，不伪造数据。
 - ⚠️ **本地测试签名**（`android-app/.signing/test-release.keystore`，gitignore），不可对外分发/上架；正式发布需换正式 keystore + 真实域名/CA 并跑 lintVital。构建：`bash tests/android/build-apk.sh --variant release`。
 - ⚠️ 未在真机执行登录/MQTT/TLS 全链路验证（无设备）；release 使用测试域名 `*.release-test.invalid` + 占位 CA。
 
@@ -62,7 +62,7 @@ scripts/openwrt-firmware-fetch.sh --target x86/64 --image openwrt-23.05.5-x86-64
 
 ```bash
 opkg update
-opkg install /tmp/kids-remote_1.2.5-1_all.ipk
+opkg install /tmp/kids-remote_1.3.0-1_all.ipk
 uci set kids-remote.main.mqtt_host='mqtt.example.com'
 uci set kids-remote.main.mqtt_port='8883'
 uci set kids-remote.main.device_id='KIDS-TEST01'
@@ -89,6 +89,29 @@ uci commit kids-remote && /etc/init.d/kids-remote restart
 - 动作语义：`net.block` = 强制断网且暂停答题放行（家长权威）；`quiz.enable` 恢复；答题通过 = 本地 `quiz.unlock --from-portal`（需 `quiz_enabled=1`）。
 - 未验证：真机 `opkg install`/procd/`nft fib+redirect`/uhttpd CGI 并发/浏览器兼容、`jsonfilter -i` 设备版本、`hidepid=2`。
 
+## 3.1 OTA 固件签名（离线 Ed25519，私钥不上服务器）
+
+固件 manifest 的 canonical 与路由器 `ota.sh` 完全一致：
+`version\nsha256\nurl\nmodel\nmin_version\n`（最后一行带换行；min_version 缺省为 0）。
+
+```bash
+# 1) 构建机/HSM 内生成（或使用既有）Ed25519 私钥；私钥绝不入仓库/CI 日志
+openssl genpkey -algorithm ED25519 -out /secure/ota-signing.pem
+openssl pkey -in /secure/ota-signing.pem -pubout -out /etc/kids-remote/ota.pub
+
+# 2) 对已构建固件签 canonical；输出 hex（128 字符，路由器 hex2bin 后 openssl 验签）
+node scripts/sign-firmware-manifest.mjs sign \
+  --version 1.3.1 --sha256 <64hex> --url https://firmware.<DOMAIN>/1.3.1.img.gz \
+  --model all --min-version 1.3.0 --key /secure/ota-signing.pem
+
+# 3) 商家后台「新建固件」填入 signature（hex）+ min_version + channel + https URL
+#    （admin-api POST /api/admin/firmware 已接受 signature/min_version/channel）
+
+# 4) 设备端验签（路由器自动）：openssl pkeyutl -verify -pubin -inkey ota.pub -rawin
+```
+
+未验证：HSM/正式私钥、真机 sysupgrade/断电回滚、云端 manifest 与 EMQX 实链路；这些必须在 staging/真机验收。
+
 ## 4. x86/64 通用整机固件（软路由/PC/虚拟机）
 
 > OpenWrt 官方镜像**按 target 区分**：x86/64 是本文交付的"通用"镜像（任何 x86_64 设备/虚拟机），其他路由器（ramips/mt7621、ipq40xx 等）需按具体型号取对应 target 镜像。
@@ -109,8 +132,8 @@ gunzip -c deliverables/openwrt-23.05.5-x86-64-generic-squashfs-combined-efi.img.
 ## 5. 未验证 / 边界
 
 - 云端 staging（docker/EMQX/nginx/Cloudflare）、真实 TLS 与证书链未验证——用户明确本轮先不管云端；
-- 本 APK 为 debug + 占位域名/CA，不能直接用于真实家庭；
-- `.ipk` 结构、安装/升级/卸载模拟已本地验证（89 项 + 62 项），但**真机 opkg/procd/nft/uhttpd** 仍需设备验证；
+- 本 APK 为 1.1.0 debug + 占位域名/CA，不能直接用于真实家庭；
+- `.ipk` 结构、安装/升级/卸载模拟已本地验证（verify-ipk 116 项 + simulate 83 项），但**真机 opkg/procd/nft/uhttpd** 仍需设备验证；
 - x86/64 固件为官方原版镜像（sha256 已校验），未在本机实际刷写启动（本机非目标硬件）。
 
 ## 6. 相关文档

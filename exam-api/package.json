@@ -1,0 +1,24 @@
+{
+  "name": "kids-exam-api",
+  "private": true,
+  "version": "0.1.0",
+  "description": "kids-cloud exam-api: paper generation + encrypted answers delivery + result recording (docs/02 v1.8 §6.5)",
+  "type": "module",
+  "engines": { "node": ">=22.0.0" },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node scripts/dev.mjs",
+    "seed:local": "node scripts/dev.mjs --seed-only",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "fastify": "5.12.9",
+    "jsonwebtoken": "9.0.3",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

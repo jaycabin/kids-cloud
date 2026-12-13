@@ -78,7 +78,7 @@ export function registerInternalRoutes(app, deps) {
     const secret = randomHex(32);
     const secretHash = await hashSecret(secret);
     const { rows } = await db.query(
-      'UPDATE devices SET secret_hash = $1, updated_at = now() WHERE device_id = $2 RETURNING device_id',
+      'UPDATE devices SET secret_hash = $1, secret_version = secret_version + 1, updated_at = now() WHERE device_id = $2 RETURNING device_id, secret_version',
       [secretHash, deviceId],
     );
     if (!rows[0]) throw new AppError(404, 'device_not_found');
@@ -86,7 +86,7 @@ export function registerInternalRoutes(app, deps) {
     // 旧 secret 立即失效 + 踢旧会话 + 清授权缓存（失败仅告警）
     await emqx.kickUsername(`dev:${deviceId}`);
     request.log.info({ event: 'internal.device_rotate_secret', device_id: deviceId }, 'device secret rotated');
-    return reply.send({ mqtt_password: secret, request_id: request.id });
+    return reply.send({ mqtt_password: secret, sec_ver: rows[0].secret_version, request_id: request.id });
   });
 
   // I3 POST /internal/devices/{device_id}/rotate-bind-code

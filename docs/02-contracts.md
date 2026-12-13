@@ -2,7 +2,7 @@
 
 > **契约地位**：本文件是云侧实现、端侧对接、测试脚本、容器配置的**唯一事实源**。
 > 任何实现与本文件冲突以本文件为准；需要变更时由 Lead 更新本文件并同步受影响 owner。
-> 版本：`v1.7`（2026-12-12）｜状态：**已冻结**；D1–D14 默认值已按用户确认/实现决策更新。
+> 版本：`v1.8`（2026-12-13）｜状态：**已冻结**；D1–D20 默认值已按用户确认（docs/16 v1.2）更新。
 
 ## 0. 范围、术语与前提
 
@@ -96,11 +96,15 @@ usr:{user_id}     例如 usr:13800000000   → 家长
 
 | 主题 | 发布者 | 订阅者 | QoS | retain | 说明 |
 |---|---|---|---|---|---|
-| `kids/{device_id}/cmd` | parent | device | 1 | false | 控制指令 |
-| `kids/{device_id}/cmd/result` | device | parent | 1 | false | 指令执行结果 |
-| `kids/{device_id}/status` | device | parent | 1 | **true** | 在线状态（retained 在线 + LWT 离线） |
+| `kids/{device_id}/cmd` | parent/admin | device | 1 | false | 控制指令 |
+| `kids/{device_id}/cmd/result` | device | parent/admin/worker | 1 | false | 指令执行结果 |
+| `kids/{device_id}/status` | device | parent/admin/worker | 1 | **true** | 在线状态（retained 在线 + LWT 离线）+ capabilities |
+| `kids/{device_id}/telemetry` | device | worker | 1 | false | 遥测聚合帧（**v1.8 新增**，≤4096B/条） |
+| `kids/{device_id}/event` | device | worker | 1 | false | 离散事件（**v1.8 新增**，event_id 幂等） |
+| `usr/{user_id}/events` | worker/admin | parent | 1 | false | 云→APP 事件/告警推送（**v1.8 新增**，仅本人） |
 
-- **禁止**任何通配符订阅（`+`/`#`）、`$share/*`、`$SYS/*`；订阅必须是上表三条精确主题。
+- **禁止**任何通配符订阅（`+`/`#`）、`$share/*`、`$SYS/*`；订阅必须是上表**精确主题**（6 条）。
+- **v1.8 破坏性增量**：新增 3 个主题 + 动作白名单扩展；旧端（v1.2.5）只使用前 3 条主题/8 个动作仍可工作。v1.8 冻结后按 capabilities 协商，见 §3.2.4 与 §13。
 - 主题版本号：`v1` 不放进主题，payload 内 `v` 字段演进；破坏性变更才升 `kids/v2/...` 并双跑。
 - 单条 payload ≤ 4096 字节（客户端与 EMQX `mqtt.max_packet_size` 双侧限制）。
 
@@ -121,6 +125,25 @@ usr:{user_id}     例如 usr:13800000000   → 家长
 | action | string | 是 | ≤32 字符 `[a-z][a-z0-9._-]*`；语义由路由器定义，云端只做透传与归属校验 |
 | params | object | 否 | ≤2048 字节 |
 | ttl | int | 否 | 秒，默认 30；超时路由器不执行 |
+
+**动作白名单（v1.8：现有 8 个 + 新增 8 个 = 16 个）**：
+
+| action | params | 语义 | 引入 |
+|---|---|---|---|
+| `net.block` | `{minutes?}` | 家长断网（最高优先，清 `quiz_enabled`） | v1.0 |
+| `net.allow` | `{minutes?}` | 临时放行 | v1.0 |
+| `net.whitelist.set` | `{cidr}` | 白名单（IPv4 CIDR） | v1.0 |
+| `quiz.enable` / `quiz.disable` | — | 答题模式开/关 | v1.0 |
+| `quiz.unlock` | `{minutes:1..240, source?:'app'\|'portal'}` | 解锁；`source=portal` 时路由器原子校验 `quiz_enabled=1 && state∈{answering}` | v1.0/v1.8 |
+| `quiz.extend` | `{minutes}` | 延长 | v1.0 |
+| `quiz.grade.set` | `{grade}` | 设置年级（g1–g9） | v1.2.5 |
+| **`app.block` / `app.allow`** | `{apps:[key…],minutes?}` | 按应用库域名/IP 集合阻断/放行（≤20 个 app） | **v1.8** |
+| **`category.block` / `category.allow`** | `{categories:[…],minutes?}` | 按类别（game/video/social/study/other） | **v1.8** |
+| **`net.domain.block` / `net.domain.allow`** | `{domain}` | 单域名阻断/放行（dnsmasq 黑洞 + nft 目的地址双保险） | **v1.8** |
+| **`exam.begin`** | `{paper_id,duration_sec,paper_token}` | 通知路由器进入考试模式（题库/计时切换） | **v1.8** |
+| **`ota.update`** | `{manifest_id,version}` | 触发拉取签名 manifest 并升级；**不得携带任意 URL** | **v1.8** |
+
+> 可选（P1，不在 P0 白名单）：`apps.set`（原子批量）、`net.rules.set`、`schedule.set`、`client.*`。未知动作返回 `1002 unsupported_action`。
 
 结果 `kids/{id}/cmd/result`：
 
@@ -144,12 +167,42 @@ usr:{user_id}     例如 usr:13800000000   → 家长
 > **时钟要求**：端侧必须启用 NTP 校时（OpenWrt `chrony`/`ntpd`、Android 自动时间）。`ts` 偏差 >120s 的合法指令会被路由器丢弃；时间错乱还会导致 TLS 证书校验与 JWT 校验失败。
 
 ```json
-{ "v": 1, "device_id": "KIDS-TEST01", "online": true, "fw": "1.0.0", "ts": 1765500000 }
+{ "v": 1, "device_id": "KIDS-TEST01", "online": true, "fw": "1.3.0",
+  "model": "x86-64", "ts": 1765500000,
+  "capabilities": ["exam.v1","telemetry.v1","event.v1","app.block.v1","category.block.v1","domain.block.v1","ota.v1"] }
 ```
 
 - 连接成功后发布 `online:true`（retain）；LWT 为 `{"v":1,"device_id":"...","online":false,"ts":...}`（retain）；可选每 60s QoS0 心跳（不 retain）。
 - APP 以 retained 状态判断在线；收到 `online:false` 立即置离线。
 - **LWT 的 `ts` 是连接建立时的静态值**，不随断线时刻更新；APP/测试不要用 LWT.ts 判断新鲜度，以 `online` 字段与最后心跳时间戳为准。
+- **capabilities（v1.8）**：新固件必须上报支持的 feature 列表；云端按交集下发，旧端不含新能力时仅用旧动作并可提示升级。
+
+**遥测 `kids/{id}/telemetry`（v1.8）**：
+
+```json
+{ "v": 1, "device_id": "KIDS-TEST01", "seq": 123, "ts": 1765500000, "uptime": 3600,
+  "wan": { "state": "up", "ip": "203.0.113.5" },
+  "clients": { "total": 3, "online": ["aa:bb:cc:dd:ee:01","aa:bb:cc:dd:ee:02"] },
+  "traffic": { "rx_bytes": 123456, "tx_bytes": 234567 },
+  "apps": { "com.tencent.mm": 1200, "game.xxx": 900 },
+  "categories": { "game": 900, "video": 600 },
+  "fw": "1.3.0", "queue": { "pending": 0 } }
+```
+
+- 单条 ≤4096B；超量分批；`seq` 单调递增，云端按 `(device_id,seq)` 幂等去重；5 分钟/10 分钟聚合上报；断网 spool 后补传。
+- 隐私：默认只报类别 + 应用 key + Top 域名（可关/可哈希）；**不含 URL/聊天/页面内容**；字段最小化见 §9。
+
+**事件 `kids/{id}/event`（v1.8）**：
+
+```json
+{ "v": 1, "event_id": "b1f2…", "device_id": "KIDS-TEST01", "ts": 1765500000,
+  "type": "night.connect", "severity": "high",
+  "data": { "mac": "aa:bb:cc:dd:ee:01", "name": "小明手机" } }
+```
+
+事件类型（P0）：`wifi.connect`、`portal.enter`、`exam.start`、`exam.pass`、`exam.fail`、`unlock.expire`、`night.connect`（本地 22:00–06:00）、`device.offline/online`、`net.block/app_block`、`ota.progress/ota.result`。`event_id` 端侧 24h 去重；云端按 `(device_id,event_id)` 幂等。
+
+**APP 事件推送 `usr/{uid}/events`（v1.8）**：payload 与 event 同构（云端生成 `event_id`），仅该用户可订阅；APP 离线时走 `GET /api/events?since=` 补齐。
 
 ---
 
@@ -226,7 +279,7 @@ authorization {
 1. 源地址不在 `MQTT_CALLBACK_ALLOW_CIDR`（默认 `172.29.0.0/24`）→ 403/deny，记告警日志。
 2. `action` 不属于 `publish|subscribe` → deny。
 3. topic 含 `+`、`#`、`$`，或形如 `$share/...` → deny（**反通配符订阅**）。
-4. 精确匹配 `^kids/([A-Za-z0-9_-]{3,64})/(cmd|cmd/result|status)$`；不匹配 → deny。
+4. 精确匹配 `^kids/([A-Za-z0-9_-]{3,64})/(cmd|cmd/result|status|telemetry|event)$` 或 `^usr/([A-Za-z0-9_-]{3,64})/events$`；不匹配 → deny。
 5. 解析 principal（同 §4 的双模式；解析失败 deny）。
 6. 按矩阵判定：
 
@@ -234,20 +287,33 @@ authorization {
 |---|---|---|---|
 | device = 该 device_id | `cmd` | deny | **allow** |
 | device = 该 device_id | `cmd/result` | **allow** | deny |
-| device = 该 device_id | `status` | **allow**（必须 retain） | deny |
+| device = 该 device_id | `status` | **allow**（retain=true 推荐） | deny |
+| device = 该 device_id | `telemetry` | **allow**（retain=false） | deny |
+| device = 该 device_id | `event` | **allow**（retain=false） | deny |
 | device ≠ 该 device_id | 任意 | deny | deny |
 | parent 是 owner 或 member | `cmd` | **allow**（retain 必须 false） | deny |
 | parent 是 owner 或 member | `cmd/result` | deny | **allow** |
 | parent 是 owner 或 member | `status` | deny | **allow** |
+| parent = 该 user_id | `usr/{uid}/events` | deny | **allow**（仅本人） |
+| parent ≠ 该 user_id | `usr/{uid}/events` | deny | deny |
+| worker/admin（EMQX API key 内部 principal） | `usr/{uid}/events`、`kids/{id}/cmd` | **allow**（不经过 ACL 回调，见 §5.2） | — |
+| `svc:ingest`（内部 MQTT） | `kids/{id}/telemetry`、`event`、`status`、`cmd/result` | deny | **allow**（仅这些；通配仅限 `kids/+` 这一层） |
+| `svc:ingest` | 其他任意主题 | deny | deny |
 | parent 非 owner/member | 任意 | deny | deny |
 | 其他/未知 | 任意 | deny | deny |
 
-7. retain 约束：parent publish 带 retain=true → deny（防 retained 指令投毒）；device publish `cmd/result` 带 retain=true → deny；device 的 `status` **推荐** retain=true，但 retain=false 仅告警不拒绝（兼容端侧实现差异，LWT 必须 retain）。
+7. retain 约束：parent publish 带 retain=true → deny（防 retained 指令投毒）；device publish `cmd/result`/`telemetry`/`event` 带 retain=true → deny；device 的 `status` **推荐** retain=true，但 retain=false 仅告警不拒绝（兼容端侧实现差异，LWT 必须 retain）。
 8. 每次 deny 记结构化日志（username、topic、action、peerhost），高频时采样，避免日志放大。
 
 > **为什么 ACL 只能靠 HTTP 回调**：绑定关系随时变化（扫码绑定/解绑/换家长），内置 ACL 无法按数据库实时判断；bind-api 是唯一事实源。
 
 **已知边界（必须在 05 中标注）**：EMQX 在 subscribe 时校验、不做每消息投递复核；因此**解绑后必须踢掉该家长的 MQTT 会话**（见 §6.3 kick 接口），否则旧订阅仍会收到保留期内的消息。
+
+### 5.2 内部 principal（worker / 云端服务）
+
+- **ingest-worker 订阅遥测**：使用专用内部 MQTT 身份 `svc:ingest`（随机长密码，来自环境变量 `INGEST_MQTT_PASSWORD`，不入库/不入日志；bind-api `/mqtt/auth` 常数时间校验），ACL **仅允许 subscribe** `kids/+/telemetry`、`kids/+/event`、`kids/+/status`、`kids/+/cmd/result`，**禁止 publish**（除下方 REST 推送），禁止 `cmd` 订阅。该身份泄露影响面限于遥测读取，可独立轮换。
+- **云端发布命令/事件**：admin-api/exam-api 使用 **EMQX REST API key**（HTTP Basic）调用 `/api/v5/publish` 发布 `kids/{id}/cmd` 与 `usr/{uid}/events`，不经过 MQTT ACL 回调；业务层必须校验设备/家庭归属，禁止用户输入直接拼 topic。
+- 内部 principal 不得复用 `dev:`/`usr:` 用户名；生产 `INGEST_MQTT_PASSWORD` 与 `EMQX_API_*` 分离保管、独立轮换。
 
 ---
 
@@ -301,6 +367,26 @@ authorization {
 - 踢除后**必须清授权缓存**：`DELETE /api/v5/clients/{clientid}/authorization/cache`（若该版本无该端点，则 `DELETE /api/v5/authorization/cache` 清全局），否则旧缓存（默认 TTL 约 1m）内仍可能 allow。绑定/解绑/改密/轮换 secret 均走"写库 → 踢会话 → 清缓存"同一流程。
 - 认证：EMQX API key（HTTP Basic）。引导方式见 03（`POST /api/v5/login` → `POST /api/v5/api_key`，或 Dashboard 手工创建后写入 `.env`）。
 - 超时 2s，失败仅告警，不影响解绑主流程（但必须在 05 列为"需人工确认"的风险场景）。
+
+### 6.5 v1.8 新增 HTTP API（摘要；详细字段见 docs/16 §5.3）
+
+| 端 | 方法/路径 | 鉴权 | 说明 |
+|---|---|---|---|
+| 设备 | `POST /api/device/token` | 设备凭据 `device_id,secret` | 签发短时设备 JWT（scope=device，30–120min），用于 HTTPS 拉卷/上报 |
+| 设备 | `GET /api/exam/papers/current` | 设备 JWT | 拉当前试卷：`questions` 给浏览器；`answers_cipher`+`answers_key` **仅路由器响应**（浏览器永远拿不到）；返回 `paper_id/paper_token/expires_at` |
+| 设备 | `POST /api/exam/results` | 设备 JWT | 上报**浏览器判分结果**（`paper_id,score,pass,answers_hash`），幂等；云端只记录/统计，不重新判分 |
+| 设备 | `GET /api/device/ota/manifest` | 设备 JWT | 拉签名 manifest（version/sha256/url/signature/model/min_version） |
+| 设备 | `POST /api/telemetry` | 设备 JWT（可选 P1） | HTTP 兜底批量遥测（MQTT 为主） |
+| 家长 | `GET /api/telemetry/summary` | 家长 JWT | 自家设备日/周聚合（时长/应用/类别） |
+| 家长 | `GET /api/events?since=` | 家长 JWT | 事件/告警补齐（APP 离线恢复） |
+| 家长 | `POST /api/device/actions` | 家长 JWT | 云→MQTT 命令封装（动作白名单见 §3.2；限速/审计） |
+| 公开 | `GET /api/app/version?platform=android&channel=&code=` | 无 | APP 版本/强更/下载 URL/sha256 |
+| 内部 | `POST /internal/commands` | INTERNAL_TOKEN | 云端服务发布受控命令（含 `quiz.unlock source=portal`） |
+
+- 所有设备 JWT 接口必须限速；设备凭据失败计数/锁定复用 bind-api 现有策略。
+- **设备 JWT（v1.8 修订）**：claims 必须含 `sub=device_id`、`aud`（`exam-api`/`telemetry`/`ota` 之一，服务端逐个校验）、`scope=device`、`sec_ver`（设备 secret_version/rotation 计数）、`iat/exp`（30–120min）；轮换 secret、disable、解绑后 `sec_ver`/状态变化即使旧 token 失效；设备 JWT 不得用于家长 API/管理 API。
+- **本地交卷（权威判分）**：浏览器把 `{paper_id,paper_token,answers[]}` POST 到路由器本地接口 `POST /cgi-bin/exam/submit`；路由器用 `answers_cipher`+`answers_key` **本地重算分数**并裁决时长/次数/冷却/幂等，**绝不接受客户端传来的 score/pass**；浏览器只负责答题与展示路由器返回的成绩。`paper_token` 绑定 device+nonce+TTL 且单次使用；`answers_cipher` 为每卷 AES-256-GCM，`answers_key` 随同一 HTTPS 响应只下发给设备 JWT 的路由器（**不进入浏览器**）；路由器缓存 0600、交卷后删除，服务端日志/遥测禁止记录答案。
+- `POST /api/exam/results` **不参与解锁判定**：路由器本地重算并解锁后上报结果，云端只记录/统计（仍不经云端判分）。
 
 ---
 
@@ -374,6 +460,17 @@ CREATE INDEX audit_log_actor_idx ON audit_log (actor_type, actor_id, ts DESC);
 - 最小权限：建库超级用户 `kids` 只用于初始化；bind-api 使用 `kids_app` 角色（仅 SELECT/INSERT/UPDATE/DELETE + sequence USAGE，无 DDL/CREATE）。
 - 数据保留：`auth_failures` 写入时顺带清理 7 天前记录；`audit_log` 保留 90 天（`scripts/cleanup-retention.sh`，建议 cron 每日执行）；备份保留 14 天。
 
+### 7.4 v1.8 增量表（由 `admin-api/sql/003_exam.sql`、`004_telemetry.sql`、`005_ota_appver.sql` 管理；**不复制进 002_schema.sql**）
+
+| 迁移 | 表/变更 |
+|---|---|
+| 003_exam | `question_bank`、`exam_templates`、`exam_papers`、`exam_attempts`、`exam_events` |
+| 004_telemetry | `telemetry_raw`（按天分区，保留 7d）、`telemetry_hourly`（30d）、`telemetry_daily`（400d）、`telemetry_dlq`、`event_rules` |
+| 005_ota_appver | `command_jobs`、`ota_devices`、`app_versions`；`firmware` 增 `signature/min_version/channel`；`ota_jobs` 增 `executor_state/started_at/finished_at`；`alerts.type` CHECK 扩展；`devices_admin_meta` 增 `wan_state/category_summary` |
+
+- 迁移**只加不删**、幂等；进入 `scripts/admin-migrate.sh`（当前 001→002；新增 003→005）；生产先备份。
+- 答案字段（`question_bank.answer`、`exam_papers.answers_cipher`）不得出现在日志/遥测/导出试卷；管理端导出必须剔除答案。
+
 ---
 
 ## 8. 内部安全与密钥清单
@@ -407,12 +504,30 @@ CREATE INDEX audit_log_actor_idx ON audit_log (actor_type, actor_id, ts DESC);
 | 路由器 | TLS CA | **CA 链**（根+中间证书），不是服务器叶子证书。用 06 的脚本导出 |
 | 路由器 | username/password | `dev:{device_id}` / 出厂 secret |
 | 路由器 | clientid | `dev:{device_id}` |
-| 路由器 | 订阅/发布 | sub `kids/{id}/cmd`；pub `kids/{id}/cmd/result`、`kids/{id}/status`（retain 在线，LWT 离线） |
+| 路由器 | 订阅/发布 | sub `kids/{id}/cmd`；pub `kids/{id}/cmd/result`、`kids/{id}/status`（retain 在线，LWT 离线）；v1.8 增 pub `kids/{id}/telemetry`、`kids/{id}/event` |
 | APP | broker | `ssl://{MQTT_HOST}:8883` |
 | APP | TLS | Android `network_security_config` 内置 CA（PEM）或 BKS 信任库 |
 | APP | username/password | `usr:{user_id}` / 登录密码（或换发独立 MQTT 凭据） |
-| APP | 订阅/发布 | sub `cmd/result`、`status`；pub `cmd` |
+| APP | 订阅/发布 | sub `kids/{id}/cmd/result`、`kids/{id}/status`、`usr/{uid}/events`；pub `kids/{id}/cmd`（v1.8 增事件推送） |
 | APP | 绑定 API | `https://{API_HOST}/api/bind`，Bearer JWT |
+
+---
+
+### 9.1 v1.8 答题/遥测/OTA 默认值（新出厂镜像；UCI 可调）
+
+| 项 | 默认 | 说明 |
+|---|---|---|
+| `exam_mode` | `paper` | 新镜像默认云端组卷/浏览器判分；存量 v1.2.5 保持 `bank`（旧 5 题全对/15min），升级不强制改 |
+| `exam_question_count` / `exam_total_score` / `exam_pass_score` | 10 题 / 100 / 60 | 每题 10 分；后台模板可调，总分必须 100，通过线默认 60 |
+| `exam_duration_sec` | 1800 | 答题时长 30min（后台可调） |
+| `exam_unlock_minutes` | 30 | 通过后放行 30min（**新默认；存量设备保持 15 直到显式迁移**） |
+| `exam_cooldown_minutes` | 10 | 未通过冷却；可调 0–60 |
+| `exam_max_attempts_per_day` | 3 | 每日重考限次；可调 |
+| `quiz_portal_enabled` / `quiz_captive_redirect` | **1 / 1（仅新镜像）** | 存量设备默认仍为 0/0；A22/A23 legacy 语义不变 |
+| 答案下发 | `answers_cipher` + `answers_key` | 每卷 AES-256-GCM；两者仅随设备 JWT 的 HTTPS 响应交给路由器，**浏览器不下发答案**；路由器本地重算；缓存 0600、交卷即删；**云端不判分** |
+| 遥测间隔 | 300s 聚合 / 事件实时 | `telemetry` ≤4096B/条，seq 幂等；raw 7d/hourly 30d/daily 400d |
+| OTA 检查 | 每日 1 次（可配） | 仅拉签名 manifest；`cmd` 只传 `manifest_id/version`；安装窗口默认 03:00–05:00 |
+| APP 升级检查 | 启动 + 每 24h | 版本 API `GET /api/app/version`；强更仅 release 变体 |
 
 ---
 
@@ -441,15 +556,29 @@ CREATE INDEX audit_log_actor_idx ON audit_log (actor_type, actor_id, ts DESC);
 | A19 | OpenWrt 插件冷启动/断网重连 | 重连成功、retained online 恢复、LWT offline 正确 |
 | A20 | APP 新装→登录→绑定→收状态 | 全链路通，仅订阅精确主题、无通配符 |
 | A21 | Cloudflare 场景 | `api` 域经 CF 可访问；`mqtt` 域灰云 8883 直连可连；限流按真实 IP 生效 |
-| A22 | 本地答题页（M4b） | GET 出题响应/静态资源**不含答案**；**随包默认题库未替换时 portal 必须 503 `bank_not_customized`（只改开关不换题库仍拒绝）**；自定义题库下默认 5 题全对才调用受控 unlock（放行 `quiz_unlock_minutes`）；错误答案不解锁；连续失败/全局失败/GET 刷题触发 429/锁定；HMAC 篡改/重放/过期被拒；portal 默认关闭且关闭时 CGI 403；**`net.block` 后答题通过不得放行（`quiz_enabled=0`，需 `quiz.enable` 恢复）** |
+| A22 | 本地答题页（M4b **legacy**，存量 v1.2.5） | GET 出题响应/静态资源**不含答案**；**随包默认题库未替换时 portal 必须 503 `bank_not_customized`（只改开关不换题库仍拒绝）**；自定义题库下默认 5 题全对才调用受控 unlock（放行 `quiz_unlock_minutes`）；错误答案不解锁；连续失败/全局失败/GET 刷题触发 429/锁定；HMAC 篡改/重放/过期被拒；portal 默认关闭且关闭时 CGI 403；**`net.block` 后答题通过不得放行（`quiz_enabled=0`，需 `quiz.enable` 恢复）** |
 | A23 | captive redirect（可选） | 默认无 redirect 规则；开启且 portal 开启时 locked 态仅对 LAN→WAN tcp/80 重定向到 portal 端口；`captive=1 但 portal=0` 时不得渲染 redirect；HTTPS/管理页不受影响 |
 
+| A24 | 100 分卷/本地权威判分（v1.8） | 后台按年级/学科/难度组卷，总分 100；浏览器只提交 `paper_token+answers[]`，**路由器用 `answers_cipher` 本地重算**（客户端 score/pass 一律忽略）；≥60 放行 30min（可调）；<60 冷却 10min/日 3 次；离线可答题/判分/放行；**云端不判分**；答案包客户端可提取的安全边界已标注但改分不能直接解锁；`net.block` 后不得放行（`quiz_enabled=0`） |
+| A25 | 遥测/事件（v1.8） | `kids/{id}/telemetry`/`event` ACL 仅允许本设备 pub；`usr/{uid}/events` 仅本人 sub；≤4096B、seq/event_id 幂等、乱序丢弃、断网 spool 补传；云端 raw 7d/聚合 400d；无 URL/聊天字段 |
+| A26 | 按应用/类别/域名阻断（v1.8） | `app.block/category.block/net.domain.block` 参数校验；应用库更新后 nft set/dnsmasq 原子替换；家长 allow 优先；`net.block` 仍最高；未知动作/超限返回 1002/1001；DoH/VPN 绕过列为已知边界 |
+| A27 | OTA/APP 升级（v1.8） | 云端创建 ota_job → 设备仅拉签名 manifest（URL 来自 manifest）→ 校验 sha256/机型/防降级 → sysupgrade 保配置 → 健康检查/失败回滚；APP 版本 API 强更/可选、sha256 校验、安装 intent；伪造签名/manifest/URL 均拒绝 |
+| A28 | 兼容/迁移（v1.8） | 旧端 v1.2.5 仅用 3 主题/8 动作/legacy portal 仍可工作；新端上报 `capabilities`；云端按能力下发，旧端新动作返回 1002；新镜像默认 30min/portal 开，存量保 15min/关（迁移脚本显式开启）；`scripts/admin-migrate.sh` 幂等执行 003→005 |
+| A29 | 本地交卷权威性（安全） | 直接 POST `score=100`/伪造 `pass`/无 `answers[]`/复用 `paper_token`/超时/跨设备 token 均不得解锁；路由器用 `answers_cipher` 重算，59 不放行、60 放行、100 正常；重复提交幂等 |
+| A30 | 设备 JWT（安全） | 仅 `aud/scope` 匹配可用；过期/篡改/错 aud/错 device 拒绝；rotate-secret/disable/unbind 后旧 token 失效；端点限速/锁定生效 |
+| A31 | 新 MQTT 主题 ACL（安全） | 设备只能 pub 自己 telemetry/event、sub 自己 cmd；家长只能 sub 自己 `usr/{uid}/events`；`svc:ingest` 只能 sub 4 类主题、不能 pub；跨设备/跨用户/通配全部 deny |
+| A32 | OTA 供应链（安全） | 伪造 manifest/签名/sha256/机型/低于 min_version 均拒绝；URL 非 manifest 来源拒绝；重放旧 manifest 拒绝；下载中断/空间不足不刷机；失败可回滚/救援 |
+| A33 | 遥测隐私（安全） | 默认不含 URL/聊天；域名/ MAC 可哈希/截断；商家后台只见脱敏数据；家长跨家庭不可见；保留期 raw7d/hourly30d/daily400d；删除/导出受审计 |
+| A34 | 迁移双跑（安全） | v1.7 旧端不因 003–005 迁移失败；答案/密钥列权限隔离；`admin-migrate --check` 幂等 exit 0；旧 admin 会话/旧 APP 登录不受影响 |
+
+
 > 注：`deny_action=disconnect` 下，被拒的 publish/subscribe 通常表现为**连接被断开**（而非静默丢弃）；测试判据 = 断开/收不到消息/重连后仍被拒。
+
 > 测试数据前置：A5/A7/A10 需要 3 台测试设备——D1、D2 **绑定同一家长**（做正/反对照），U1 **未绑定**；缺数据时用例必须显式 FAIL，不得静默跳过。
 
 ---
 
-## 11. 开放决策（D1–D6，默认值已写入本契约，用户确认后更新）
+## 11. 开放决策（D1–D20，默认值已写入本契约，用户确认后更新）
 
 | ID | 决策点 | 默认（未确认时执行） |
 |---|---|---|
@@ -467,6 +596,12 @@ CREATE INDEX audit_log_actor_idx ON audit_log (actor_type, actor_id, ts DESC);
 | D13 | 家长账号开通（已确认） | MVP **内部开通（I4）**，无自助注册 |
 | D14 | M4b 本地答题页默认值（已实现，UCI 可配） | portal **默认关闭**；captive redirect **默认关闭**；`quiz_questions_required=5`（8 题随机抽 5，全对才放行）；unlock 默认 15min；每桶失败 10 次/10min→锁 30min；全局失败 30 次/10min；GET 软限速 60 次/60s；IPv6 按 /64 聚合；**默认题库必须替换（`quiz_bank_customized=1` 且与随包示例不同，否则 503）**；`net.block` 清 `quiz_enabled`（家长断网权威） |
 | D6 | 服务器/证书 | 单机 Docker + Let's Encrypt（webroot 或 DNS-01）；若有 CDN，MQTT 必须用独立直连域名 |
+| D15 | 答题模式/默认值（v1.8 用户确认） | 新出厂镜像默认 `exam_mode=paper`：10 题×10 分=100，通过 60，答题 30min，放行 **30min**，冷却 **10min**，日限 **3 次**（UCI/后台可调）；存量 v1.2.5 保持 legacy（5 题全对/15min），升级不强制改，迁移脚本显式开启 |
+| D16 | 判分边界（v1.8 用户确认 + 安全修订） | **不经过云端判分**：浏览器只提交 `answers[]`，**路由器本地用 `answers_cipher`+`answers_key` 重算并解锁**（客户端 score/pass 一律不采信，答案下发给路由器而不进入浏览器）；浏览器展示成绩；云端仅记录结果。每卷 AES-256-GCM、缓存 0600、交卷即删；设备被完全控制仍可提取答案（设备侧风险），但无法 curl 改分 |
+| D17 | 遥测/内容口径（v1.8 用户确认） | 只采域名/SNI/IP/流量与类别，不采 URL/聊天/页面；默认类别 + 可关 Top 域名；raw 7d、hourly 30d、daily 400d；APP 默认展示 90d；DoH/VPN/蜂窝列为已知边界 |
+| D18 | OTA 协议（v1.8 用户确认） | **唯一入口 manifest-pull**：`cmd` 只传 `manifest_id/version`，设备从签名 manifest 取 URL；验签→sha256→机型→防降级→sysupgrade 保配置→健康检查/回滚；灰度 1/10/50/100%，失败率>5% 暂停 |
+| D19 | 硬件/发布（v1.8 用户确认） | **x86/64 与 ARM64 双兼容**；ARM 先选 1 款支持 aarch64 的 OpenWrt 机型；镜像/APK 签名密钥离线/HSM，CI 不持有；固件/APP 分发域名 CDN 后定 |
+| D20 | 兼容/迁移（v1.8） | v1.8 仅加法；旧端 3 主题/8 动作/legacy portal 继续工作；新端 `status.capabilities` 协商；新动作对旧端返回 1002；迁移 003→005 幂等，先备份 |
 
 ## 12. 变更记录
 
@@ -480,3 +615,14 @@ CREATE INDEX audit_log_actor_idx ON audit_log (actor_type, actor_id, ts DESC);
 | v1.5 | 2026-12-12 | 冻结版：头信息/版本号同步；修正 flapping_detect 表述（OSS 可用、默认注释）；补 `scripts/cleanup-retention.sh` 数据保留实现 |
 | v1.6 | 2026-12-12 | 增加 M4b 答题页验收 A22/A23 与默认参数决策 D14；答题页默认关、captive 默认关、5 题全对、限速/锁定口径 |
 | v1.7 | 2026-12-12 | 安全审计（docs/104）加固：默认题库必须替换（503）、`net.block` 清 `quiz_enabled`（断网权威）、限速加锁、答案不再经 jsonfilter argv 泄露 |
+| v1.8 | 2026-12-13 | 完整产品落地契约：新增 `telemetry`/`event`/`usr/{uid}/events` 3 主题与动作 8→14（app/category/exam/ota）；status 增 capabilities；新增设备 JWT/exam/OTA/APP 版本 HTTP；100 分卷+浏览器判分（云端不判分）、新镜像 30min/冷却 10min/日 3 次、portal 默认开；遥测 retention；OTA manifest-pull；迁移 003–005；A24–A28；D15–D20；旧端兼容 |
+
+---
+
+## 13. 兼容性与双跑（v1.8）
+
+- **旧端（v1.2.5 APP/固件）**：继续使用 `cmd`/`cmd/result`/`status` 3 主题、8 个动作、legacy 本地题库 portal（5 题全对/15min/默认关）；不因 v1.8 下发而强制变更。
+- **新端**：`status.capabilities` 上报 `exam.v1/telemetry.v1/event.v1/app.block.v1/category.block.v1/ota.v1`；云端取交集下发；缺失 capabilities 的新动作返回 `1002` 并提示升级。
+- **双跑窗口**：v1.8 冻结后至少 1 个版本周期内云端同时支持 v1.7/v1.8 语义；禁止删除旧主题/旧动作；删除需 v2.0 + 双跑。
+- **迁移**：新镜像默认值仅在出厂/显式 `uci-defaults` 时写入；存量设备保 conffiles，提供 `kids-remote migrate-v18`（可选）更新 portal/30min；数据库迁移 003→005 幂等，`scripts/admin-migrate.sh` 先备份后执行。
+- **回滚**：云端先回旧镜像/manifest；固件回滚按机型 A/B/救援 SOP；APP 回滚靠版本 API 撤回 published（不静默降级）。

@@ -30,12 +30,20 @@ const createSchema = z.object({
   url: z.string().max(512).optional(),
   release_notes: z.string().max(4000).default(''),
   status: STATUS_SCHEMA.default('draft'),
+  // 离线签名（canonical: version\\nsha256\\nurl\\nmodel\\nmin_version\\n）
+  signature: z.string().min(1).max(4096).optional(),
+  min_version: VERSION_SCHEMA.optional(),
+  channel: z.enum(['release', 'internal', 'staging']).default('release'),
 });
 
 const patchSchema = z
   .object({
     status: STATUS_SCHEMA.optional(),
     release_notes: z.string().max(4000).optional(),
+    url: z.string().max(512).optional(),
+    signature: z.string().min(1).max(4096).nullable().optional(),
+    min_version: VERSION_SCHEMA.nullable().optional(),
+    channel: z.enum(['release', 'internal', 'staging']).optional(),
   })
   .refine((value) => Object.keys(value).length > 0, { message: 'at least one field required' });
 
@@ -50,6 +58,9 @@ function firmwareView(row) {
     url: row.url,
     release_notes: row.release_notes,
     status: row.status,
+    signature: row.signature ?? null,
+    min_version: row.min_version ?? null,
+    channel: row.channel ?? 'release',
     created_by: row.created_by ? Number(row.created_by) : null,
     created_at: row.created_at,
     ota_jobs_count: row.ota_jobs_count === undefined ? undefined : Number(row.ota_jobs_count),
@@ -98,8 +109,8 @@ export function registerFirmwareRoutes(app, deps) {
     try {
       const result = await db.withTransaction(async (tx) => {
         const { rows } = await tx.query(
-          `INSERT INTO firmware (version, model, size_bytes, sha256, url, release_notes, status, created_by)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+          `INSERT INTO firmware (version, model, size_bytes, sha256, url, release_notes, status, created_by, signature, min_version, channel)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
            RETURNING *, 0 AS ota_jobs_count`,
           [
             body.version,
@@ -110,6 +121,9 @@ export function registerFirmwareRoutes(app, deps) {
             body.release_notes ?? '',
             body.status,
             request.admin.id,
+            body.signature ?? null,
+            body.min_version ?? null,
+            body.channel,
           ],
         );
         const auditId = await audit.write(
@@ -150,6 +164,12 @@ export function registerFirmwareRoutes(app, deps) {
       if (body.release_notes !== undefined) {
         values.push(body.release_notes);
         sets.push(`release_notes = $${values.length}`);
+      }
+      for (const field of ['url', 'signature', 'min_version', 'channel']) {
+        if (body[field] !== undefined) {
+          values.push(body[field]);
+          sets.push(`${field} = $${values.length}`);
+        }
       }
       values.push(firmwareId);
       const { rows: updated } = await tx.query(

@@ -27,6 +27,10 @@ import { LOCAL_DEFAULT_PASSWORD, SEED_ADMIN_USERNAME, seedDatabase } from '../sr
 const CORE_SCHEMA_PATH = fileURLToPath(new URL('../../postgres/init/002_schema.sql', import.meta.url));
 const ADMIN_SCHEMA_PATH = fileURLToPath(new URL('../sql/001_admin.sql', import.meta.url));
 const ADMIN_V15_SCHEMA_PATH = fileURLToPath(new URL('../sql/002_v15.sql', import.meta.url));
+const ADMIN_EXAM_SCHEMA_PATH = fileURLToPath(new URL('../sql/003_exam.sql', import.meta.url));
+const ADMIN_TELEMETRY_SCHEMA_PATH = fileURLToPath(new URL('../sql/004_telemetry.sql', import.meta.url));
+const ADMIN_OTA_APPVER_SCHEMA_PATH = fileURLToPath(new URL('../sql/005_ota_appver.sql', import.meta.url));
+const ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH = fileURLToPath(new URL('../sql/006_telemetry_categories.sql', import.meta.url));
 
 const env = { ...process.env };
 if (env.SEED_DRIVER === 'pglite') env.ADMIN_DB_DRIVER = 'pglite';
@@ -61,14 +65,18 @@ async function createSeedDatabase() {
     logger.warn('driver=pglite：本地内存库（可用 ADMIN_PGLITE_DATA_DIR 持久化）；数据不写入真实 postgres');
     return createPgliteDb({
       dataDir: config.pgliteDataDir,
-      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH],
+      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH],
       logger,
     });
   }
   const db = createDb(config, logger);
-  logger.info('loading admin schema (sql/001_admin.sql → sql/002_v15.sql, idempotent; 前提：002_schema.sql 已执行)');
+  logger.info('loading admin schema (sql/001_admin.sql → 002_v15.sql → 003_exam.sql, idempotent; 前提：002_schema.sql 已执行)');
   await db.query(readFileSync(ADMIN_SCHEMA_PATH, 'utf8'));
   await db.query(readFileSync(ADMIN_V15_SCHEMA_PATH, 'utf8'));
+  await db.query(readFileSync(ADMIN_EXAM_SCHEMA_PATH, 'utf8'));
+  await db.query(readFileSync(ADMIN_TELEMETRY_SCHEMA_PATH, 'utf8'));
+  await db.query(readFileSync(ADMIN_OTA_APPVER_SCHEMA_PATH, 'utf8'));
+  await db.query(readFileSync(ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH, 'utf8'));
   return db;
 }
 

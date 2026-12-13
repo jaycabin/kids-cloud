@@ -317,8 +317,8 @@ bash tests/android/build-apk.sh
 
 实测（2026-12-12，本机）：
 - 结果：**BUILD SUCCESSFUL** → `APK BUILD: PASS`，退出码 0
-- APK：`android-app/dist/app-debug.apk`，大小 **7,771,023 bytes（约 7.4 MiB）**
-- SHA256：`5403592d0416c143a708b6d9f78b0b9c38e84a682fe17a3908be233d472cbfe6`
+- APK：`android-app/dist/app-debug.apk`，大小 **7,842,315 bytes（约 7.5 MiB）**
+- SHA256：`2a19c8d3ac917f0d81b84e941750982c7805d04d3f7e7f2bdb266400041a33ca`
 - aapt2 badging 摘要：
   - `package: com.kidscloud.app.debug`（debug applicationId 后缀），versionName `0.1.0-debug`
   - `sdkVersion: 24`、`targetSdkVersion: 34`、`compileSdkVersion: 34`
@@ -356,11 +356,11 @@ bash tests/android/build-apk.sh --variant staging
 实测（2026-12-12，本机）：
 - 结果：`BUILD SUCCESSFUL` → `APK BUILD: PASS（staging）`，退出码 0
 - APK：`android-app/dist/app-staging.apk`，大小 **2,234,650 bytes（约 2.1 MiB）**；
-  SHA256 `a33b1b3a6f64d136a05eba2f256aa58736af855f4f3c3dd5ac209f125e923714`
+  SHA256 `9965a9541c88f3a632a802d9c641af115bc0f94874e56b1e250cdd6b1a7b3ed6`
 - aapt2 badging：`package=com.kidscloud.app.staging`、`sdkVersion=24`、`targetSdkVersion=34`、
   `application-debuggable` **不存在**（release 语义）、`android.permission.*` 最小集 5 个
   （同 debug，另有 AndroidX 自动生成的 signature 权限）
-- R8 产物：`android-app/app/build/outputs/mapping/staging/`（`mapping.txt` 8.1MB/**87,639 行**、
+- R8 产物：`android-app/app/build/outputs/mapping/staging/`（`mapping.txt` 8.2MB/**89,187 行**、
   `seeds.txt`、`usage.txt`、`configuration.txt`、`resources.txt`），**不入库**
 - R8 冒烟（脚本自动断言）：
   - dex 中 Paho 类按原名保留（`MqttAsyncClient`/`MqttConnectOptions`/`MqttCallbackExtended`，
@@ -586,8 +586,8 @@ bash tests/android/build-apk.sh --variant demo
 ```
 
 实测（2026-12-13，本机，5 Tab 版本）：`BUILD SUCCESSFUL` → `APK BUILD: PASS（demo）`，退出码 0；
-APK **6,275,730 bytes（约 6.0 MiB）**，SHA256
-`bcac2de3aed7678096b5e1c3c29860e49bb5a9c198cc8e2f1af5eb58483a6b88`，
+APK **6,326,274 bytes（约 6.0 MiB）**，SHA256
+`76466330121964059fe1c71dc7abbe3b07966cf6be07ef8da440aae28381889e`，
 已复制到 `deliverables/kidscloud-app-demo.apk`。badging：`package=com.kidscloud.app.demo`、
 `launchable-activity=com.kidscloud.app.v2.MainActivity`、`sdkVersion=24`、`targetSdkVersion=34`、
 无 `application-debuggable`；登录页已从 demo Manifest 移除（打开即进 5 Tab 新 UI 示例数据）。
@@ -683,11 +683,11 @@ bash tests/android/build-apk.sh --variant release
 ```
 
 实测（2026-12-13，本机）：`BUILD SUCCESSFUL` → `APK BUILD: PASS（release）`，退出码 0；
-APK **2,234,654 bytes（约 2.1 MiB）**，SHA256
-`680f8e8a47af1a49f2d4624eec944371cba7ed46b4db3bccd130fb51d28ca780`，
+APK **2,259,150 bytes（约 2.2 MiB）**，SHA256
+`b0d8ac3a0ab05fe5cec8fa6f0935bc1d838f44e9bcd3fcc576632a61efdc37ac`，
 已复制到 `deliverables/kidscloud-app-release.apk`。badging：`package=com.kidscloud.app`、
 `launchable-activity=com.kidscloud.app.v2.MainActivity`、`sdkVersion=24`、`targetSdkVersion=34`、
-非 debuggable。R8：mapping 8.1MB/**87,639 行**；Paho/OkHttp/Tink/TokenStore/ApiClient/MqttManager
+非 debuggable。versionName **1.1.0** / versionCode 2；R8：mapping 8.3MB/**89,633 行**；Paho/OkHttp/Tink/TokenStore/ApiClient/MqttManager
 keep 校验通过；`shrinkResources` 保留 `raw/kids_ca` + `network_security_config`。
 签名：本地测试 keystore（`.signing/test-release.keystore`，PKCS12，alias=test-release），**不是正式签名**。
 
@@ -714,3 +714,53 @@ keep 校验通过；`shrinkResources` 保留 `raw/kids_ca` + `network_security_c
 - **lintVital 未在本机跑完**（内存受限跳过；正式 CI `assembleRelease` 必跑）；
 - 真机 UI 布局/点击/滚动/Canvas 图表/多分辨率/字体缩放/深色模式未验证（深色模式本轮未实现）；
 - Android 14 通知权限/前台服务实际行为未真机验证。
+
+## 16. APP 1.1（T52a：APP 升级弹窗 + 告警中心/通知权限/免打扰）
+
+> 状态：**已实现，四变体构建 PASS**；服务端版本 API / `usr/{uid}/events` 推送未上线时降级为静默失败
+> 与本地空态，不伪造数据。统计/内容接线等 T50b 接口后再开 T52b。
+
+| 项 | 内容 |
+|---|---|
+| 版本 | `versionCode=2` / `versionName=1.1.0`（debug/staging/demo 后缀不变）；仅 release 启用升级检查（`UPGRADE_ENABLED=true`），debug/demo/staging 不检查、不弹强更 |
+| 版本 API | `GET /api/app/version?platform=android&channel=release&code=`；解析 `version_code/version_name/min_version_code/url/sha256/size/changelog/force`；URL 必须 https、sha256 必须 64 hex |
+| 升级弹窗 | 启动检查（24h 间隔）+「我的 → 检查更新」手动；`force` 或 `code<min_version_code` 为强更（不可取消），否则可选（稍后/本次忽略）；下载进度 → sha256/大小校验 → `FileProvider` + `ACTION_VIEW(application/vnd.android.package-archive)` 安装；`REQUEST_INSTALL_PACKAGES` + 未知来源引导；无 GMS 侧载可用 |
+| 告警中心 | 订阅 MQTT `usr/{uid}/events`（契约 v1.8；单独 best-effort 订阅，旧服务端/ACL 不支持不影响设备控制）+ 打开 APP 时 `GET /api/events?since=` 增量补齐（1 分钟节流，接口未就绪时空返回）；本地 `AlertStore` 保留最近 200 条、eventId 去重；列表/未读/全部已读/筛选（全部/夜间/门户/答题/离线）/空态 |
+| 通知 | 渠道 `alerts`（IMPORTANCE_HIGH，可响铃/横幅）与 `service`（IMPORTANCE_LOW，MQTT 前台服务）；Android 13+ 首次进主界面解释并申请 `POST_NOTIFICATIONS`（拒绝仍可看告警中心/红点）；免打扰默认 22:00–07:00 可配置、告警类型开关、去重 |
+| 入口 | 首页头部「告警」红点（未读数）；我的 → 告警中心/通知设置/检查更新；5 Tab 结构未重构 |
+| 权限 | 新增 `REQUEST_INSTALL_PACKAGES`（升级安装）；其余仍为最小集；不申请定位/通讯录/短信/无障碍；无 Firebase/GMS 依赖 |
+| JVM 单测 | **60/60 PASS**（新增 `UpgradePolicyTest`：强更/可选/忽略/sha256/版本比较；`AlertRulesTest`：类型/严重度/免打扰/去重/筛选） |
+| 契约检查 | `node tests/android/contract-check.mjs` → **PASS=434 WARN=0 FAIL=0**（新增 Q 段 30+ 断言；权限最小集/升级/告警/usr 事件） |
+| 构建 | debug **7,811,355 B** `580ea7b5…`；staging **2,253,130 B** `9965a954…`（R8）；demo **6,305,062 B** `ae18d33a…`；release **2,259,150 B** `b0d8ac3a…`（4 变体全部 `APK BUILD: PASS`，package/launcher/minSdk/target/badging 通过） |
+| 限制/未验证 | 服务端版本 API 与事件推送接口未上线：升级检查失败静默（手动点会提示失败）、告警中心空态；**真机通知权限/前台/后台/被杀推送、真实下载安装 APK 未验证**；release 为本地测试签名不可上架；无 GMS 厂商省电策略下可能延迟/收不到（设置页已说明） |
+
+## 17. APP 1.1 第二包（T52b：统计/内容接线 + 应用与类别阻断 + 事件告警补齐）
+
+> 状态：**已实现，debug/demo 构建 PASS、JVM/contract 全绿**；依赖 T50b 家长接口。
+> 真机/真实 MQTT/浏览器端到端未验证（本机无设备/服务器）；release/staging 本轮未重建（T52a 产物保留）。
+
+| 项 | 内容 |
+|---|---|
+| 统计接线 | `GET /api/telemetry/summary?days=30`（家长 JWT）：totals/daily/devices → 日/周/月切片、网络时长趋势（Canvas 折线）、设备时长排行；加载中/错误重试/空态；口径标注“网络使用时长，非屏幕时间；域名级识别”。**T50b summary 未返回 apps/categories 时显示真实空态说明，不伪造**；若后续返回则自动展示分应用/类别 |
+| 首页/设备详情 | 首页真实设备卡显示今日网络时长（summary）+ 在线状态（MQTT）；刷新同时刷设备与遥测；设备详情状态 Tab 显示今日时长/连接状态/指令记录 |
+| 应用/类别阻断 | `POST /api/device/actions`（app.block/app.allow/category.block/category.allow，参数与后端 12 动作白名单一致）；设备详情「应用」Tab：类别行阻断30分/放行、应用 key 输入阻断；**二次确认** + 云端受理/排队/失败回显 + 指令记录；`CloudActionCatalog` 校验 ≤20 项/1–240 分钟/类别合法 |
+| 事件告警 | `GET /api/events?since=ISO&limit=100` 增量补齐（next_since 持久化，`acked→已读`）+ MQTT `usr/{uid}/events`；告警中心打开/回到前台时补齐，本地 eventId 去重、未读红点/已读/筛选；无接口时本地/空态 |
+| 通知/升级回归 | T52a 的 Android 13 权限、`alerts` HIGH/`service` LOW 渠道、免打扰、升级弹窗/调试变体不弹强更均保留（contract Q/R 断言） |
+| JVM 单测 | **78/78 PASS**（新增 `TelemetryModelsTest` 周期/聚合/排行/格式化；`CloudActionCatalogTest` 白名单/参数/确认文案） |
+| 契约检查 | `node tests/android/contract-check.mjs` → **PASS=463 WARN=0 FAIL=0**（新增 R 段 20+ 断言：summary/events/actions 接线、空态口径、二次确认、JVM runner） |
+| 构建 | debug **7,842,315 B** `2a19c8d3…`；demo **6,326,274 B** `76466330…`；均 `APK BUILD: PASS`（package/launcher/minSdk/target/badging/权限最小集） |
+| 未验证/限制 | 无真机、无真实 MQTT/EMQX、无浏览器：登录→遥测→事件→云端动作端到端未跑；`summary` 无会话/剩余时长字段（仅 MQTT 在线状态+每日分钟）；无云端“已读上报”接口（本地已读，云端 acked 映射为已读）；release/staging 未随本包含新代码重建 |
+
+## 18. APP 1.1 收尾（T61：summay.apps/categories + 事件分页/已读 ack）
+
+> 状态：已实现，debug/demo 构建 PASS、JVM 85/85、contract 480。依赖 T58 后端（summary apps/categories、events has_more、`POST /api/events/{id}/ack`）。
+
+| 项 | 内容 |
+|---|---|
+| 统计内容 | `GET /api/telemetry/summary` 的 `apps`/`categories`（key→流量字节）真实展示：类别占比（ProgressView + 字节数）、应用 Top（按流量）；为空时真实空态（“暂无应用/类别数据”），**不再使用“查看示例”占位**；口径标注“域名级识别/网络流量，非屏幕时间” |
+| 告警分页 | `/api/events` 新增 `has_more` → `EventSyncRules.mergePages` 分页拉取（最多 5 页，按 eventId 去重、已读优先、合并 next_since）；`acked` 同步为本地已读且不反向回退 |
+| 已读 ack | 单条已读/全部已读调用 `POST /api/events/{event_id}/ack`；失败降级本地已读并提示“云端已读同步失败，已按本地已读处理”；批量 ack 失败即停止（离线友好） |
+| JVM | **85/85 PASS**（新增 `EventSyncRulesTest` 5 项：分页合并/上限/已读优先/ack 映射；`TelemetryModelsTest` 新增 usageRows/appUsageRows/categoryUsageRows） |
+| contract | **PASS=480 WARN=0 FAIL=0**（新增 S 段：has_more/ack 端点/分页合并/降级提示/apps/categories 字节展示/runner；Q/R 回归） |
+| 构建 | debug **7,848,739 B** `fd9b3565…`；demo **6,331,366 B** `983016b1…`（`APK BUILD: PASS`，package/launcher/minSdk/target/权限最小集） |
+| 未验证/限制 | 无真机/真实服务端/MQTT：分页、ack、apps/categories 均为静态断言+JVM，端到端未跑；release/staging 未随本包重建；summary apps/categories 按“流量字节”展示（与路由器 telemetry 采集口径一致，若服务端未来改秒需同步 UI） |
