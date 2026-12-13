@@ -12,6 +12,7 @@
 ## 镜像里有什么
 
 - OpenWrt 24.10.5（内核 6.6，opkg）
+- LuCI 系统后台（中文）：`http://<LAN IP>/`，root 首次为空密码，登录后提示设置
 - kids-remote：agent（MQTT）、答题门户（uhttpd 8080）、nftables 放行/阻断、watchdog
 - 本地直连 API：`/cgi-bin/api`（配对、状态、指令）
 - 分年级题库：`/etc/kids-remote/banks/questions.gN.json`

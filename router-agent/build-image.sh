@@ -71,7 +71,7 @@ if [ "$CLEAN" = 1 ]; then
 fi
 
 # --- 包清单 -----------------------------------------------------------------
-PKGS="$(grep -vE '^[[:space:]]*(#|$)' "$HERE/packages/common.txt" | paste -sd' ' -)"
+PKGS="$(grep -vE '^[[:space:]]*(#|$)' "$HERE/packages-common.txt" | paste -sd' ' -)"
 [ -n "$PKG_EXTRA" ] && PKGS="$PKGS $PKG_EXTRA"
 log "packages: $PKGS"
 
@@ -163,7 +163,7 @@ ART_DIR="$IB_DIR/bin/targets/$TARGET"
 mkdir -p "$OUT"
 
 found=0
-for pat in '*.img.gz' '*.img' '*.itb' '*.bin' '*.tar.gz'; do
+for pat in '*.img.gz' '*.img' '*.itb' '*.bin' '*.tar.gz' '*.manifest'; do
 	for f in "$ART_DIR"/$pat; do
 		[ -e "$f" ] || continue
 		cp -f "$f" "$OUT"/

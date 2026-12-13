@@ -13,6 +13,12 @@ mosquitto-client-ssl
 # 答题门户取随机数用 od（OpenWrt 24.10 busybox 不带 od applet）
 coreutils-od
 
+# 系统后台（LuCI，中文）：路由器常规管理页，默认 http://LAN-IP/
+luci
+luci-ssl
+luci-i18n-base-zh-cn
+luci-i18n-firewall-zh-cn
+
 # OTA / 诊断下载
 uclient-fetch
 
