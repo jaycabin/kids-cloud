@@ -6,9 +6,9 @@
 #   POST /cgi-bin/api            {"v":1,"id":"...","ts":...,"ttl":30,
 #                                 "action":"quiz.unlock","params":{"minutes":30}}
 #   POST /cgi-bin/api?op=pair    {"key":"<Wi-Fi 密码>"}   -> {"ok":true,"token":"..."}
-#   GET  /cgi-bin/api?op=status  （需 X-Pair-Token）      -> 在线状态/年级
+#   GET  /cgi-bin/api?op=status  （需 Authorization: Bearer）      -> 在线状态/年级
 #
-# 鉴权：配对得到的 token 同时用于 HTTP 头 X-Pair-Token 和 MQTT（云端）场景。
+# 鉴权：配对得到的 token 同时用于 HTTP 头 Authorization: Bearer 和 MQTT（云端）场景。
 # 配对密钥取路由器 Wi-Fi 密码（家长/孩子本来就知道），不额外记密码。
 #
 # 安全：token 文件 0600；正文 <=4KB；动作经 validate.sh 白名单与参数 schema 校验；
@@ -112,7 +112,13 @@ fi
 # --- 其余接口都要 token ------------------------------------------------------
 tok=$(read_token)
 [ -n "$tok" ] || reply 503 '{"ok":false,"code":"pair_unavailable"}'
-[ "${HTTP_X_PAIR_TOKEN:-}" = "$tok" ] || reply 401 '{"ok":false,"code":"unauthorized"}'
+# uhttpd 不会把自定义 X- 头传进 CGI，只透传 Authorization；两种都接受。
+_auth=${HTTP_AUTHORIZATION:-}
+case "$_auth" in
+	Bearer\ *) _auth=${_auth#Bearer } ;;
+esac
+[ -n "$_auth" ] || _auth=${HTTP_X_PAIR_TOKEN:-}
+[ "$_auth" = "$tok" ] || reply 401 '{"ok":false,"code":"unauthorized"}'
 
 if [ "$op" = 'status' ]; then
 	[ "$method" = GET ] || reply 405 '{"ok":false,"code":"invalid_method"}'

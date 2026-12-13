@@ -25,14 +25,14 @@ Content-Type: application/json
 ```
 
 - 路由器把 token 存在 `/etc/kids-remote/pair.token`（0600），重启/升级保留。
-- APP 保存 token，后续请求带 `X-Pair-Token: <token>`。
+- APP 保存 token，后续请求带 `Authorization: Bearer <token>`。
 - 也支持 UCI `kids-remote.main.pair_key` 手动指定配对密钥（调试用）。
 
 ## 2. 状态
 
 ```
 GET http://10.10.10.1:8080/cgi-bin/api?op=status
-X-Pair-Token: <token>
+Authorization: Bearer <token>
 ```
 
 ```json
@@ -44,7 +44,7 @@ X-Pair-Token: <token>
 
 ```
 POST http://10.10.10.1:8080/cgi-bin/api?op=cmd
-X-Pair-Token: <token>
+Authorization: Bearer <token>
 Content-Type: application/json
 
 {"v":1,"id":"a1b2c3d4e5f60718","ts":1765600000,"ttl":30,
