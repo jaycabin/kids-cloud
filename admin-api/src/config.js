@@ -51,6 +51,11 @@ const EnvSchema = z.object({
   ADMIN_LOGIN_MAX_FAILS: z.coerce.number().int().min(1).max(100).default(5),
   ADMIN_LOGIN_LOCK_MINUTES: z.coerce.number().int().min(1).max(1440).default(15),
 
+  /** 设备心跳接口 token（POST /api/admin/internal/heartbeat，x-heartbeat-token）；未配置则接口 404。 */
+  ADMIN_HEARTBEAT_TOKEN: z.string().min(16).max(256).optional(),
+  /** TOTP otpauth:// 的 issuer（展示名）。 */
+  ADMIN_TOTP_ISSUER: z.string().min(1).max(64).default('kids-cloud-admin'),
+
   ADMIN_EMQX_API_URL: z.string().optional(),
   ADMIN_EMQX_API_KEY: z.string().optional(),
   ADMIN_EMQX_API_SECRET: z.string().optional(),
@@ -197,5 +202,7 @@ export function loadConfig(env = process.env) {
     }),
 
     emqx,
+    heartbeatToken: parsed.data.ADMIN_HEARTBEAT_TOKEN ?? null,
+    totpIssuer: parsed.data.ADMIN_TOTP_ISSUER,
   });
 }

@@ -1041,7 +1041,8 @@ export async function renderDashboard(app) {
         <a class="btn-link" href="#/audit">查看全部</a>
       </div>
       <div class="card-bd">${auditHtml}</div>
-    </div>`;
+    </div>
+    <div class="grid grid-2 mt-14" data-v15-cards></div>`;
 
   bindActs(body, {
     go: (el) => app.navigate(el.dataset.href || '#/'),
@@ -1053,6 +1054,7 @@ export async function renderDashboard(app) {
       if (el.dataset.id) app.navigate(`#/families/${encodeURIComponent(el.dataset.id)}?renew=1`);
     },
   });
+  void renderV15Cards(app, body.querySelector('[data-v15-cards]'));
 }
 
 // ---------------------------------------------------------------------------
@@ -2615,7 +2617,8 @@ export async function renderAlerts(app) {
   const view = mountView(app);
   const state = { status: 'open', page: 1, pageSize: 20 };
 
-  view.innerHTML = `${pageHead('告警', '离线、未激活、服务到期与认证异常，处理后请确认告警')}
+  view.innerHTML = `${pageHead('告警', '离线、未激活、服务到期与认证异常，处理后请确认告警',
+    app.can('alerts:refresh') ? `<button class="btn btn-primary btn-sm" type="button" data-act="refresh-alerts">${icon('refresh', 14)}生成告警</button>` : '')}
     <div class="card mb-14">
       <div class="toolbar">
         <select class="select filter-select" data-filter-status>
@@ -2720,9 +2723,31 @@ export async function renderAlerts(app) {
     state.page = 1;
     load();
   });
+  bindActs(view.querySelector('.page-head'), {
+    'refresh-alerts': () => refreshAlerts(app, load),
+  });
   bindActs(view.querySelector('.toolbar'), { refresh: load });
 
   await load();
+}
+
+/** 生成告警（V1.5，docs/15 §2.5）：扫描服务到期/离线，幂等生成 open 告警。 */
+async function refreshAlerts(app, reload) {
+  const confirmed = await confirmModal({
+    title: '生成告警',
+    message: '将扫描 30 天内到期/已过期服务与超 24h 离线设备，生成未确认告警（幂等：同类型+目标已有 open 告警则跳过）。继续？',
+    confirmText: '开始生成',
+  });
+  if (!confirmed) return;
+  try {
+    const result = await app.api.refreshAlerts();
+    const created = result && typeof result.created === 'number' ? result.created : null;
+    const skipped = result && typeof result.skipped === 'number' ? result.skipped : null;
+    toast(created === null ? '告警生成任务已触发' : `已生成 ${created} 条告警${skipped === null ? '' : `，跳过 ${skipped} 条`}`);
+    await reload();
+  } catch (error) {
+    toastApiError(error, '生成告警失败');
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -3081,6 +3106,1520 @@ export const PAGES = Object.freeze({
   alerts: renderAlerts,
   audit: renderAudit,
   operators: renderOperators,
+  firmware: renderFirmware,
+  content: renderContent,
+  tickets: renderTickets,
   forbidden: renderForbidden,
   notFound: renderNotFound,
 });
+
+// ===========================================================================
+// 4. V1.5 扩展（docs/15）：固件 / OTA、内容中心、工单、2FA 安全设置
+// ===========================================================================
+
+// ---------- 4.1 V1.5 图标（追加到基础图标表；无外部字体/CDN） ----------
+Object.assign(ICON_PATHS, {
+  chip: '<rect x="7" y="7" width="10" height="10" rx="2"/><path d="M4 9h3M4 15h3M17 9h3M17 15h3M9 4v3M15 4v3M9 17v3M15 17v3"/>',
+  layers: '<path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 12l9 5 9-5"/><path d="M3 16.5l9 5 9-5"/>',
+  message: '<path d="M21 12a8 8 0 01-8 8H7l-4 3V12a8 8 0 018-8h2a8 8 0 018 8z"/><path d="M8.5 10h7M8.5 13.5h4.5"/>',
+  security: '<path d="M12 3l7 3v5c0 4.4-3 8.2-7 9-4-.8-7-4.6-7-9V6l7-3z"/><path d="M9.5 12l1.8 1.8 3.2-3.4"/>',
+  upload: '<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/>',
+  archive: '<path d="M3 4h18v4H3z"/><path d="M5 8v12h14V8"/><path d="M10 12h4"/>',
+  send: '<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4 20-7z"/>',
+});
+
+// ---------- 4.2 V1.5 状态映射 ----------
+export const FIRMWARE_STATUS_LABELS = { draft: '草稿', published: '已发布', archived: '已归档' };
+const FIRMWARE_STATUS_TONES = { draft: 'muted', published: 'success', archived: 'info' };
+export const OTA_STATUS_LABELS = {
+  queued: '排队中',
+  running: '进行中',
+  done: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
+};
+const OTA_STATUS_TONES = { queued: 'warn', running: 'info', done: 'success', failed: 'danger', cancelled: 'muted' };
+export const CONTENT_TYPE_LABELS = { quiz: '题库', app_catalog: '应用库', template: '模板' };
+export const CONTENT_STATUS_LABELS = FIRMWARE_STATUS_LABELS;
+const CONTENT_STATUS_TONES = FIRMWARE_STATUS_TONES;
+export const TICKET_SOURCE_LABELS = { xianyu: '闲鱼', wechat: '微信', phone: '电话', other: '其他' };
+const TICKET_SOURCE_TONES = { xianyu: 'warn', wechat: 'brand', phone: 'info', other: 'muted' };
+export const TICKET_STATUS_LABELS = {
+  open: '待处理',
+  processing: '处理中',
+  waiting: '等待客户',
+  resolved: '已解决',
+  closed: '已关闭',
+};
+const TICKET_STATUS_TONES = { open: 'warn', processing: 'info', waiting: 'brand', resolved: 'success', closed: 'muted' };
+
+export function firmwareStatusBadge(status) {
+  return badge(FIRMWARE_STATUS_LABELS[status] || status || '未知', FIRMWARE_STATUS_TONES[status] || 'muted');
+}
+export function otaStatusBadge(status) {
+  return badge(OTA_STATUS_LABELS[status] || status || '未知', OTA_STATUS_TONES[status] || 'muted');
+}
+export function contentTypeBadge(type) {
+  return badge(CONTENT_TYPE_LABELS[type] || type || '未知', type === 'quiz' ? 'brand' : type === 'app_catalog' ? 'info' : 'muted');
+}
+export function contentStatusBadge(status) {
+  return badge(CONTENT_STATUS_LABELS[status] || status || '未知', CONTENT_STATUS_TONES[status] || 'muted');
+}
+export function ticketSourceBadge(source) {
+  return badge(TICKET_SOURCE_LABELS[source] || source || '未知', TICKET_SOURCE_TONES[source] || 'muted');
+}
+export function ticketStatusBadge(status) {
+  return badge(TICKET_STATUS_LABELS[status] || status || '未知', TICKET_STATUS_TONES[status] || 'muted');
+}
+
+/** 字节大小格式化（固件/内容 payload size）。 */
+export function formatBytes(value) {
+  const bytes = Number(value);
+  if (!Number.isFinite(bytes) || bytes < 0) return '—';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/** SHA256 显示：前 12 位 + 悬浮完整值。 */
+function sha256Brief(sha) {
+  const value = typeof sha === 'string' ? sha : '';
+  if (!value) return '<span class="cell-muted">—</span>';
+  return `<span class="mono small" title="${esc(value)}">${esc(value.slice(0, 12))}…</span>`;
+}
+
+/** OTA target 归一化（后端 target_json 可能是对象或字符串）。 */
+export function normalizeOtaTarget(row) {
+  let target = row && (row.target || row.target_json);
+  if (typeof target === 'string') {
+    try {
+      target = JSON.parse(target);
+    } catch {
+      target = { type: 'unknown' };
+    }
+  }
+  if (!target || typeof target !== 'object') target = { type: 'unknown' };
+  const type = target.type || target.target_type || 'unknown';
+  return { ...target, type };
+}
+
+export function otaTargetText(row) {
+  const target = normalizeOtaTarget(row);
+  if (target.type === 'all') return '全部设备';
+  if (target.type === 'model') return `机型：${target.model || '—'}`;
+  if (target.type === 'devices') {
+    const ids = Array.isArray(target.device_ids) ? target.device_ids : [];
+    if (ids.length === 0) return '指定设备（未提供）';
+    return `指定设备 ${ids.length} 台：${ids.slice(0, 3).join('、')}${ids.length > 3 ? '…' : ''}`;
+  }
+  return '未知目标';
+}
+
+/** 固件行里的版本/机型（OTA 列表可能返回 firmware 对象或平铺字段）。 */
+function otaFirmwareInfo(row) {
+  const firmware = row && typeof row.firmware === 'object' && row.firmware ? row.firmware : {};
+  return {
+    id: row.firmware_id || firmware.id || null,
+    version: row.firmware_version || firmware.version || row.version || '—',
+    model: row.firmware_model || firmware.model || row.model || '—',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 4.3 固件 / OTA（#/firmware，docs/15 §2.1、§3）
+// ---------------------------------------------------------------------------
+export async function renderFirmware(app) {
+  const view = mountView(app);
+  const fwState = { status: '', page: 1, pageSize: 20 };
+  const otaState = { status: '', page: 1, pageSize: 20 };
+  const canWriteFw = app.can('firmware:write');
+  const canWriteOta = app.can('ota:write');
+
+  view.innerHTML = `${pageHead(
+    '固件 / OTA',
+    '固件版本登记与 OTA 任务下发（V1.5 仅登记任务，路由器 OTA 未实现，不会真实下发）',
+    `${canWriteFw ? `<button class="btn btn-primary btn-sm" type="button" data-act="create-firmware">${icon('plus', 14)}新建固件</button>` : ''}
+     ${canWriteOta ? `<button class="btn btn-soft btn-sm" type="button" data-act="create-ota">${icon('chip', 14)}创建 OTA 任务</button>` : ''}
+     <button class="btn btn-ghost btn-sm" type="button" data-act="refresh">${icon('refresh', 14)}刷新</button>`,
+  )}
+    <div class="card mb-14">
+      <div class="card-hd"><h3>固件列表</h3><span class="card-sub">版本 + 机型唯一；sha256 必须 64 位小写十六进制</span><span class="spacer"></span>
+        <select class="select filter-select" data-fw-status>
+          <option value="">全部状态</option>
+          <option value="draft">草稿</option>
+          <option value="published">已发布</option>
+          <option value="archived">已归档</option>
+        </select>
+      </div>
+      <div class="card-bd" data-fw-list></div>
+    </div>
+    <div class="card">
+      <div class="card-hd"><h3>OTA 任务</h3><span class="card-sub">创建后状态为 queued；仅排队中/进行中可取消</span><span class="spacer"></span>
+        <select class="select filter-select" data-ota-status>
+          <option value="">全部状态</option>
+          <option value="queued">排队中</option>
+          <option value="running">进行中</option>
+          <option value="done">已完成</option>
+          <option value="failed">失败</option>
+          <option value="cancelled">已取消</option>
+        </select>
+      </div>
+      <div class="card-bd" data-ota-list></div>
+    </div>`;
+
+  const fwList = view.querySelector('[data-fw-list]');
+  const otaList = view.querySelector('[data-ota-list]');
+  const fwStatusSel = view.querySelector('[data-fw-status]');
+  const otaStatusSel = view.querySelector('[data-ota-status]');
+
+  // ---- 固件列表 ----
+  async function loadFirmware() {
+    showLoading(fwList, 5);
+    let page;
+    try {
+      page = normalizePage(await app.api.firmware({ status: fwState.status || undefined, page: fwState.page, page_size: fwState.pageSize }));
+    } catch (error) {
+      showError(fwList, error, loadFirmware);
+      return;
+    }
+    fwState.page = page.page || fwState.page;
+    fwState.pageSize = page.pageSize || fwState.pageSize;
+    if (page.items.length === 0) {
+      fwList.innerHTML = emptyStateHtml({
+        iconName: 'chip',
+        title: fwState.status ? '没有匹配的固件' : '还没有固件记录',
+        desc: fwState.status ? '试试切换状态筛选。' : '新建固件并发布后，即可创建 OTA 任务。',
+        actionLabel: !fwState.status && canWriteFw ? '新建固件' : '',
+        actionAttr: 'data-act="create-firmware"',
+      });
+      bindActs(fwList, { 'create-firmware': () => openCreateFirmwareModal(app, () => refreshAll()) });
+      return;
+    }
+    fwList.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr>
+        <th>版本</th><th>机型</th><th>SHA256（前 12 位）</th><th>大小</th><th>状态</th><th>OTA 任务</th><th>创建时间</th><th class="actions">操作</th>
+      </tr></thead><tbody>${page.items
+        .map((row) => {
+          const id = row.id;
+          const actions = [];
+          if (canWriteFw) actions.push(`<button class="btn btn-ghost btn-sm" type="button" data-act="fw-notes" data-id="${esc(id)}">发布说明</button>`);
+          if (canWriteFw && row.status === 'draft') actions.push(`<button class="btn btn-primary btn-sm" type="button" data-act="fw-publish" data-id="${esc(id)}">发布</button>`);
+          if (canWriteFw && row.status !== 'archived') actions.push(`<button class="btn btn-danger btn-sm" type="button" data-act="fw-archive" data-id="${esc(id)}">归档</button>`);
+          return `<tr>
+            <td><span class="cell-main mono">${esc(row.version || '—')}</span></td>
+            <td>${esc(row.model || 'all')}</td>
+            <td>${sha256Brief(row.sha256)}</td>
+            <td class="num">${formatBytes(row.size_bytes)}</td>
+            <td>${firmwareStatusBadge(row.status)}</td>
+            <td class="num">${fmtNumber(row.ota_jobs_count ?? 0)}</td>
+            <td class="nowrap">${fmtDateTime(row.created_at)}</td>
+            <td class="actions"><span class="inline-actions">${actions.join('') || '<span class="cell-muted">只读</span>'}</span></td>
+          </tr>`;
+        })
+        .join('')}</tbody></table></div>${pagerHtml({ page: page.page, pageSize: fwState.pageSize, total: page.total })}`;
+
+    bindPager(fwList, {
+      onPage: (pageNumber) => {
+        fwState.page = pageNumber;
+        loadFirmware();
+      },
+      onPageSize: (size) => {
+        fwState.pageSize = size;
+        fwState.page = 1;
+        loadFirmware();
+      },
+    });
+    bindActs(fwList, {
+      'fw-publish': async (el) => {
+        const firm = page.items.find((item) => String(item.id) === String(el.dataset.id));
+        if (!firm) return;
+        const confirmed = await confirmModal({
+          title: '发布固件',
+          message: `确认发布固件 ${firm.version}（${firm.model || 'all'}）？发布后可用于创建 OTA 任务。`,
+          confirmText: '确认发布',
+        });
+        if (!confirmed) return;
+        try {
+          await app.api.patchFirmware(firm.id, { status: 'published' });
+          toast(`固件 ${firm.version} 已发布`);
+          await Promise.all([loadFirmware(), loadOtaJobs()]);
+        } catch (error) {
+          toastApiError(error, '发布失败');
+        }
+      },
+      'fw-archive': async (el) => {
+        const firm = page.items.find((item) => String(item.id) === String(el.dataset.id));
+        if (!firm) return;
+        const confirmed = await confirmModal({
+          title: '归档固件',
+          message: `确认归档固件 ${firm.version}（${firm.model || 'all'}）？归档后不能再创建新 OTA 任务。`,
+          confirmText: '确认归档',
+          danger: true,
+        });
+        if (!confirmed) return;
+        try {
+          await app.api.patchFirmware(firm.id, { status: 'archived' });
+          toast(`固件 ${firm.version} 已归档`);
+          await loadFirmware();
+        } catch (error) {
+          toastApiError(error, '归档失败');
+        }
+      },
+      'fw-notes': (el) => {
+        const firm = page.items.find((item) => String(item.id) === String(el.dataset.id));
+        if (firm) openFirmwareNotesModal(app, firm, () => loadFirmware());
+      },
+      'create-firmware': () => openCreateFirmwareModal(app, () => refreshAll()),
+    });
+  }
+
+  // ---- OTA 任务列表 ----
+  async function loadOtaJobs() {
+    showLoading(otaList, 5);
+    let page;
+    try {
+      page = normalizePage(await app.api.otaJobs({ status: otaState.status || undefined, page: otaState.page, page_size: otaState.pageSize }));
+    } catch (error) {
+      showError(otaList, error, loadOtaJobs);
+      return;
+    }
+    otaState.page = page.page || otaState.page;
+    otaState.pageSize = page.pageSize || otaState.pageSize;
+    if (page.items.length === 0) {
+      otaList.innerHTML = emptyStateHtml({
+        iconName: 'chip',
+        title: otaState.status ? '没有匹配的 OTA 任务' : '还没有 OTA 任务',
+        desc: otaState.status ? '试试切换状态筛选。' : '发布固件后点击「创建 OTA 任务」登记灰度下发计划。',
+        actionLabel: !otaState.status && canWriteOta ? '创建 OTA 任务' : '',
+        actionAttr: 'data-act="create-ota"',
+      });
+      bindActs(otaList, { 'create-ota': () => openCreateOtaModal(app, () => refreshAll()) });
+      return;
+    }
+    otaList.innerHTML = `<div class="table-wrap"><table class="table"><thead><tr>
+        <th>ID</th><th>固件</th><th>目标</th><th>灰度</th><th>状态</th><th>统计</th><th>创建/更新</th><th class="actions">操作</th>
+      </tr></thead><tbody>${page.items
+        .map((row) => {
+          const firm = otaFirmwareInfo(row);
+          const cancellable = row.status === 'queued' || row.status === 'running';
+          return `<tr>
+            <td class="mono small">#${esc(row.id)}</td>
+            <td><span class="cell-main mono">${esc(firm.version)}</span><div class="cell-sub">${esc(firm.model)}</div></td>
+            <td><span class="target-lines">${esc(otaTargetText(row))}</span></td>
+            <td class="num">${fmtNumber(row.rollout_percent ?? 100)}%</td>
+            <td>${otaStatusBadge(row.status)}</td>
+            <td><span class="ota-stats" title="stats_json">${esc(JSON.stringify(row.stats_json || row.stats || {}).slice(0, 40))}…</span></td>
+            <td class="nowrap">${fmtDateTime(row.created_at)}<div class="cell-sub">${fmtDateTime(row.updated_at)}</div></td>
+            <td class="actions"><span class="inline-actions">
+              <button class="btn btn-ghost btn-sm" type="button" data-act="ota-detail" data-id="${esc(row.id)}">详情</button>
+              ${canWriteOta && cancellable ? `<button class="btn btn-danger btn-sm" type="button" data-act="ota-cancel" data-id="${esc(row.id)}">取消</button>` : ''}
+            </span></td>
+          </tr>`;
+        })
+        .join('')}</tbody></table></div>${pagerHtml({ page: page.page, pageSize: otaState.pageSize, total: page.total })}`;
+
+    bindPager(otaList, {
+      onPage: (pageNumber) => {
+        otaState.page = pageNumber;
+        loadOtaJobs();
+      },
+      onPageSize: (size) => {
+        otaState.pageSize = size;
+        otaState.page = 1;
+        loadOtaJobs();
+      },
+    });
+    bindActs(otaList, {
+      'ota-detail': (el) => {
+        const job = page.items.find((item) => String(item.id) === String(el.dataset.id));
+        if (!job) return;
+        const firm = otaFirmwareInfo(job);
+        const bodyHtml = `<div class="form-grid" style="grid-template-columns:1fr">
+            ${formField({ label: '任务 ID', name: 'id', value: `#${job.id}` })}
+            ${formField({ label: '固件', name: 'firmware', value: `${firm.version} / ${firm.model}` })}
+            ${formField({ label: '目标', name: 'target', value: otaTargetText(job) })}
+            ${formField({ label: '灰度比例', name: 'rollout', value: `${job.rollout_percent ?? 100}%` })}
+            ${formField({ label: '状态', name: 'status', value: OTA_STATUS_LABELS[job.status] || job.status })}
+          </div>
+          <div class="section-title mt-14">${icon('info', 15)}target_json</div>
+          <div class="code-block">${esc(JSON.stringify(normalizeOtaTarget(job), null, 2))}</div>
+          <div class="section-title mt-14">${icon('info', 15)}stats_json</div>
+          <div class="code-block">${esc(JSON.stringify(job.stats_json || job.stats || {}, null, 2))}</div>`;
+        formModal({
+          title: 'OTA 任务详情',
+          size: 'lg',
+          bodyHtml,
+          submitText: '复制 JSON',
+          cancelText: '关闭',
+          onSubmit: async () => {
+            const okCopy = await copyText(JSON.stringify(job, null, 2));
+            toast(okCopy ? '任务 JSON 已复制' : '复制失败，请手动选择', { type: okCopy ? 'success' : 'error' });
+            return false;
+          },
+        });
+      },
+      'ota-cancel': async (el) => {
+        const job = page.items.find((item) => String(item.id) === String(el.dataset.id));
+        if (!job) return;
+        const confirmed = await confirmModal({
+          title: '取消 OTA 任务',
+          message: `确认取消任务 #${job.id}（${otaFirmwareInfo(job).version}）？仅排队中/进行中任务可取消。`,
+          confirmText: '确认取消',
+          danger: true,
+        });
+        if (!confirmed) return;
+        try {
+          await app.api.cancelOtaJob(job.id);
+          toast(`OTA 任务 #${job.id} 已取消`);
+          await loadOtaJobs();
+        } catch (error) {
+          toastApiError(error, '取消失败');
+        }
+      },
+      'create-ota': () => openCreateOtaModal(app, () => refreshAll()),
+    });
+  }
+
+  async function refreshAll() {
+    await Promise.all([loadFirmware(), loadOtaJobs()]);
+  }
+
+  fwStatusSel.addEventListener('change', () => {
+    fwState.status = fwStatusSel.value;
+    fwState.page = 1;
+    loadFirmware();
+  });
+  otaStatusSel.addEventListener('change', () => {
+    otaState.status = otaStatusSel.value;
+    otaState.page = 1;
+    loadOtaJobs();
+  });
+  bindActs(view.querySelector('.page-head'), {
+    'create-firmware': () => openCreateFirmwareModal(app, () => refreshAll()),
+    'create-ota': () => openCreateOtaModal(app, () => refreshAll()),
+    refresh: () => refreshAll(),
+  });
+
+  await refreshAll();
+}
+
+function openCreateFirmwareModal(app, onDone) {
+  if (!app.can('firmware:write')) {
+    toast('当前账号无权创建固件', { type: 'error', code: 'forbidden' });
+    return;
+  }
+  return formModal({
+    title: '新建固件',
+    subtitle: 'version+model 唯一；sha256 需 64 位小写十六进制',
+    size: 'lg',
+    bodyHtml: `<div class="form-grid">
+      ${formField({ label: '版本号', name: 'version', required: true, placeholder: '如 1.2.4', hint: '1-32 位 [0-9A-Za-z._-]' })}
+      ${formField({ label: '机型', name: 'model', value: 'all', placeholder: 'all / R1 / X86', hint: 'all 表示通用' })}
+      ${formField({ label: 'SHA256', name: 'sha256', required: true, placeholder: '64 位小写十六进制', span2: true, hint: '前端会校验 ^[0-9a-f]{64}$' })}
+      ${formField({ label: '大小（字节）', name: 'size_bytes', type: 'number', placeholder: '选填，如 8388608', min: 0 })}
+      ${formField({ label: '下载地址 URL', name: 'url', placeholder: '选填，http(s)://…' })}
+      ${formField({ label: '发布说明', name: 'release_notes', type: 'textarea', placeholder: '选填：本次更新内容', span2: true })}
+      ${formField({ label: '初始状态', name: 'status', type: 'select', value: 'draft', options: [{ value: 'draft', label: '草稿' }, { value: 'published', label: '直接发布' }] })}
+    </div>`,
+    submitText: '创建固件',
+    validate: (values) => {
+      const errors = {};
+      const version = String(values.version || '').trim();
+      if (!/^[0-9A-Za-z._-]{1,32}$/.test(version)) errors.version = '版本号仅允许字母/数字/./_/-（1-32 位）';
+      const sha = String(values.sha256 || '').trim().toLowerCase();
+      if (!/^[0-9a-f]{64}$/.test(sha)) errors.sha256 = 'SHA256 必须为 64 位小写十六进制';
+      if (values.size_bytes !== '' && values.size_bytes !== undefined) {
+        const size = Number(values.size_bytes);
+        if (!Number.isInteger(size) || size < 0) errors.size_bytes = '大小必须为非负整数（字节）';
+      }
+      const url = String(values.url || '').trim();
+      if (url && !/^https?:\/\/\S+$/i.test(url)) errors.url = '下载地址需为 http(s) URL';
+      return errors;
+    },
+    onSubmit: async (values) => {
+      const payload = {
+        version: String(values.version).trim(),
+        sha256: String(values.sha256).trim().toLowerCase(),
+      };
+      const model = String(values.model || '').trim();
+      if (model) payload.model = model;
+      if (values.size_bytes !== '' && values.size_bytes !== undefined) payload.size_bytes = Number(values.size_bytes);
+      const url = String(values.url || '').trim();
+      const notes = String(values.release_notes || '').trim();
+      if (url) payload.url = url;
+      if (notes) payload.release_notes = notes;
+      if (values.status) payload.status = values.status;
+      const result = await app.api.createFirmware(payload);
+      const firm = result && result.firmware ? result.firmware : null;
+      toast(`固件已创建${firm ? `：${firm.version}` : ''}`);
+      if (onDone) await onDone();
+      return result;
+    },
+  });
+}
+
+function openFirmwareNotesModal(app, firm, onDone) {
+  if (!app.can('firmware:write')) {
+    toast('当前账号无权修改固件', { type: 'error', code: 'forbidden' });
+    return;
+  }
+  return formModal({
+    title: '编辑发布说明',
+    subtitle: `${firm.version} / ${firm.model || 'all'}`,
+    bodyHtml: `<div class="form-grid" style="grid-template-columns:1fr">
+      ${formField({ label: '发布说明', name: 'release_notes', type: 'textarea', value: firm.release_notes || '', placeholder: '本次固件更新内容', rows: 5 })}
+      ${formField({ label: '状态', name: 'status', type: 'select', value: firm.status, options: [{ value: 'draft', label: '草稿' }, { value: 'published', label: '已发布' }, { value: 'archived', label: '已归档' }] })}
+    </div>`,
+    submitText: '保存',
+    validate: () => ({}),
+    onSubmit: async (values) => {
+      const payload = { release_notes: String(values.release_notes || '') };
+      if (values.status && values.status !== firm.status) payload.status = values.status;
+      const result = await app.api.patchFirmware(firm.id, payload);
+      toast('固件信息已更新');
+      if (onDone) await onDone();
+      return result;
+    },
+  });
+}
+
+async function openCreateOtaModal(app, onDone) {
+  if (!app.can('ota:write')) {
+    toast('当前账号无权创建 OTA 任务', { type: 'error', code: 'forbidden' });
+    return;
+  }
+  let firmwareItems = [];
+  try {
+    const page = normalizePage(await app.api.firmware({ status: 'published', page: 1, page_size: 100 }));
+    firmwareItems = page.items;
+  } catch (error) {
+    toastApiError(error, '加载已发布固件失败');
+    return;
+  }
+  if (firmwareItems.length === 0) {
+    toast('暂无已发布固件，请先发布固件后再创建 OTA 任务', { type: 'info' });
+    return;
+  }
+  const firmwareOptions = firmwareItems.map((item) => ({
+    value: String(item.id),
+    label: `${item.version || '?'} · ${item.model || 'all'}${item.sha256 ? ` · ${String(item.sha256).slice(0, 8)}` : ''}`,
+  }));
+  return formModal({
+    title: '创建 OTA 任务',
+    subtitle: 'V1.5 仅登记下发计划（不会真实推送固件）',
+    size: 'lg',
+    bodyHtml: `<div class="form-grid">
+      ${formField({ label: '固件（仅已发布）', name: 'firmware_id', type: 'select', options: firmwareOptions, value: firmwareOptions[0].value, required: true })}
+      ${formField({ label: '目标类型', name: 'target_type', type: 'select', value: 'all', options: [{ value: 'all', label: '全部设备' }, { value: 'model', label: '按机型' }, { value: 'devices', label: '指定设备' }] })}
+      ${formField({ label: '机型（目标=机型时必填）', name: 'model', placeholder: '如 R1' })}
+      ${formField({ label: '灰度比例（%）', name: 'rollout_percent', type: 'number', value: '100', min: 1, max: 100, hint: '1–100' })}
+      ${formField({ label: '指定设备 ID（目标=指定设备时必填）', name: 'device_ids', type: 'textarea', placeholder: '逗号或换行分隔，如 KIDS-TEST01,KIDS-TEST02', span2: true, hint: '设备必须已存在' })}
+    </div>`,
+    submitText: '创建任务',
+    onMount: ({ form }) => {
+      const typeSelect = form.querySelector('[name="target_type"]');
+      const modelField = form.querySelector('#f-model');
+      const deviceField = form.querySelector('#f-device_ids');
+      const sync = () => {
+        const type = typeSelect.value;
+        if (modelField) modelField.closest('.field').style.display = type === 'model' ? '' : 'none';
+        if (deviceField) deviceField.closest('.field').style.display = type === 'devices' ? '' : 'none';
+      };
+      typeSelect.addEventListener('change', sync);
+      sync();
+    },
+    validate: (values) => {
+      const errors = {};
+      if (!values.firmware_id) errors.firmware_id = '请选择固件';
+      const rollout = Number(values.rollout_percent);
+      if (!Number.isInteger(rollout) || rollout < 1 || rollout > 100) errors.rollout_percent = '灰度比例需为 1–100 的整数';
+      if (values.target_type === 'model' && !String(values.model || '').trim()) errors.model = '目标为机型时必须填写机型';
+      if (values.target_type === 'devices') {
+        const ids = String(values.device_ids || '')
+          .split(/[\s,，]+/)
+          .map((item) => item.trim())
+          .filter(Boolean);
+        if (ids.length === 0) errors.device_ids = '目标为指定设备时至少填写一个设备 ID';
+        else if (ids.some((id) => !/^[A-Za-z0-9_-]{3,64}$/.test(id))) errors.device_ids = '设备 ID 需为 3-64 位字母/数字/_/-';
+      }
+      return errors;
+    },
+    onSubmit: async (values) => {
+      const target = { type: values.target_type };
+      if (values.target_type === 'model') target.model = String(values.model).trim();
+      if (values.target_type === 'devices') {
+        target.device_ids = String(values.device_ids || '')
+          .split(/[\s,，]+/)
+          .map((item) => item.trim())
+          .filter(Boolean);
+      }
+      const payload = { firmware_id: Number(values.firmware_id), target };
+      const rollout = Number(values.rollout_percent);
+      if (Number.isInteger(rollout)) payload.rollout_percent = rollout;
+      const result = await app.api.createOtaJob(payload);
+      toast(`OTA 任务已创建${result && result.job && result.job.status ? `（${OTA_STATUS_LABELS[result.job.status] || result.job.status}）` : ''}`);
+      if (onDone) await onDone();
+      return result;
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 4.4 内容中心（#/content，docs/15 §2.2、§3）
+// ---------------------------------------------------------------------------
+const CONTENT_TYPE_OPTIONS = Object.entries(CONTENT_TYPE_LABELS).map(([value, label]) => ({ value, label }));
+const CONTENT_STATUS_OPTIONS = [
+  { value: 'draft', label: '草稿' },
+  { value: 'published', label: '已发布' },
+  { value: 'archived', label: '已归档' },
+];
+
+function contentPayloadSize(row) {
+  if (row && row.payload_size !== undefined && row.payload_size !== null) return Number(row.payload_size);
+  if (row && row.payload !== undefined) {
+    try {
+      return JSON.stringify(row.payload).length;
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function contentPreview(row) {
+  const source = row && (row.payload_preview || row.payload_summary || row.summary);
+  if (typeof source === 'string' && source.length > 0) return source;
+  if (row && row.payload !== undefined) {
+    try {
+      return truncate(JSON.stringify(row.payload), 90);
+    } catch {
+      return '—';
+    }
+  }
+  return '—';
+}
+
+export async function renderContent(app) {
+  const view = mountView(app);
+  const state = { type: 'quiz', status: '', page: 1, pageSize: 20 };
+  const canWrite = app.can('content:write');
+
+  view.innerHTML = `${pageHead(
+    '内容中心',
+    '题库 / 应用库 / 模板的版本管理；同 type 仅一个 published，发布时自动归档旧版本',
+    `${canWrite ? `<button class="btn btn-primary btn-sm" type="button" data-act="create-content">${icon('plus', 14)}新建内容</button>` : ''}
+     <button class="btn btn-ghost btn-sm" type="button" data-act="refresh">${icon('refresh', 14)}刷新</button>`,
+  )}
+    <div class="content-tabs">
+      <div class="seg" data-type-seg>
+        ${CONTENT_TYPE_OPTIONS.map(
+          (opt) => `<button class="seg-item${opt.value === state.type ? ' active' : ''}" type="button" data-content-type="${esc(opt.value)}">${esc(opt.label)}</button>`,
+        ).join('')}
+      </div>
+      <select class="select filter-select" data-content-status>
+        <option value="">全部状态</option>
+        ${CONTENT_STATUS_OPTIONS.map((opt) => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}
+      </select>
+    </div>
+    <div data-content-list></div>`;
+
+  const list = view.querySelector('[data-content-list]');
+  const statusSel = view.querySelector('[data-content-status]');
+
+  async function load() {
+    showLoading(list, 6);
+    let page;
+    try {
+      page = normalizePage(await app.api.contents({ type: state.type, status: state.status || undefined, page: state.page, page_size: state.pageSize }));
+    } catch (error) {
+      showError(list, error, load);
+      return;
+    }
+    state.page = page.page || state.page;
+    state.pageSize = page.pageSize || state.pageSize;
+    if (page.items.length === 0) {
+      list.innerHTML = `<div class="card">${emptyStateHtml({
+        iconName: 'layers',
+        title: state.status ? '没有匹配的内容版本' : `暂无${CONTENT_TYPE_LABELS[state.type] || ''}内容`,
+        desc: state.status ? '试试切换状态筛选。' : '新建并发布后，设备/APP 可拉取对应内容包。',
+        actionLabel: !state.status && canWrite ? '新建内容' : '',
+        actionAttr: 'data-act="create-content"',
+      })}</div>`;
+      bindActs(list, { 'create-content': () => openCreateContentModal(app, state.type, () => load()) });
+      return;
+    }
+    list.innerHTML = `<div class="card">${dataTable({
+      columns: [
+        { label: '版本', render: (row) => `<span class="cell-main mono">${esc(row.version || '—')}</span>` },
+        { label: '类型', render: (row) => contentTypeBadge(row.type || state.type) },
+        { label: '状态', render: (row) => contentStatusBadge(row.status) },
+        { label: '大小', class: 'num', render: (row) => formatBytes(contentPayloadSize(row)) },
+        { label: '摘要', render: (row) => `<div class="content-preview" title="${esc(contentPreview(row))}">${esc(contentPreview(row))}</div>` },
+        { label: '发布时间', render: (row) => fmtDateTime(row.published_at) },
+        { label: '创建时间', render: (row) => fmtDateTime(row.created_at) },
+        {
+          label: '',
+          class: 'actions',
+          render: (row) => {
+            const actions = [`<button class="btn btn-ghost btn-sm" type="button" data-act="content-view" data-id="${esc(row.id)}">${canWrite ? '查看/编辑' : '查看'}</button>`];
+            if (canWrite && row.status !== 'published') actions.push(`<button class="btn btn-primary btn-sm" type="button" data-act="content-publish" data-id="${esc(row.id)}">发布</button>`);
+            if (canWrite && row.status !== 'archived') actions.push(`<button class="btn btn-danger btn-sm" type="button" data-act="content-archive" data-id="${esc(row.id)}">归档</button>`);
+            return `<span class="inline-actions">${actions.join('')}</span>`;
+          },
+        },
+      ],
+      rows: page.items,
+    })}${pagerHtml({ page: page.page, pageSize: state.pageSize, total: page.total })}</div>`;
+
+    bindPager(list, {
+      onPage: (pageNumber) => {
+        state.page = pageNumber;
+        load();
+      },
+      onPageSize: (size) => {
+        state.pageSize = size;
+        state.page = 1;
+        load();
+      },
+    });
+    bindActs(list, {
+      'content-view': (el) => {
+        const item = page.items.find((entry) => String(entry.id) === String(el.dataset.id));
+        if (item) openContentEditor(app, item, () => load());
+      },
+      'content-publish': async (el) => {
+        const item = page.items.find((entry) => String(entry.id) === String(el.dataset.id));
+        if (!item) return;
+        const confirmed = await confirmModal({
+          title: '发布内容版本',
+          message: `确认发布${CONTENT_TYPE_LABELS[state.type] || ''} ${item.version}？同类型其他已发布版本将自动归档，设备/APP 拉取将切换到该版本。`,
+          confirmText: '确认发布',
+        });
+        if (!confirmed) return;
+        try {
+          await app.api.patchContent(item.id, { status: 'published' });
+          toast(`${CONTENT_TYPE_LABELS[state.type] || '内容'} ${item.version} 已发布`);
+          await load();
+        } catch (error) {
+          toastApiError(error, '发布失败');
+        }
+      },
+      'content-archive': async (el) => {
+        const item = page.items.find((entry) => String(entry.id) === String(el.dataset.id));
+        if (!item) return;
+        const confirmed = await confirmModal({
+          title: '归档内容版本',
+          message: `确认归档 ${item.version}？归档后不可再被拉取，可以重新发布（会再次自动归档其他版本）。`,
+          confirmText: '确认归档',
+          danger: true,
+        });
+        if (!confirmed) return;
+        try {
+          await app.api.patchContent(item.id, { status: 'archived' });
+          toast(`${item.version} 已归档`);
+          await load();
+        } catch (error) {
+          toastApiError(error, '归档失败');
+        }
+      },
+      'create-content': () => openCreateContentModal(app, state.type, () => load()),
+    });
+  }
+
+  view.querySelectorAll('[data-content-type]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      state.type = btn.dataset.contentType;
+      state.page = 1;
+      view.querySelectorAll('[data-content-type]').forEach((item) => item.classList.toggle('active', item === btn));
+      load();
+    });
+  });
+  statusSel.addEventListener('change', () => {
+    state.status = statusSel.value;
+    state.page = 1;
+    load();
+  });
+  bindActs(view.querySelector('.page-head'), {
+    'create-content': () => openCreateContentModal(app, state.type, () => load()),
+    refresh: () => load(),
+  });
+
+  await load();
+}
+
+/** payload JSON 编辑器（查看/编辑共用；校验 + 格式化 + 保存）。 */
+function openContentEditor(app, item, onDone) {
+  const canWrite = app.can('content:write');
+  const typeLabel = CONTENT_TYPE_LABELS[item.type] || item.type || '内容';
+  const submitText = canWrite ? '保存 payload' : '关闭';
+  return formModal({
+    title: `${typeLabel} · ${item.version || ''}`,
+    subtitle: canWrite ? '编辑 payload（JSON）；保存后版本/状态不变' : '只读查看 payload',
+    size: 'editor',
+    bodyHtml: `<div class="editor-toolbar">
+        <button class="btn btn-ghost btn-sm" type="button" data-editor="validate">${icon('check', 14)}解析校验</button>
+        <button class="btn btn-ghost btn-sm" type="button" data-editor="format">格式化</button>
+        <span class="spacer"></span>
+        <span class="editor-status" data-editor-status></span>
+      </div>
+      <textarea class="textarea code" name="payload_json" spellcheck="false" placeholder="粘贴 JSON，如 {\\"items\\": []}"></textarea>
+      <div class="hint mt-8">payload JSON 序列化长度 ≤ 65536 字符；保存前会做 JSON 解析校验。</div>`,
+    submitText,
+    validate: () => ({}),
+    onMount: ({ form, showError }) => {
+      const textarea = form.querySelector('[name="payload_json"]');
+      const statusEl = form.querySelector('[data-editor-status]');
+      let loaded = false;
+      const setStatus = (message, ok) => {
+        statusEl.textContent = message;
+        statusEl.className = `editor-status ${ok ? 'ok' : 'bad'}`;
+      };
+      const readJson = () => {
+        try {
+          return { ok: true, value: JSON.parse(textarea.value) };
+        } catch (error) {
+          return { ok: false, error };
+        }
+      };
+      (async () => {
+        try {
+          const detail = await app.api.content(item.id);
+          const payload = detail && detail.content && detail.content.payload !== undefined
+            ? detail.content.payload
+            : detail && detail.payload !== undefined
+              ? detail.payload
+              : detail;
+          const value = payload && payload.content ? payload.content : payload;
+          textarea.value = typeof value === 'string' ? value : JSON.stringify(value, null, 2);
+          setStatus('已加载', true);
+        } catch (error) {
+          setStatus(`加载失败：${error.code || ''} ${error.message || ''}`.trim(), false);
+        } finally {
+          loaded = true;
+        }
+      })();
+      form.querySelector('[data-editor="validate"]').addEventListener('click', () => {
+        const parsed = readJson();
+        if (parsed.ok) setStatus(`JSON 合法（${textarea.value.length} 字符）`, true);
+        else setStatus(`JSON 解析失败：${parsed.error.message}`, false);
+      });
+      form.querySelector('[data-editor="format"]').addEventListener('click', () => {
+        const parsed = readJson();
+        if (!parsed.ok) {
+          setStatus(`JSON 解析失败：${parsed.error.message}`, false);
+          return;
+        }
+        textarea.value = JSON.stringify(parsed.value, null, 2);
+        setStatus('已格式化', true);
+      });
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (!canWrite) return;
+        const parsed = readJson();
+        if (!parsed.ok) {
+          showError(`JSON 解析失败：${parsed.error.message}`, 'invalid_json');
+          return;
+        }
+      });
+      if (!canWrite) textarea.setAttribute('readonly', 'readonly');
+      return loaded;
+    },
+    onSubmit: async (values) => {
+      if (!canWrite) return {};
+      const text = String(values.payload_json || '');
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (error) {
+        throw new ApiError({ code: 'invalid_json', message: `JSON 解析失败：${error.message}` });
+      }
+      if (text.length > 65536) throw new ApiError({ code: 'payload_too_large', message: 'payload 超过 65536 字符上限' });
+      const result = await app.api.patchContent(item.id, { payload: parsed });
+      toast('内容 payload 已保存');
+      if (onDone) await onDone();
+      return result;
+    },
+  });
+}
+
+function openCreateContentModal(app, defaultType, onDone) {
+  if (!app.can('content:write')) {
+    toast('当前账号无权创建内容', { type: 'error', code: 'forbidden' });
+    return;
+  }
+  return formModal({
+    title: '新建内容版本',
+    subtitle: 'payload 为 JSON；发布后同类型旧版本自动归档',
+    size: 'editor',
+    bodyHtml: `<div class="form-grid">
+      ${formField({ label: '类型', name: 'type', type: 'select', value: defaultType, options: CONTENT_TYPE_OPTIONS })}
+      ${formField({ label: '版本', name: 'version', required: true, placeholder: '如 2026.12.1', hint: '1-32 位 [0-9A-Za-z._-]' })}
+      ${formField({ label: '初始状态', name: 'status', type: 'select', value: 'draft', options: [{ value: 'draft', label: '草稿' }, { value: 'published', label: '直接发布' }] })}
+    </div>
+    <div class="editor-toolbar mt-14">
+      <button class="btn btn-ghost btn-sm" type="button" data-editor="validate">${icon('check', 14)}解析校验</button>
+      <button class="btn btn-ghost btn-sm" type="button" data-editor="format">格式化</button>
+      <span class="spacer"></span><span class="editor-status" data-editor-status></span>
+    </div>
+    <textarea class="textarea code" name="payload_json" spellcheck="false" placeholder='{"items": []}'></textarea>
+    <div class="hint mt-8">payload JSON 序列化长度 ≤ 65536 字符。</div>`,
+    submitText: '创建内容',
+    onMount: ({ form }) => {
+      const textarea = form.querySelector('[name="payload_json"]');
+      const statusEl = form.querySelector('[data-editor-status]');
+      const setStatus = (message, ok) => {
+        statusEl.textContent = message;
+        statusEl.className = `editor-status ${ok ? 'ok' : 'bad'}`;
+      };
+      const readJson = () => {
+        try {
+          return { ok: true, value: JSON.parse(textarea.value) };
+        } catch (error) {
+          return { ok: false, error };
+        }
+      };
+      form.querySelector('[data-editor="validate"]').addEventListener('click', () => {
+        const parsed = readJson();
+        if (parsed.ok) setStatus(`JSON 合法（${textarea.value.length} 字符）`, true);
+        else setStatus(`JSON 解析失败：${parsed.error.message}`, false);
+      });
+      form.querySelector('[data-editor="format"]').addEventListener('click', () => {
+        const parsed = readJson();
+        if (!parsed.ok) {
+          setStatus(`JSON 解析失败：${parsed.error.message}`, false);
+          return;
+        }
+        textarea.value = JSON.stringify(parsed.value, null, 2);
+        setStatus('已格式化', true);
+      });
+    },
+    validate: (values) => {
+      const errors = {};
+      if (!/^[0-9A-Za-z._-]{1,32}$/.test(String(values.version || '').trim())) errors.version = '版本仅允许字母/数字/./_/-（1-32 位）';
+      try {
+        JSON.parse(String(values.payload_json || ''));
+      } catch (error) {
+        errors.payload_json = `JSON 解析失败：${error.message}`;
+      }
+      if (String(values.payload_json || '').length > 65536) errors.payload_json = 'payload 超过 65536 字符上限';
+      return errors;
+    },
+    onSubmit: async (values) => {
+      const parsed = JSON.parse(String(values.payload_json || ''));
+      const payload = { type: values.type, version: String(values.version).trim(), payload: parsed };
+      if (values.status) payload.status = values.status;
+      const result = await app.api.createContent(payload);
+      toast('内容版本已创建');
+      if (onDone) await onDone();
+      return result;
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 4.5 工单（#/tickets，docs/15 §2.3、§3）
+// ---------------------------------------------------------------------------
+const TICKET_SOURCE_OPTIONS = Object.entries(TICKET_SOURCE_LABELS).map(([value, label]) => ({ value, label }));
+const TICKET_STATUS_OPTIONS = Object.entries(TICKET_STATUS_LABELS).map(([value, label]) => ({ value, label }));
+
+export async function renderTickets(app) {
+  const view = mountView(app);
+  const state = { q: '', status: '', page: 1, pageSize: 20 };
+  const canWrite = app.can('tickets:write');
+
+  view.innerHTML = `${pageHead(
+    '工单',
+    '客户售后工单：创建、回复、状态与处理人维护；所有操作写入审计',
+    `${canWrite ? `<button class="btn btn-primary btn-sm" type="button" data-act="create-ticket">${icon('plus', 14)}新建工单</button>` : ''}
+     <button class="btn btn-ghost btn-sm" type="button" data-act="refresh">${icon('refresh', 14)}刷新</button>`,
+  )}
+    <div class="card mb-14">
+      <div class="toolbar">
+        <div class="search-box">${icon('search', 16)}<input class="input" type="search" placeholder="搜索工单号 / 主题" data-search autocomplete="off" /></div>
+        <select class="select filter-select" data-ticket-status>
+          <option value="">全部状态</option>
+          ${TICKET_STATUS_OPTIONS.map((opt) => `<option value="${esc(opt.value)}">${esc(opt.label)}</option>`).join('')}
+        </select>
+        <div class="toolbar-actions">
+          <button class="btn btn-ghost btn-sm" type="button" data-act="reset">重置</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-act="refresh">${icon('refresh', 14)}刷新</button>
+        </div>
+      </div>
+    </div>
+    <div data-ticket-list></div>`;
+
+  const list = view.querySelector('[data-ticket-list]');
+  const searchInput = view.querySelector('[data-search]');
+  const statusSel = view.querySelector('[data-ticket-status]');
+
+  async function load() {
+    showLoading(list, 7);
+    let page;
+    try {
+      page = normalizePage(await app.api.tickets({ status: state.status || undefined, q: state.q || undefined, page: state.page, page_size: state.pageSize }));
+    } catch (error) {
+      showError(list, error, load);
+      return;
+    }
+    state.page = page.page || state.page;
+    state.pageSize = page.pageSize || state.pageSize;
+    if (page.items.length === 0) {
+      list.innerHTML = `<div class="card">${emptyStateHtml({
+        iconName: 'message',
+        title: state.q || state.status ? '没有匹配的工单' : '还没有工单',
+        desc: state.q || state.status ? '试试调整搜索或状态筛选。' : '客户售后问题可在此登记、回复并跟踪到关闭。',
+        actionLabel: state.q || state.status ? '清空筛选' : canWrite ? '新建工单' : '',
+        actionAttr: state.q || state.status ? 'data-act="reset"' : 'data-act="create-ticket"',
+      })}</div>`;
+      bindActs(list, { reset: () => resetFilters(), 'create-ticket': () => openCreateTicketModal(app, () => load()) });
+      return;
+    }
+    list.innerHTML = `<div class="card">${dataTable({
+      columns: [
+        { label: '工单号', render: (row) => `<span class="mono small">${esc(row.ticket_no || `#${row.id}`)}</span>` },
+        {
+          label: '主题',
+          render: (row) => `<div class="cell-main">${esc(row.subject || '—')}</div>
+            <div class="cell-sub">${row.reply_count !== undefined ? `回复 ${fmtNumber(row.reply_count)} 条` : ''}</div>`,
+        },
+        { label: '来源', render: (row) => ticketSourceBadge(row.source) },
+        { label: '状态', render: (row) => ticketStatusBadge(row.status) },
+        { label: '处理人', render: (row) => (row.assignee ? esc(row.assignee) : '<span class="cell-muted">未分配</span>') },
+        {
+          label: '关联',
+          render: (row) =>
+            [
+              row.family_id ? `<div class="mono small">家庭 ${esc(row.family_id)}</div>` : '',
+              row.device_id ? `<div class="mono small">设备 ${esc(row.device_id)}</div>` : '',
+              row.order_id ? `<div class="mono small">订单 #${esc(row.order_id)}</div>` : '',
+            ].join('') || '<span class="cell-muted">—</span>',
+        },
+        { label: '更新时间', render: (row) => fmtDateTime(row.updated_at || row.created_at) },
+        {
+          label: '',
+          class: 'actions',
+          render: (row) => `<button class="btn btn-ghost btn-sm" type="button" data-act="ticket-detail" data-id="${esc(row.id)}">详情</button>`,
+        },
+      ],
+      rows: page.items,
+      rowAttrs: (row) => `class="clickable" data-act="ticket-row" data-id="${esc(row.id)}"`,
+    })}${pagerHtml({ page: page.page, pageSize: state.pageSize, total: page.total })}</div>`;
+
+    bindPager(list, {
+      onPage: (pageNumber) => {
+        state.page = pageNumber;
+        load();
+      },
+      onPageSize: (size) => {
+        state.pageSize = size;
+        state.page = 1;
+        load();
+      },
+    });
+    bindActs(list, {
+      'ticket-row': (el) => openTicketDrawer(app, el.dataset.id, load),
+      'ticket-detail': (el, event) => {
+        event.stopPropagation();
+        openTicketDrawer(app, el.dataset.id, load);
+      },
+      reset: () => resetFilters(),
+      'create-ticket': () => openCreateTicketModal(app, () => load()),
+    });
+  }
+
+  function resetFilters() {
+    state.q = '';
+    state.status = '';
+    state.page = 1;
+    searchInput.value = '';
+    statusSel.value = '';
+    load();
+  }
+
+  let timer = null;
+  searchInput.addEventListener('input', () => {
+    window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      state.q = searchInput.value.trim();
+      state.page = 1;
+      load();
+    }, 260);
+  });
+  statusSel.addEventListener('change', () => {
+    state.status = statusSel.value;
+    state.page = 1;
+    load();
+  });
+  bindActs(view.querySelector('.page-head'), {
+    'create-ticket': () => openCreateTicketModal(app, () => load()),
+    refresh: () => load(),
+  });
+  bindActs(view.querySelector('.toolbar'), { refresh: load, reset: resetFilters });
+
+  await load();
+}
+
+function openCreateTicketModal(app, onDone) {
+  if (!app.can('tickets:write')) {
+    toast('当前账号无权新建工单', { type: 'error', code: 'forbidden' });
+    return;
+  }
+  return formModal({
+    title: '新建工单',
+    subtitle: '首条内容会作为工单的第一条回复；工单号由后端生成 TK{yyyymmdd}{4 位}',
+    size: 'lg',
+    bodyHtml: `<div class="form-grid">
+      ${formField({ label: '来源', name: 'source', type: 'select', value: 'wechat', options: TICKET_SOURCE_OPTIONS, required: true })}
+      ${formField({ label: '主题', name: 'subject', required: true, placeholder: '一句话描述客户问题', max: 120 })}
+      ${formField({ label: '家庭账号', name: 'family_id', placeholder: '选填，如 u10001' })}
+      ${formField({ label: '设备 ID', name: 'device_id', placeholder: '选填，如 KIDS-TEST01' })}
+      ${formField({ label: '订单 ID', name: 'order_id', type: 'number', placeholder: '选填，数字 ID', min: 1 })}
+      ${formField({ label: '处理人', name: 'assignee', placeholder: '选填；也可创建后再分配' })}
+      ${formField({ label: '客户问题内容', name: 'content', type: 'textarea', required: true, placeholder: '记录客户原话/现象/已做排查', span2: true })}
+    </div>`,
+    submitText: '创建工单',
+    validate: (values) => {
+      const errors = {};
+      if (!String(values.subject || '').trim()) errors.subject = '请填写主题';
+      if (!String(values.content || '').trim()) errors.content = '请填写问题内容';
+      const familyId = String(values.family_id || '').trim();
+      if (familyId && !/^[A-Za-z0-9_-]{3,64}$/.test(familyId)) errors.family_id = '家庭账号格式不正确';
+      const deviceId = String(values.device_id || '').trim();
+      if (deviceId && !/^[A-Za-z0-9_-]{3,64}$/.test(deviceId)) errors.device_id = '设备 ID 格式不正确';
+      if (values.order_id !== '' && values.order_id !== undefined) {
+        const orderId = Number(values.order_id);
+        if (!Number.isInteger(orderId) || orderId < 1) errors.order_id = '订单 ID 需为正整数';
+      }
+      return errors;
+    },
+    onSubmit: async (values) => {
+      const payload = {
+        source: values.source,
+        subject: String(values.subject).trim(),
+        content: String(values.content).trim(),
+      };
+      const familyId = String(values.family_id || '').trim();
+      const deviceId = String(values.device_id || '').trim();
+      const assignee = String(values.assignee || '').trim();
+      if (familyId) payload.family_id = familyId;
+      if (deviceId) payload.device_id = deviceId;
+      if (values.order_id !== '' && values.order_id !== undefined) payload.order_id = Number(values.order_id);
+      if (assignee) payload.assignee = assignee;
+      const result = await app.api.createTicket(payload);
+      const ticket = result && result.ticket ? result.ticket : null;
+      toast(`工单已创建${ticket && ticket.ticket_no ? `：${ticket.ticket_no}` : ''}`);
+      if (onDone) await onDone();
+      return result;
+    },
+  });
+}
+
+/** 工单详情抽屉：基本信息 + 状态/处理人 + 回复时间线 + 回复框。 */
+export function openTicketDrawer(app, ticketId, onChanged) {
+  const canWrite = app.can('tickets:write');
+  const handle = openDrawer({
+    title: '工单详情',
+    subtitle: `#${ticketId}`,
+    bodyHtml: `<div class="skeleton-rows">${'<div class="skeleton skeleton-row"></div>'.repeat(6)}</div>`,
+  });
+  handle.drawer.classList.add('drawer-lg');
+  const body = handle.body;
+  let current = null;
+  let busy = false;
+
+  const placeholder = (message) => `<div class="small muted">${esc(message)}</div>`;
+
+  function kv(label, value) {
+    return `<div class="kv-item"><div class="kv-label">${esc(label)}</div><div class="kv-value">${value}</div></div>`;
+  }
+
+  function render() {
+    if (!current) return;
+    const { ticket, replies } = current;
+    const timeline = replies.length
+      ? `<div class="timeline">${replies
+          .map(
+            (reply) => `<div class="timeline-item">
+              <div class="timeline-meta"><b>${esc(reply.operator_name || (reply.operator_id ? `#${reply.operator_id}` : '系统'))}</b>
+                <span>${esc(fmtDateTime(reply.created_at))}</span></div>
+              <div class="timeline-content">${esc(reply.content || '')}</div>
+            </div>`,
+          )
+          .join('')}</div>`
+      : emptyStateHtml({ iconName: 'message', title: '暂无回复', desc: '在下方回复框输入内容，客户沟通记录会显示在这里。' });
+
+    const editor = canWrite
+      ? `<div class="card mt-14"><div class="card-hd"><h3>状态 / 处理人</h3></div><div class="card-bd">
+          <div class="form-grid">
+            ${formField({ label: '状态', name: 'ticket_status', type: 'select', value: ticket.status, options: TICKET_STATUS_OPTIONS })}
+            ${formField({ label: '处理人', name: 'ticket_assignee', value: ticket.assignee || '', placeholder: '如 客服小林；留空表示未分配' })}
+          </div>
+          <div class="row mt-14"><button class="btn btn-primary btn-sm" type="button" data-act="ticket-save">${icon('check', 14)}保存变更</button></div>
+        </div></div>`
+      : '';
+
+    const replyBox = canWrite
+      ? `<div class="card mt-14"><div class="card-hd"><h3>回复客户</h3><span class="card-sub">回复后工单更新时间自动刷新</span></div><div class="card-bd">
+          <textarea class="textarea" name="reply_content" placeholder="输入回复内容（必填）" style="min-height:100px"></textarea>
+          <div class="row mt-8" style="justify-content:space-between">
+            <span class="hint">所有回复写入审计</span>
+            <button class="btn btn-primary btn-sm" type="button" data-act="ticket-reply">${icon('send', 14)}发送回复</button>
+          </div>
+        </div></div>`
+      : '';
+
+    body.innerHTML = `
+      <div class="detail-hero">
+        <div class="hero-icon">${icon('message', 24)}</div>
+        <div>
+          <div class="hero-title">${esc(ticket.subject || '工单')}</div>
+          <div class="hero-sub mono">${esc(ticket.ticket_no || `#${ticket.id}`)} · ${esc(TICKET_SOURCE_LABELS[ticket.source] || ticket.source || '—')}</div>
+        </div>
+        <div class="spacer"></div>
+        <div class="row tight">${ticketStatusBadge(ticket.status)}${canWrite ? `<button class="btn btn-ghost btn-sm" type="button" data-act="ticket-refresh">${icon('refresh', 14)}刷新</button>` : ''}</div>
+      </div>
+      <div class="divider"></div>
+      <div class="section-title">${icon('info', 15)}基本信息</div>
+      <div class="kv-grid">
+        ${kv('工单号', `<span class="mono">${esc(ticket.ticket_no || `#${ticket.id}`)}</span>`)}
+        ${kv('来源', ticketSourceBadge(ticket.source))}
+        ${kv('状态', ticketStatusBadge(ticket.status))}
+        ${kv('处理人', ticket.assignee ? esc(ticket.assignee) : '<span class="cell-muted">未分配</span>')}
+        ${kv('家庭账号', ticket.family_id ? `<a href="#/families/${encodeURIComponent(ticket.family_id)}" class="mono" data-act="goto-family">${esc(ticket.family_id)}</a>` : '—')}
+        ${kv('设备 ID', ticket.device_id ? `<a href="#/devices/${encodeURIComponent(ticket.device_id)}" class="mono" data-act="goto-device">${esc(ticket.device_id)}</a>` : '—')}
+        ${kv('订单 ID', ticket.order_id ? `<span class="mono">#${esc(ticket.order_id)}</span>` : '—')}
+        ${kv('创建时间', esc(fmtDateTime(ticket.created_at)))}
+        ${kv('更新时间', esc(fmtDateTime(ticket.updated_at)))}
+      </div>
+      <div class="divider"></div>
+      <div class="section-title">${icon('message', 15)}回复时间线<span class="spacer"></span><span class="dim tiny">最新回复在前</span></div>
+      ${timeline}
+      ${editor}
+      ${replyBox}`;
+
+    bindActs(body, {
+      'ticket-refresh': () => load(),
+      'ticket-save': async () => {
+        if (busy) return;
+        const status = body.querySelector('[name="ticket_status"]').value;
+        const assignee = body.querySelector('[name="ticket_assignee"]').value.trim();
+        if (status === ticket.status && assignee === (ticket.assignee || '')) {
+          toast('没有修改内容', { type: 'info' });
+          return;
+        }
+        busy = true;
+        try {
+          await app.api.patchTicket(ticket.id, { status, assignee });
+          toast('工单状态已更新');
+          if (onChanged) await onChanged();
+          await load();
+        } catch (error) {
+          toastApiError(error, '更新失败');
+        } finally {
+          busy = false;
+        }
+      },
+      'ticket-reply': async () => {
+        if (busy) return;
+        const textarea = body.querySelector('[name="reply_content"]');
+        const content = String(textarea.value || '').trim();
+        if (!content) {
+          toast('回复内容不能为空', { type: 'error' });
+          textarea.focus();
+          return;
+        }
+        busy = true;
+        try {
+          await app.api.replyTicket(ticket.id, { content });
+          toast('回复已发送');
+          if (onChanged) await onChanged();
+          await load();
+        } catch (error) {
+          toastApiError(error, '回复失败');
+        } finally {
+          busy = false;
+        }
+      },
+      'goto-family': () => {
+        handle.close();
+        app.navigate(`#/families/${encodeURIComponent(ticket.family_id)}`);
+      },
+      'goto-device': () => {
+        handle.close();
+        app.navigate(`#/devices/${encodeURIComponent(ticket.device_id)}`);
+      },
+    });
+    // 让回复输入框在渲染后可聚焦（不自动滚动）
+    const replyArea = body.querySelector('[name="reply_content"]');
+    if (replyArea) replyArea.placeholder = placeholder('回复内容将写入时间线并触发审计').replace(/<[^>]+>/g, '');
+  }
+
+  async function load() {
+    body.innerHTML = `<div class="skeleton-rows">${'<div class="skeleton skeleton-row"></div>'.repeat(6)}</div>`;
+    try {
+      const data = await app.api.ticket(ticketId);
+      const ticket = data && (data.ticket || data.item) ? data.ticket || data.item : data;
+      const replies = data && Array.isArray(data.replies) ? data.replies : Array.isArray(ticket.replies) ? ticket.replies : [];
+      current = { ticket: ticket || {}, replies };
+      handle.drawer.querySelector('.modal-sub').textContent = current.ticket.ticket_no || `#${ticketId}`;
+      render();
+    } catch (error) {
+      body.innerHTML = `<div class="card">${errorStateHtml(error)}</div>`;
+      const retry = body.querySelector('[data-retry]');
+      if (retry) retry.addEventListener('click', () => load());
+    }
+  }
+
+  void load();
+  return handle;
+}
+
+// ---------------------------------------------------------------------------
+// 4.6 2FA 安全设置（顶栏入口；docs/15 §2.4）
+// ---------------------------------------------------------------------------
+/** 打开「安全设置」抽屉：未启用→setup(secret/otpauth)→验证码启用；已启用→关闭（密码确认）。 */
+export function openSecurityDrawer(app) {
+  const handle = openDrawer({
+    title: '安全设置',
+    subtitle: '当前账号 · 两步验证（2FA / TOTP）',
+    bodyHtml: `<div class="skeleton-rows">${'<div class="skeleton skeleton-row"></div>'.repeat(4)}</div>`,
+  });
+  const body = handle.body;
+  const state = { phase: 'loading', user: null, totpEnabled: false, unknown: false, secret: null, otpauthUrl: null, error: null, setupError: null, disableError: null };
+  let busy = false;
+
+  const clearSecret = () => {
+    state.secret = null;
+    state.otpauthUrl = null;
+    state.setupError = null;
+  };
+
+  async function loadProfile() {
+    state.phase = 'loading';
+    state.setupError = null;
+    state.disableError = null;
+    render();
+    try {
+      const profile = await app.refreshProfile();
+      state.user = profile || {};
+      state.totpEnabled = Boolean(profile && profile.totp_enabled === true);
+      state.unknown = Boolean(profile) && profile.totp_enabled === undefined;
+      state.phase = 'ready';
+    } catch (error) {
+      state.phase = 'error';
+      state.error = error;
+    }
+    render();
+  }
+
+  function errorBox(error) {
+    if (!error) return '';
+    return `<div class="form-error" style="margin-bottom:14px">${icon('alertTriangle', 18)}<div><div>${esc(error.message || '操作失败')}</div>${error.code ? `<code>${esc(error.code)}</code>` : ''}</div></div>`;
+  }
+
+  function copyButton(label, value, action) {
+    return `<button class="btn btn-ghost btn-sm" type="button" data-act="${action}" data-copy="${esc(value)}">${icon('copy', 14)}${esc(label)}</button>`;
+  }
+
+  function render() {
+    if (state.phase === 'loading') {
+      body.innerHTML = `<div class="skeleton-rows">${'<div class="skeleton skeleton-row"></div>'.repeat(4)}</div>`;
+      return;
+    }
+    if (state.phase === 'error') {
+      body.innerHTML = `<div class="card">${errorStateHtml(state.error)}</div>`;
+      const retry = body.querySelector('[data-retry]');
+      if (retry) retry.addEventListener('click', () => loadProfile());
+      return;
+    }
+    const userName = state.user && (state.user.username || '');
+    const role = state.user && state.user.role ? roleBadge(state.user.role) : '';
+    const unknownBanner = state.unknown
+      ? `<div class="banner warn">${icon('alertTriangle', 16)}后端暂未返回 2FA 状态字段（V1.5 接口未就绪时可能出现），以下显示可能不准确。</div>`
+      : '';
+
+    let content = '';
+    if (!state.totpEnabled) {
+      if (state.phase === 'setup') {
+        content = `
+          ${errorBox(state.setupError)}
+          <div class="banner info">${icon('info', 16)}请用支持 TOTP 的验证器（Google Authenticator / 1Password 等）扫描或手动录入 secret，然后输入 6 位动态码完成启用。</div>
+          <div class="section-title mt-14">${icon('key', 15)}Secret（仅本次显示，关闭后不再出现）</div>
+          <div class="secret-box">
+            <span class="secret-value" data-secret-value>${esc(state.secret || '')}</span>
+            ${copyButton('复制 secret', state.secret || '', 'copy-secret')}
+          </div>
+          <div class="section-title">${icon('layers', 15)}otpauth URL</div>
+          <div class="otpauth-url" data-otpauth-url>${esc(state.otpauthUrl || '')}</div>
+          <div class="row mt-8">${copyButton('复制 otpauth URL', state.otpauthUrl || '', 'copy-url')}</div>
+          <div class="divider"></div>
+          <div class="form-grid">
+            ${formField({ label: '6 位动态验证码', name: 'totp_code', required: true, placeholder: '000000', hint: 'TOTP：SHA1 / 6 位 / 30 秒' })}
+          </div>
+          <div class="row mt-14">
+            <button class="btn btn-ghost btn-sm" type="button" data-act="cancel-setup">取消</button>
+            <button class="btn btn-primary btn-sm" type="button" data-act="enable-2fa">${icon('check', 14)}启用两步验证</button>
+          </div>`;
+      } else {
+        content = `${errorBox(state.setupError)}
+          <div class="security-status">
+            <div class="security-icon">${icon('lock', 20)}</div>
+            <div><div class="strong">两步验证未启用</div><div class="small muted">启用后登录需额外输入验证器动态码，可显著降低账号被盗风险。</div></div>
+            <div class="spacer"></div>
+            <button class="btn btn-primary btn-sm" type="button" data-act="start-setup">${icon('security', 14)}启用两步验证</button>
+          </div>
+          <div class="note-list mt-14">
+            <li>绑定后每次登录需输入 6 位动态验证码（仅本账号）。</li>
+            <li>请先安装验证器；secret 只在此处显示一次，不会保存到浏览器本地存储。</li>
+            <li>启用后可通过本页「关闭两步验证」并输入登录密码来停用。</li>
+          </div>`;
+      }
+    } else {
+      content = `${errorBox(state.disableError)}
+        <div class="security-status enabled">
+          <div class="security-icon">${icon('security', 20)}</div>
+          <div><div class="strong">两步验证已启用</div><div class="small muted">登录时需要验证器动态码；如需关闭需输入当前登录密码。</div></div>
+          <div class="spacer"></div>${badge('已启用', 'success')}
+        </div>
+        <div class="section-title mt-14">${icon('lock', 15)}关闭两步验证</div>
+        <div class="form-grid">
+          ${formField({ label: '登录密码', name: 'disable_password', type: 'password', required: true, placeholder: '输入当前账号密码', autocomplete: 'current-password' })}
+        </div>
+        <div class="row mt-14">
+          <button class="btn btn-danger btn-sm" type="button" data-act="disable-2fa">${icon('ban', 14)}关闭两步验证</button>
+        </div>
+        <div class="hint mt-8">关闭后登录不再校验动态验证码；操作已写入审计。</div>`;
+    }
+
+    body.innerHTML = `
+      <div class="detail-hero">
+        <div class="hero-icon">${icon('security', 24)}</div>
+        <div>
+          <div class="hero-title">${esc(userName || '当前账号')}</div>
+          <div class="hero-sub">${icon('user', 12)} 账号安全 · 两步验证（2FA）</div>
+        </div>
+        <div class="spacer"></div>${role}
+      </div>
+      ${unknownBanner}
+      <div class="divider"></div>
+      ${content}`;
+
+    bindActs(body, {
+      'start-setup': async () => {
+        if (busy) return;
+        busy = true;
+        try {
+          const result = await app.api.setup2fa();
+          const secret = result && (result.secret || result.secret_base32);
+          const otpauthUrl = result && (result.otpauth_url || result.otpauthUrl);
+          if (!secret && !otpauthUrl) throw new ApiError({ code: 'setup_incomplete', message: '后端未返回 secret / otpauth_url' });
+          state.secret = secret || null;
+          state.otpauthUrl = otpauthUrl || null;
+          state.phase = 'setup';
+          state.setupError = null;
+          render();
+        } catch (error) {
+          state.setupError = error;
+          render();
+        } finally {
+          busy = false;
+        }
+      },
+      'cancel-setup': () => {
+        clearSecret();
+        state.phase = 'ready';
+        render();
+      },
+      'copy-secret': async (el) => {
+        const okCopy = await copyText(el.dataset.copy || '');
+        toast(okCopy ? 'secret 已复制' : '复制失败，请手动选择', { type: okCopy ? 'success' : 'error' });
+      },
+      'copy-url': async (el) => {
+        const okCopy = await copyText(el.dataset.copy || '');
+        toast(okCopy ? 'otpauth URL 已复制' : '复制失败，请手动选择', { type: okCopy ? 'success' : 'error' });
+      },
+      'enable-2fa': async () => {
+        if (busy) return;
+        const input = body.querySelector('[name="totp_code"]');
+        const code = String(input ? input.value : '').replace(/\s+/g, '');
+        if (!/^\d{6}$/.test(code)) {
+          toast('请输入 6 位数字动态验证码', { type: 'error', code: 'invalid_code' });
+          if (input) input.focus();
+          return;
+        }
+        busy = true;
+        try {
+          await app.api.enable2fa({ code });
+          clearSecret();
+          toast('两步验证已启用');
+          await loadProfile();
+        } catch (error) {
+          state.setupError = error;
+          render();
+        } finally {
+          busy = false;
+        }
+      },
+      'disable-2fa': async () => {
+        if (busy) return;
+        const input = body.querySelector('[name="disable_password"]');
+        const password = String(input ? input.value : '');
+        if (!password) {
+          toast('请输入登录密码', { type: 'error' });
+          if (input) input.focus();
+          return;
+        }
+        const confirmed = await confirmModal({
+          title: '关闭两步验证',
+          message: '确认关闭两步验证？关闭后登录不再需要动态验证码，账号安全性下降。',
+          confirmText: '确认关闭',
+          danger: true,
+        });
+        if (!confirmed) return;
+        busy = true;
+        try {
+          await app.api.disable2fa({ password });
+          toast('两步验证已关闭');
+          await loadProfile();
+        } catch (error) {
+          state.disableError = error;
+          render();
+        } finally {
+          busy = false;
+        }
+      },
+    });
+  }
+
+  void loadProfile();
+  return handle;
+}
+
+// ---------------------------------------------------------------------------
+// 4.7 仪表盘 V1.5 概览卡（OTA 任务 / 待处理工单；接口未就绪时降级空态）
+// ---------------------------------------------------------------------------
+async function renderV15Cards(app, host) {
+  if (!host) return;
+  const cardShell = (inner) => `<div class="card"><div class="card-bd">${inner}</div></div>`;
+  host.innerHTML = cardShell(`<div class="loading-inline"><span class="spinner"></span>加载 OTA / 工单概览…</div>`) + cardShell('');
+  const [otaResult, ticketResult] = await Promise.allSettled([
+    app.api.otaJobs({ page: 1, page_size: 1 }),
+    app.api.tickets({ status: 'open', page: 1, page_size: 1 }),
+  ]);
+  const otaOk = otaResult.status === 'fulfilled';
+  const ticketOk = ticketResult.status === 'fulfilled';
+  const otaTotal = otaOk ? normalizePage(otaResult.value).total : 0;
+  const openTickets = ticketOk ? normalizePage(ticketResult.value).total : 0;
+  const card = (title, iconName, value, hint, href, ok, error) => `
+    <div class="card">
+      <div class="card-hd"><h3>${esc(title)}</h3>${ok ? `<span class="spacer"></span><a class="btn-link" href="${href}">查看</a>` : ''}</div>
+      <div class="card-bd">${
+        ok
+          ? `<div class="row"><span class="stat-icon">${icon(iconName, 17)}</span><div><div class="stat-value">${fmtNumber(value)}</div><div class="stat-foot">${esc(hint)}</div></div></div>`
+          : `<div class="state" style="padding:18px 6px"><div class="state-icon">${icon('info', 22)}</div><h4>V1.5 接口未启用</h4><p>${esc((error && error.code) || '后端升级后自动显示')}</p></div>`
+      }</div>
+    </div>`;
+  host.innerHTML =
+    card('OTA 任务', 'chip', otaTotal, '累计 OTA 下发任务（V1.5）', '#/firmware', otaOk, otaResult.reason) +
+    card('待处理工单', 'message', openTickets, '当前 open 状态工单（V1.5）', '#/tickets', ticketOk, ticketResult.reason);
+}

@@ -108,14 +108,14 @@ export async function loginAs(app, username, password, extra = {}) {
 
 export async function seedAdmin(
   db,
-  { username = 'admin', password = 'AdminPass123', role = 'superadmin', displayName = '', status = 'active', totpSecret = null } = {},
+  { username = 'admin', password = 'AdminPass123', role = 'superadmin', displayName = '', status = 'active', totpSecret = null, totpEnabled = false } = {},
 ) {
   const passwordHash = await hashPassword(password);
   const { rows } = await db.query(
-    `INSERT INTO admins (username, password_hash, display_name, role, status, totp_secret)
-     VALUES ($1, $2, $3, $4, $5, $6)
+    `INSERT INTO admins (username, password_hash, display_name, role, status, totp_secret, totp_enabled)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)
      RETURNING id, username, role, status, token_version`,
-    [username, passwordHash, displayName, role, status, totpSecret],
+    [username, passwordHash, displayName, role, status, totpSecret, totpSecret ? totpEnabled : false],
   );
   return { ...rows[0], id: Number(rows[0].id), password };
 }

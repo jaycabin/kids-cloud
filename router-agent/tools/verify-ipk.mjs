@@ -283,7 +283,7 @@ function main() {
   check('init.d script installed mode 0755', modeOf('/etc/init.d/kids-remote') === 0o755, modeOf('/etc/init.d/kids-remote')?.toString(8))
   check('agent.sh installed mode 0755', modeOf('/usr/lib/kids-remote/agent.sh') === 0o755, modeOf('/usr/lib/kids-remote/agent.sh')?.toString(8))
   const actions = expectedFilePaths.filter((p) => p.startsWith('/usr/lib/kids-remote/actions.d/'))
-  check('all 7 action scripts installed mode 0755', actions.length === 7 && actions.every((p) => modeOf(p) === 0o755), actions.map((p) => [p, modeOf(p)?.toString(8)]))
+  check('all 8 action scripts installed mode 0755', actions.length === 8 && actions.every((p) => modeOf(p) === 0o755), actions.map((p) => [p, modeOf(p)?.toString(8)]))
   check(
     'nft templates installed non-executable 0644',
     expectedFilePaths.filter((p) => p.startsWith('/usr/share/kids-remote/nft/')).every((p) => modeOf(p) === 0o644),
@@ -311,8 +311,12 @@ function main() {
     '/usr/share/kids-remote/www/style.css': 0o644,
     '/usr/share/kids-remote/www/cgi-bin/quiz': 0o755,
     '/usr/share/kids-remote/cgi-bin/quiz': 0o755,
+    '/usr/share/kids-remote/cgi-bin/api': 0o755,
+    '/usr/share/kids-remote/www/cgi-bin/api': 0o755,
     '/usr/lib/kids-remote/quiz.sh': 0o644,
     '/etc/uci-defaults/95-kids-quiz-portal': 0o755,
+    '/etc/uci-defaults/96-kids-remote-provision': 0o755,
+    '/usr/lib/kids-remote/actions.d/quiz.grade.set.sh': 0o755,
     '/etc/kids-remote/questions.json': 0o600,
     '/usr/share/kids-remote/questions.default.json': 0o644,
   }
@@ -321,6 +325,48 @@ function main() {
     check(`portal file installed: ${file}`, !!e)
     check(`portal file mode ${mode.toString(8)}: ${file}`, !!e && (e.mode & 0o777) === mode, e ? (e.mode & 0o777).toString(8) : 'missing')
   }
+  // T39：年级同步 / 本地 API / 配对安全默认
+  const cfgT = String(dataMap.get('etc/config/kids-remote')?.data || '')
+  check(
+    'local API CGI installed executable (pair/status/cmd)',
+    !!dataMap.get('usr/share/kids-remote/cgi-bin/api') &&
+      (dataMap.get('usr/share/kids-remote/cgi-bin/api').mode & 0o777) === 0o755 &&
+      /op=pair/.test(String(dataMap.get('usr/share/kids-remote/cgi-bin/api')?.data)) &&
+      /Authorization/.test(String(dataMap.get('usr/share/kids-remote/cgi-bin/api')?.data)),
+  )
+  {
+    const apiText = String(dataMap.get('usr/share/kids-remote/cgi-bin/api')?.data || '')
+    const apiCode = apiText
+      .split('\n')
+      .filter((l) => !l.trim().startsWith('#'))
+      .join('\n')
+    check(
+      'local API security invariants: 4KB body cap / Bearer token / whitelist validate / no eval',
+      /4096/.test(apiText) &&
+        /Bearer/.test(apiText) &&
+        /validate_payload/.test(apiText) &&
+        !/\beval\b/.test(apiCode) &&
+        /sha256sum/.test(apiText),
+    )
+  }
+  check(
+    'config secure pairing default: pair_key empty + pair_allow_wifi_key=0 + local_api_enabled=1',
+    /option pair_key ''/.test(cfgT) &&
+      /option pair_allow_wifi_key '0'/.test(cfgT) &&
+      /option local_api_enabled '1'/.test(cfgT),
+  )
+  check(
+    'config grade sync options present (default_grade/grades_map/banks_dir + whitelist)',
+    /option quiz_default_grade 'g5'/.test(cfgT) &&
+      /option quiz_grades_map '\/etc\/kids-remote\/grades.map'/.test(cfgT) &&
+      /option quiz_banks_dir '\/etc\/kids-remote\/banks'/.test(cfgT) &&
+      /quiz.grade.set/.test(cfgT),
+  )
+  check(
+    'provision uci-defaults installed and never auto-enables demo default bank',
+    /option pair_key/.test(cfgT) &&
+      !/quiz_allow_default_bank=1/.test(String(dataMap.get('etc/uci-defaults/96-kids-remote-provision')?.data)),
+  )
   check('quiz.key is NOT shipped (postinst generates it)', !actualFilePaths.some((p) => /quiz\.key$/.test(p)), actualFilePaths.filter((p) => /quiz\.key$/.test(p)))
   check(
     'postinst generates quiz.key (random, 0600) and runs uci-defaults',

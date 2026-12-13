@@ -2,7 +2,7 @@
 
 > 依据：[`docs/02-contracts.md`](../docs/02-contracts.md) §2/§3/§9/§10、[`docs/06-端侧对接与联调.md`](../docs/06-端侧对接与联调.md) §2.1/§3、[`docs/01-架构与数据流.md`](../docs/01-架构与数据流.md)。
 > 目标平台：OpenWrt 23.05（契约 D10），procd + UCI，纯 POSIX shell（busybox ash）。
-> 状态：**v1.2.4（M4 + M4b 本地答题页 + T23/T29 安全加固 + T27/T33 工具与锁加固；含 docs/100/104/105 评审热修）· 单元测试 90/90 · 真 broker 端到端 36/36 · .ipk 结构校验 89/89**；
+> 状态：**v1.2.5（T39 整合朋友分支：年级同步/本地 APP API/题库银行/镜像构建；保留 T23/T29/T33 加固）· 单元测试 96/96 · 真 broker 端到端 36/36 · .ipk 结构校验 102/102 · 生命周期模拟 71/71**；
 > **未在真机 / OpenWrt SDK 上构建安装验证**（见 §14.1 / §15.10）。
 
 ## 1. 业务目标与职责边界（「答题上网」）
@@ -39,11 +39,12 @@ router-agent/
 │   ├── etc/kids-remote/questions.json    # 默认题库（8 题；答案只在服务端，0600）
 │   ├── usr/share/kids-remote/questions.default.json  # 随包默认题库参考副本（运行期比对，0644）
 │   ├── etc/uci-defaults/95-kids-quiz-portal  # 幂等：quiz.key 随机生成/题库 600/目录权限
+│   ├── etc/uci-defaults/96-kids-remote-provision  # 首启：device_id/题库门禁模式/配对密钥(pair_key)
 │   ├── etc/init.d/kids-remote            # procd 服务（agent + watchdog + 可选 portal）
 │   └── usr/
 │       ├── lib/kids-remote/
 │       │   ├── lib.sh                    # 常量/校验原语/日志/时钟/退避/锁/UCI 加载
-│       │   ├── quiz.sh                   # 本地答题页逻辑（HMAC 令牌/判题/限速/受限参数）
+│       │   ├── quiz.sh                   # 本地答题页逻辑（HMAC 令牌/判题/限速/年级题库/受限参数）
 │       │   ├── mqtt.sh                   # mosquitto_sub/pub 封装（TLS/will/QoS1）
 │       │   ├── lwt.sh                    # MQTT LWT payload 与 will 支持自检
 │       │   ├── validate.sh               # payload 校验 + 动作白名单 + id 去重
@@ -54,27 +55,39 @@ router-agent/
 │       │   ├── watchdog.sh               # 到期自动回 locked（procd 第二实例）
 │       │   └── actions.d/                # 每个 action 一个可执行脚本（固定 argv）
 │       │       ├── quiz.enable.sh  quiz.disable.sh  quiz.unlock.sh  quiz.extend.sh
+│       │       ├── quiz.grade.set.sh                 # 年级同步：写 /etc/kids-remote/grades.map
 │       │       └── net.block.sh    net.allow.sh     net.whitelist.set.sh
 │       └── share/kids-remote/
 │           ├── nft/
 │           │   ├── blocked.nft           # 锁定/答题态模板（白名单外 drop；可选 captive redirect）
 │           │   └── allowed.nft           # 放行态模板
 │           ├── cgi-bin/quiz              # 真实 CGI（docroot 外；source quiz.sh）
+│           ├── cgi-bin/api               # 本地 APP API（配对/status/指令；Bearer 鉴权）
 │           └── www/                       # 答题页静态资源（独立 uhttpd 的 docroot）
 │               ├── index.html            # 中文答题页（移动端 viewport + CSP self-only）
 │               ├── app.js                # 取题/提交（textContent 渲染，无答案数据）
 │               ├── style.css             # 移动端优先样式（无外链）
-│               └── cgi-bin/quiz          # uhttpd CGI 包装：固定 exec 到真实 CGI
+│               ├── cgi-bin/quiz          # uhttpd CGI 包装：固定 exec 到真实 CGI
+│               └── cgi-bin/api           # uhttpd CGI 包装：固定 exec 到真实 API
 ├── tools/                                # 无 OpenWrt SDK 的打包/校验/生命周期/题库工具（不随包安装）
 │   ├── build-ipk.mjs                     # 生成 ar + control.tar.gz + data.tar.gz → dist/
 │   ├── verify-ipk.mjs                    # 解析校验 ar/tar/control/权限/内容/安全扫描
 │   ├── simulate-install.mjs              # .ipk 安装/升级/卸载模拟（临时 rootfs，无 root/无真机）
-│   └── quiz-bank-import.mjs              # CSV 题库 → questions.json（严格校验，0600）
+│   ├── quiz-bank-import.mjs              # CSV 题库 → questions.json（严格校验，0600）
+│   ├── validate_bank.py                  # 题库 JSON 校验（需 python3；与固件约束一致）
+│   ├── compile_banks.py                  # 年级/学科源 JSONL → per-grade banks + manifest
+│   └── mock_cloud.py                     # 本地/CI 云端模拟（MQTT 指令/年级下发）
+├── build-image.sh                        # OpenWrt ImageBuilder 定制镜像（年级题库/本地 API/覆盖层）
+├── packages-common.txt                   # 镜像通用包清单（uhttpd/jsonfilter/mosquitto-client-ssl…）
+├── profiles/                             # 镜像构建参数（x86_64 / arm）
+├── quiz-bank/                            # 题库银行：source/*.jsonl + banks/questions.gN.json + manifest
+├── image-files/                          # 仅镜像覆盖层（network 等；不进 .ipk）
 ├── dist/                                 # 构建产物（gitignore，不入库）
 ├── .gitignore                            # 忽略 .sim-rootfs-*/ 等本地模拟临时目录
 └── tests/
-    ├── run-tests.sh                      # 纯 bash 单元/集成测试入口（86 个用例）
+    ├── run-tests.sh                      # 纯 bash 单元/集成测试入口（96 个用例）
     ├── portal-tests.sh                   # M4b 答题页/题库/限速/captive 用例（被 run-tests source）
+    ├── feature-tests.sh                  # T39 功能：年级同步/年级题库/本地 API 安全/镜像静态
     ├── tool-tests.sh                     # .ipk 生命周期模拟 + 题库导入工具用例
     ├── fixtures/quiz-bank/               # 题库导入合法/非法 CSV fixture
     └── mocks/                            # mosquitto_sub/pub、uci、jsonfilter、nft、logger、ntpd、sleep
@@ -178,6 +191,12 @@ ssh root@192.168.1.1 'chown root:root /etc/kids-remote/client-ca.crt && chmod 60
 | `quiz_bank_customized` | `0` | P1-1：管理员确认已替换自建题库；=1 且题库内容 ≠ 默认才允许放行 |
 | `quiz_allow_default_bank` | `0` | 仅演示：允许随包默认题库（正式部署必须 0） |
 | `quiz_default_questions_file` | `/usr/share/kids-remote/questions.default.json` | 随包默认题库参考副本（用于运行期比对） |
+| `quiz_default_grade` | `g5` | 年级题库默认年级（g1..g12/guest；§15.12） |
+| `quiz_grades_map` | `/etc/kids-remote/grades.map` | 云端下发的 MAC→年级映射（0600；§15.12） |
+| `quiz_banks_dir` | `/etc/kids-remote/banks` | per-grade 题库目录（questions.gN.json；缺库回退全局题库） |
+| `local_api_enabled` | `1` | 本地 APP API 总开关（仅 portal uhttpd 开启时可达；§15.13） |
+| `pair_key` | 空 | 本地 API 配对密钥（生产由镜像/工装注入；为空且未开 Wi-Fi 回退则禁配对） |
+| `pair_allow_wifi_key` | `0` | 仅演示：允许用 Wi-Fi 密码配对（安全默认关；§15.13） |
 | `quiz_questions_per_round` | `5` | 每轮出题数（1–20） |
 | `quiz_questions_required` | `5` | 通过阈值（默认 5：8 题随机抽 5、全对才放行；1..每轮题数） |
 | `quiz_token_ttl` | `300` | 答题会话令牌有效期（30–900 秒） |
@@ -185,7 +204,7 @@ ssh root@192.168.1.1 'chown root:root /etc/kids-remote/client-ca.crt && chmod 60
 | `quiz_rate_window` | `300` | 失败统计滑动窗口（30–3600 秒） |
 | `quiz_captive_redirect` | `0` | 可选 captive redirect（默认关；开启后 locked 态对 LAN→WAN tcp/80 受控 redirect，§15.7） |
 | `quiz_captive_if` | `br-lan` | captive redirect 匹配的 LAN 接口名 |
-| `cmd_whitelist` | 全部 7 个动作 | 本地动作白名单；只能收窄，不能扩展已知动作 |
+| `cmd_whitelist` | 全部 8 个动作 | 本地动作白名单；只能收窄，不能扩展已知动作 |
 | `result_qos` | `1` | cmd/result 发布 QoS（契约 §3.1） |
 | `ntp_server` | 空 | 可选；NTP 未同步时 `ntpd -q` 单次校时用 |
 
@@ -462,17 +481,17 @@ mosquitto_sub ... -i "dev:KIDS-TEST01" ...    # 长连接订阅（clientid）
 
 ```bash
 # 1) 单元/集成（纯 bash + mock，无网络）
-cd <repo> && bash router-agent/tests/run-tests.sh     # 预期 PASS=90 FAIL=0，退出码 0
+cd <repo> && bash router-agent/tests/run-tests.sh     # 预期 PASS=96 FAIL=0，退出码 0
 
 # 2) 真 broker 端到端（aedes + mqtt.js shim，MQTT 协议真实）
 cd tests/router-e2e && npm i && npm test              # 预期 PASS=36 FAIL=0，退出码 0
 
 # 3) 无 SDK 的 .ipk 结构打包 + 校验
 cd <repo> && node router-agent/tools/build-ipk.mjs && node router-agent/tools/verify-ipk.mjs
-                                                      # build 输出 dist/…ipk；verify 预期 PASS=89 FAIL=0
+                                                      # build 输出 dist/…ipk；verify 预期 PASS=102 FAIL=0
 
 # 4) .ipk 安装/升级/卸载生命周期模拟（临时 rootfs，无 root/无真机）
-cd <repo> && node router-agent/tools/simulate-install.mjs   # 预期 PASS=62 FAIL=0
+cd <repo> && node router-agent/tools/simulate-install.mjs   # 预期 PASS=71 FAIL=0
 
 # 5) 题库导入：CSV → questions.json（严格校验；正式部署必须替换默认题库）
 cd <repo> && node router-agent/tools/quiz-bank-import.mjs --check router-agent/tests/fixtures/quiz-bank/valid.csv
@@ -533,7 +552,7 @@ done
 12. **quiz.disable 语义联调**：docs/06 §2.1 已冻结为「关闭答题模式=直接放行」；APP 动作文案
     （`CommandCatalog`）与 A20 验收预期需对齐（本插件按冻结语义实现）。
 13. **真机 opkg 安装/升级/卸载**：`tools/build-ipk.mjs` 只证明 ar+tar 结构、控制字段与文件清单
-    可被 opkg 解析（89 项校验）、与 Makefile/文件树一致；**未在真 OpenWrt 上 `opkg install`**，
+    可被 opkg 解析（102 项校验）、与 Makefile/文件树一致；**未在真 OpenWrt 上 `opkg install`**，
     依赖解析、postinst 执行、conffiles 冲突、sysupgrade 保留、卸载/回滚均需真机验证。
 14. **真 broker 联调台的边界**：`tests/router-e2e` 覆盖 MQTT 会话语义与 agent 代码路径（36 条），
     但明文 TCP、aedes 简化鉴权/ACL；真 TLS/8883、EMQX `/mqtt/auth`、`/mqtt/acl`、
@@ -543,6 +562,13 @@ done
     浏览器页面、`openssl-util` 可用性、root CGI 风险；见 §15.10。
 16. **captive redirect 真机验收**：`fib daddr type != local` + nat prerouting redirect 与现有
     firewall zone/redirect 的交互；默认关闭时无任何 redirect（本地已断言）；DNS 劫持属 V2。
+17. **T39 本地 APP API 真机验收**：uhttpd 是否透传 `Authorization: Bearer`、APP 实机配对/指令/回执、
+    802.11 客户端 MAC 反查（`/proc/net/arp`/`ip neigh`）在目标固件是否可用、配对限速真实并发表现；
+    LAN HTTP 明文与 token 长期不过期属已知残余风险（§15.13）。
+18. **T39 年级同步/题库真机验收**：云端 MQTT `quiz.grade.set` 下发、`grades.map` 持久化/sysupgrade、
+    多设备 MAC→年级匹配、镜像 `bank-mode=production` + banks 600 端到端出题。
+19. **T39 镜像构建未执行**：`build-image.sh` 需 ImageBuilder + 网络 + python3；本机无 python3/未执行，
+    仅 `bash -n` 与静态引用检查；产线需在构建机实跑 x86_64/ARM 目标并验证镜像/尺寸/sysupgrade。
 
 ### 14.2 真 broker 端到端联调（`tests/router-e2e/`，36 条断言）
 
@@ -564,7 +590,7 @@ done
   该条 cmd 可能丢失。harness 用「等 broker 侧 SUBACK 再发 cmd」规避；APP 侧已有 result 超时 +
   同 id 重试兜底，真机验收时建议同样等待/重试。
 
-### 14.3 无 OpenWrt SDK 的 .ipk 结构打包与校验（`tools/`，89 项校验）
+### 14.3 无 OpenWrt SDK 的 .ipk 结构打包与校验（`tools/`，102 项校验）
 
 本机没有 OpenWrt SDK/make，无法执行官方 `make package/kids-remote/compile`；`tools/` 用 Node
 直接生成 deb 格式 .ipk 并解析校验（**不是**官方构建替代品，只证明结构可被 opkg 解析）：
@@ -572,7 +598,7 @@ done
 ```bash
 cd <repo>
 node router-agent/tools/build-ipk.mjs     # 产物 router-agent/dist/kids-remote_<ver>-<rel>_all.ipk
-node router-agent/tools/verify-ipk.mjs    # 解析校验 → 预期 PASS=89 FAIL=0，退出码 0
+node router-agent/tools/verify-ipk.mjs    # 解析校验 → 预期 PASS=102 FAIL=0，退出码 0
 ```
 
 - `build-ipk.mjs`：从 `Makefile` 解析 Package/Version/Depends/Description/conffiles 与
@@ -585,13 +611,13 @@ node router-agent/tools/verify-ipk.mjs    # 解析校验 → 预期 PASS=89 FAIL
 - **边界**：结构解析通过 ≠ 真机可安装；真 `opkg install`、依赖解析、postinst/conffiles、
   sysupgrade 保留、卸载回滚仍属 §14.1-13 未验证项。产物 `dist/` 已被根 `.gitignore` 忽略，不入库。
 
-### 14.4 .ipk 安装/升级/卸载模拟（`tools/simulate-install.mjs`，62 项断言）
+### 14.4 .ipk 安装/升级/卸载模拟（`tools/simulate-install.mjs`，71 项断言）
 
 无 root / 无 OpenWrt 设备时，用临时 rootfs 模拟 opkg 生命周期（postinst/prerm/postrm 支持
 `KIDS_SIM_ROOT` 测试根：生产环境该变量为空，路径与行为完全不变）：
 
 ```bash
-cd <repo> && node router-agent/tools/simulate-install.mjs   # 预期 PASS=62 FAIL=0
+cd <repo> && node router-agent/tools/simulate-install.mjs   # 预期 PASS=71 FAIL=0
 ```
 
 覆盖：
@@ -856,7 +882,7 @@ add rule inet kids_remote captive iifname "<quiz_captive_if>" tcp dport 80 \
 ### 15.11 测试
 
 ```bash
-bash router-agent/tests/run-tests.sh     # 90 用例（54 基础 + 30 quiz portal + 4 工具链 + 2 锁）
+bash router-agent/tests/run-tests.sh     # 96 用例（54 基础 + 30 quiz portal + 4 工具链 + 2 锁 + 6 T39 功能）
 ```
 
 portal 用例覆盖：默认关闭 403、GET 无 answer/令牌绑定题目、正确答案 → quiz.unlock →
@@ -872,10 +898,68 @@ quiz_bank_customized 不换题库仍拒绝"）、显式 `quiz_allow_default_bank
 `net.block` 置 quiz_enabled=0 后答题不放行且 APP 远程 unlock 不受影响、`quiz.enable` 恢复后可放行、
 10 路并发错答计数精确（=锁定阈值、无放大、无 500）、jsonfilter argv 不含答案、required 缺项兜底 5。
 
+
+### 15.12 年级题库同步（T39，`quiz.grade.set`）
+
+家长在 APP 选年级 → 云端 MQTT 下发 `quiz.grade.set` → 路由器动作写 `/etc/kids-remote/grades.map`
+→ 答题页按客户端 MAC 选对应年级题库。设计见 docs/grade-sync-v1.md。
+
+```
+# 指令参数（MQTT / 本地 API 共用）
+{"grade":"g5"}                             # 整机默认年级（写 default 行）
+{"grade":"g3","mac":"aa:bb:cc:dd:ee:ff"}   # 按设备绑定
+```
+
+- `grades.map` 每行 `<key> <grade>`（`default` 或小写 MAC），0600，动作内临时文件+rename 原子写；
+  解析顺序：客户端 MAC 行 → `default` 行 → UCI `quiz_default_grade` → 兜底 `g5`。
+- 年级库：`quiz_banks_dir/questions.<grade>.json`（0600）；缺库回退全局题库，不因缺库拒绝服务。
+- MAC 来源：`/proc/net/arp`（优先）或 `ip neigh`；取不到用默认年级。
+- **安全（P1-1 不回归）**：年级库模式仍需 `quiz_bank_customized=1`；若年级库内容与随包默认题库
+  字节相同，仍 503 `bank_not_customized`（防把默认库拷进 banks 绕过）。年级库随镜像发布时答案对
+  拿到固件的人可见（与默认题库同性质），生产应基于私有源题库编译，演示库不可直接用于生产。
+
+### 15.13 本地 APP 直连 API（T39，设计见 docs/local-api-v1.md）
+
+手机 APP 在家连 Wi-Fi 时直连路由器（与 portal 共用独立 uhttpd；`quiz_portal_enabled=1` 才可达）：
+
+```
+POST /cgi-bin/api?op=pair    {"key":"<pair_key>"}          -> {"ok":true,"token":"<32 hex>"}
+GET  /cgi-bin/api?op=status  Authorization: Bearer <token> -> 状态/设备/默认年级
+POST /cgi-bin/api?op=cmd     Authorization: Bearer <token> + 指令信封 -> result 回执
+```
+
+受控动作与云端同一套（8 个），经 `validate.sh` 的 ts/ttl/`cmd_whitelist`/参数 schema 校验；
+动作固定 argv 调用，不 eval/不拼 shell。安全设计：
+
+| 项 | 设计 |
+|---|---|
+| 配对密钥 | **默认只接受 UCI `pair_key`**（生产由镜像/工装注入，写机身标签/二维码）；Wi-Fi 密码对受管孩子是公开的，**`pair_allow_wifi_key` 默认 0**，仅显式置 1（演示/内测）才接受 wireless key；`pair_key` 为空且回退关闭 → 403 `pair_disabled`（不降级） |
+| 暴力配对 | 按客户端 IP 计失败：默认 5 次/600s，超出 429 + `Retry-After`；失败计数 0600、目录 0700，成功清零 |
+| token | 32 hex，`/etc/kids-remote/pair.token` **0600**（临时文件+rename 原子写）；`Authorization: Bearer`（兼容 `HTTP_X_PAIR_TOKEN`）；比较用 sha256 摘要 |
+| 请求面 | 正文 ≤4096 字节（超出 413）；方法/路径/op 白名单；错误只回固定 code；`Cache-Control: no-store`；`local_api_enabled=0` → 403 |
+| 残余风险（P2/P3） | ① LAN HTTP 明文（公网仍走云端 TLS）；② token 长期有效、换 Wi-Fi 密码不失效（建议后续轮换/撤销）；③ 机身标签密钥需防拍照扩散；④ uhttpd 以 root 跑 CGI（输入已严格校验）；⑤ portal 若绑 WAN 会同时暴露 API（默认 firewall/LAN 限制，见 §15.2） |
+
+启用：`uci set kids-remote.main.quiz_portal_enabled=1`（API 随 portal 启动）；生产镜像用
+`PAIR_KEY=<32hex> ./build-image.sh` 注入配对密钥（§15.14）。`96-kids-remote-provision` 首启生成
+pair_key（并写 0600 文件供产线读码）与预生成配对 token。
+
+### 15.14 题库银行与定制镜像构建（T39）
+
+- **题库银行**：`quiz-bank/source/*.jsonl`（年级/学科/难度）→ `tools/compile_banks.py` →
+  `quiz-bank/banks/questions.gN.json` + `manifest.json`（题目数/字节/sha256/学科分布）；
+  `tools/validate_bank.py` 与固件侧 quiz.sh 约束一致（≤64KB、≤200 题、id/长度/答案校验；需 python3）。
+- **镜像构建**：`build-image.sh` 用 OpenWrt ImageBuilder 生成 x86_64/ARM 镜像：`files/` 文件层 +
+  `image-files/`（仅镜像覆盖层，如 `/etc/config/network`，**不进入 .ipk**）+ `quiz-bank/banks` 复制到
+  `/etc/kids-remote/banks`（600）+ 写 `bank-mode`（有年级库 → production）。包清单
+  `packages-common.txt`，参数 `profiles/`；构建机需 bash/curl/tar/xz/python3/make。
+- 示例：`PAIR_KEY=<32hex> ENABLE_PORTAL=1 DEVICE_ID=ow-... ./build-image.sh`。
+- 本机无 python3/ImageBuilder/网络，**镜像构建未执行**，仅 `bash -n` + 静态引用检查；正式发布须在
+  构建机实跑并校验镜像/尺寸/sysupgrade（§14.1-19）。
 ## 16. 变更记录
 
 | 版本 | 日期 | 变更 |
 |---|---|---|
+| v1.2.5 | 2026-12-13 | **T39 整合朋友分支 `feature/grade-sync-ui-localapi`（932f1dd，作者 kids-cloud-bot）**：新增年级同步 `quiz.grade.set`（grades.map 原子写/按 MAC 选年级题库/缺库回退）、单题答题 UI、本地 APP 直连 API（pair/status/cmd：Bearer、0600 token、≤4KB、动作白名单、无 eval）、题库银行 + 编译/校验工具、ImageBuilder 镜像构建（profiles/packages/image-files）、4 份设计文档。**保留 T23/T29/T33 全部加固**（portal 独立 uhttpd `-c` 配置/listen_http/no_symlinks、quiz_portal 默认关、锁 mtime+pid、原子写、P1-1 门禁、net.block 权威）。整合修复：`quiz.grade.set.sh` 0755 + Makefile 安装；actions 7→**8** 同步 tests/verify-ipk/simulate；API CGI 0755；init.d/config 不覆盖（config 仅增量新增 6 项 + whitelist）；`build-image.sh` 修正 `packages/common.txt→packages-common.txt`，镜像专属 network 移到 `image-files/` 防止覆盖设备 LAN；96 provision 去掉"demo 自动允许默认题库"、默认禁用 Wi-Fi 密码配对、生成 pair_key；年级库模式仍做默认题库字节防御。测试 90→**96**（+6 T39 功能/安全用例），ipk 校验 89→**102**（8 动作/新 CGI/provision/API 安全契约），simulate 62→**71** |
 | v1.2.4 | 2026-12-13 | **T33 修 docs/105 P2**：① `tests/tool-tests.sh` 增加独立入口（未 source 时委派唯一权威入口 `tests/run-tests.sh` 并只过滤工具链用例，输出 PASS/FAIL + 非零退出；被 source 时只定义函数），新增独立入口回归用例；② 动作锁/限速锁陈旧判定改为 **mtime 超时 + `kill -0` 失败** 双条件（pid 存活的长 POST 不被抢锁，fail-closed），新增 pid 不存在可抢/pid 存活不抢/新锁不抢 3 组断言；③ `quiz-bank-import.mjs` 改**原子写**（同目录临时文件 0600 → write+fsync → rename 替换；失败保留原文件并清理临时文件）并补测试；测试 86→**90** |
 | v1.2.3 | 2026-12-12 | **T29 答题页安全加固（docs/104 P1/P2）**：**P1-1** 默认题库门禁（新增随包参考副本 `questions.default.json`；`quiz_bank_customized=1` 且题库 ≠ 默认 才放行，否则 503 `bank_not_customized`；`quiz_allow_default_bank=0` 默认关，仅演示可开）；**P1-3** `quiz.unlock --from-portal` 在状态锁内原子校验 `quiz_enabled=1 && state∈{locked,answering}`（否则 1006 → CGI 409 `unlock_denied`），`net.block` 改为同时 `quiz_enabled=0`（家长断网权威，答题不得撤销），`quiz.enable` 恢复，APP 远程 unlock 不受影响；**P1-2** 限速「检查+记录」用原子 mkdir 锁串行化（并发 32 不放大，锁定/等待 fail-closed 503 `lock_unavailable`）；**P2-1** jsonfilter 改 `-i` 读文件（argv 不含题库/答案），mock 断言 argv；README 更正 `/proc/<pid>/cmdline` 0444 world-readable 口径 + `hidepid=2` 建议，并记录残余风险（HMAC 比较非常量时间、prune 时机、bind 下限）；测试 80→**86**，ipk 校验 85→**89**，simulate 58→**62** |
 | v1.0.0 | 2026-12-12 | 首版：OpenWrt 包结构、procd/UCI、MQTT agent（TLS/LWT/退避/去重）、答题状态机与 nftables 受控动作、bash 测试桩（49 用例） |

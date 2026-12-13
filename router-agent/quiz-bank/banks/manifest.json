@@ -1,0 +1,124 @@
+{
+  "g1": {
+    "questions": 1,
+    "bytes": 138,
+    "sha256": "91015c104c879c6a3e618b83a07164040eebbd69f5e0d1c4d1c615f67ef76a5a",
+    "subjects": {
+      "life": 1
+    },
+    "answers": {
+      "C": 1
+    }
+  },
+  "g2": {
+    "questions": 3,
+    "bytes": 395,
+    "sha256": "563a33675336ace6d0ff617ff965ba601056d99db8f470674cc68107d81afe0f",
+    "subjects": {
+      "life": 1,
+      "math": 2
+    },
+    "answers": {
+      "C": 3
+    }
+  },
+  "g3": {
+    "questions": 1,
+    "bytes": 148,
+    "sha256": "a8061127a0921fd078d94054acc3e11b41949d3633eb9c7c4d0b31ed592effc3",
+    "subjects": {
+      "life": 1
+    },
+    "answers": {
+      "B": 1
+    }
+  },
+  "g4": {
+    "questions": 1,
+    "bytes": 193,
+    "sha256": "12f74e4beaf1aadef0b8ced1395c07592ed455e1668181190aebcfdbacaf83de",
+    "subjects": {
+      "chinese": 1
+    },
+    "answers": {
+      "A": 1
+    }
+  },
+  "g5": {
+    "questions": 8,
+    "bytes": 1084,
+    "sha256": "eba3b5340f60d4a5a088413b853ca32806b9984528d0f350112ded801c965af8",
+    "subjects": {
+      "chinese": 1,
+      "life": 3,
+      "math": 2,
+      "science": 2
+    },
+    "answers": {
+      "C": 5,
+      "A": 1,
+      "B": 2
+    }
+  },
+  "g6": {
+    "questions": 2,
+    "bytes": 318,
+    "sha256": "adc4e1ce067705074320077e9c58dad7d8f17e345e08f0bdb76270366d505ed1",
+    "subjects": {
+      "science": 2
+    },
+    "answers": {
+      "B": 1,
+      "C": 1
+    }
+  },
+  "g7": {
+    "questions": 0,
+    "bytes": 0,
+    "sha256": null,
+    "subjects": {},
+    "answers": {}
+  },
+  "g8": {
+    "questions": 0,
+    "bytes": 0,
+    "sha256": null,
+    "subjects": {},
+    "answers": {}
+  },
+  "g9": {
+    "questions": 0,
+    "bytes": 0,
+    "sha256": null,
+    "subjects": {},
+    "answers": {}
+  },
+  "g10": {
+    "questions": 0,
+    "bytes": 0,
+    "sha256": null,
+    "subjects": {},
+    "answers": {}
+  },
+  "g11": {
+    "questions": 0,
+    "bytes": 0,
+    "sha256": null,
+    "subjects": {},
+    "answers": {}
+  },
+  "g12": {
+    "questions": 0,
+    "bytes": 0,
+    "sha256": null,
+    "subjects": {},
+    "answers": {}
+  },
+  "guest": {
+    "questions": 0,
+    "bytes": 0,
+    "sha256": null,
+    "subjects": {},
+    "answers": {}
+  }
+}

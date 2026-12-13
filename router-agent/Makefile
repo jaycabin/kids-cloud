@@ -26,7 +26,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=kids-remote
-PKG_VERSION:=1.2.4
+PKG_VERSION:=1.2.5
 PKG_RELEASE:=1
 
 PKG_LICENSE:=MIT
@@ -77,6 +77,7 @@ define Package/kids-remote/install
 
 	$(INSTALL_DIR) $(1)/etc/uci-defaults
 	$(INSTALL_BIN) ./files/etc/uci-defaults/95-kids-quiz-portal $(1)/etc/uci-defaults/95-kids-quiz-portal
+	$(INSTALL_BIN) ./files/etc/uci-defaults/96-kids-remote-provision $(1)/etc/uci-defaults/96-kids-remote-provision
 
 	$(INSTALL_DIR) $(1)/etc/init.d
 	$(INSTALL_BIN) ./files/etc/init.d/kids-remote $(1)/etc/init.d/kids-remote
@@ -99,6 +100,8 @@ define Package/kids-remote/install
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/net.block.sh $(1)/usr/lib/kids-remote/actions.d/net.block.sh
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/net.allow.sh $(1)/usr/lib/kids-remote/actions.d/net.allow.sh
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/net.whitelist.set.sh $(1)/usr/lib/kids-remote/actions.d/net.whitelist.set.sh
+	# 年级同步（T39）：云端 quiz.grade.set 写 grades.map，portal 按 MAC 选年级题库
+	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/quiz.grade.set.sh $(1)/usr/lib/kids-remote/actions.d/quiz.grade.set.sh
 
 	$(INSTALL_DIR) $(1)/usr/share/kids-remote/nft
 	$(INSTALL_DATA) ./files/usr/share/kids-remote/nft/blocked.nft $(1)/usr/share/kids-remote/nft/blocked.nft
@@ -109,9 +112,12 @@ define Package/kids-remote/install
 	# 本地答题页（M4b，默认关闭）：真实 CGI 在 docroot 之外；www/cgi-bin/quiz 是固定 exec 包装
 	$(INSTALL_DIR) $(1)/usr/share/kids-remote/cgi-bin
 	$(INSTALL_BIN) ./files/usr/share/kids-remote/cgi-bin/quiz $(1)/usr/share/kids-remote/cgi-bin/quiz
+	# 本地 APP 直连 API（T39）：配对/status/受控动作；与 portal 共用 uhttpd
+	$(INSTALL_BIN) ./files/usr/share/kids-remote/cgi-bin/api $(1)/usr/share/kids-remote/cgi-bin/api
 
 	$(INSTALL_DIR) $(1)/usr/share/kids-remote/www/cgi-bin
 	$(INSTALL_BIN) ./files/usr/share/kids-remote/www/cgi-bin/quiz $(1)/usr/share/kids-remote/www/cgi-bin/quiz
+	$(INSTALL_BIN) ./files/usr/share/kids-remote/www/cgi-bin/api $(1)/usr/share/kids-remote/www/cgi-bin/api
 	$(INSTALL_DATA) ./files/usr/share/kids-remote/www/index.html $(1)/usr/share/kids-remote/www/index.html
 	$(INSTALL_DATA) ./files/usr/share/kids-remote/www/app.js $(1)/usr/share/kids-remote/www/app.js
 	$(INSTALL_DATA) ./files/usr/share/kids-remote/www/style.css $(1)/usr/share/kids-remote/www/style.css
@@ -142,8 +148,10 @@ done
 # postinst 与首次启动/sysupgrade 都会走同一份逻辑（/etc/uci-defaults/）。
 if [ -n "$$_R" ]; then
 	[ -x "$${_R}/etc/uci-defaults/95-kids-quiz-portal" ] && KIDS_SIM_ROOT="$$_R" sh "$${_R}/etc/uci-defaults/95-kids-quiz-portal"
+	[ -x "$${_R}/etc/uci-defaults/96-kids-remote-provision" ] && KIDS_SIM_ROOT="$$_R" sh "$${_R}/etc/uci-defaults/96-kids-remote-provision"
 else
 	[ -x /etc/uci-defaults/95-kids-quiz-portal ] && /etc/uci-defaults/95-kids-quiz-portal
+	[ -x /etc/uci-defaults/96-kids-remote-provision ] && /etc/uci-defaults/96-kids-remote-provision
 fi
 chmod 600 "$${_R}/etc/kids-remote/questions.json" 2>/dev/null
 # 目录结构就绪后启用服务（首次 provision 前 enabled=0 也不会有副作用）

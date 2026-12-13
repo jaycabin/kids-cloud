@@ -62,6 +62,18 @@ config agent 'main'
 	option quiz_portal_bind '0.0.0.0'
 	option quiz_portal_questions_file '/etc/kids-remote/questions.json'
 	option quiz_key_file '/etc/kids-remote/quiz.key'
+	# --- 年级题库（云端按家长设置下发 quiz.grade.set，见 docs/grade-sync-v1.md） ---
+	# /etc/kids-remote/grades.map：第一行 `default <grade>`，每台设备一行 `<mac> <grade>`。
+	# portal 按客户端 MAC 取年级；未绑定用默认年级；banks 目录缺失时回退全局题库。
+	option quiz_default_grade 'g5'
+	option quiz_grades_map '/etc/kids-remote/grades.map'
+	option quiz_banks_dir '/etc/kids-remote/banks'
+	# --- 本地 APP 直连 API（局域网 HTTP；配对鉴权；见 docs/local-api-v1.md） ---
+	# 总开关默认开（仅当 portal uhttpd 启动时可达）；pair_key 为空且 allow_wifi_key=0
+	# 时配对被禁用（安全默认：Wi-Fi 密码对受管孩子是公开的，不能作为控制凭据）。
+	option local_api_enabled '1'
+	option pair_key ''
+	option pair_allow_wifi_key '0'
 	# P1-1 安全：默认题库随包公开（任何人可解包看答案），必须替换题库才允许放行。
 	# quiz_bank_customized=1 表示管理员确认已用 quiz-bank-import 导入自建题库；
 	# 运行时会同时要求「题库 sha256 != 随包默认」，避免只改开关不换题库的绕过。
@@ -96,7 +108,7 @@ config agent 'main'
 
 	# --- 动作白名单（本地二次授权，云端只透传 action 字符串） ---
 	# 语法 ^[a-z][a-z0-9._-]*$，<=32；不在列表的动作回 result code 1006。
-	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend net.block net.allow net.whitelist.set'
+	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set'
 
 	# --- MQTT 发布参数 ---
 	option result_qos '1'

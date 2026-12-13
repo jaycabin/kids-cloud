@@ -1,0 +1,262 @@
+#!/bin/sh
+# =============================================================================
+# 本地控制 API（手机 APP 在局域网直连路由器时使用）
+#
+# 与云端 MQTT 共用同一套指令信封与动作集：
+#   POST /cgi-bin/api?op=pair    {"key":"<配对密钥>"} -> {"ok":true,"token":"..."}
+#   GET  /cgi-bin/api?op=status  （Authorization: Bearer <token>）
+#   POST /cgi-bin/api?op=cmd     {"v":1,"id":"...","ts":...,"ttl":30,
+#                                 "action":"quiz.unlock","params":{"minutes":30}}
+#
+# 鉴权（安全默认，T39 审阅修正）：
+#   * 配对密钥优先取 UCI kids-remote.main.pair_key（生产由工装/镜像注入，写在机身标签/二维码）。
+#   * Wi-Fi 密码对受管孩子是公开的（孩子本来就知道），默认 **禁止** 用作配对密钥；
+#     只有显式 pair_allow_wifi_key=1（仅演示/内测）才接受 wireless key。
+#   * pair_key 为空且 allow_wifi_key=0 → 配对返回 403 pair_disabled（不降级放行）。
+#   * 配对失败按客户端 IP 限速（默认 5 次/10 分钟，超出 429+Retry-After），防暴力猜 key。
+#
+# 安全：token 文件 0600；正文 <=4KB；动作经 validate.sh 白名单/参数 schema；
+#       动作固定 argv 调用，不 eval、不拼 shell；响应 no-store；错误不回显内部路径。
+# 残余：局域网 HTTP 明文、token 长期有效（换 Wi-Fi 密码不影响，建议后续轮换/撤销）。
+# =============================================================================
+KIDS_LIB_DIR=${KIDS_LIB_DIR:-/usr/lib/kids-remote}
+export KIDS_LIB_DIR
+. "$KIDS_LIB_DIR/lib.sh"
+. "$KIDS_LIB_DIR/validate.sh"
+. "$KIDS_LIB_DIR/state.sh"
+
+config_load
+
+TOKEN_FILE=${KIDS_PAIR_TOKEN_FILE:-/etc/kids-remote/pair.token}
+PAIR_MAX_FAILS=5
+PAIR_WINDOW=600
+RUN_DIR=${KIDS_RUN_DIR:-/run/kids-remote}
+PAIR_DIR="$RUN_DIR/api_pair"
+
+json_header() {
+	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1"
+	printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n%s\n' "$2"
+}
+reply() { json_header "$1" "$2"; exit 0; }
+reply_retry() { # status body retry-after
+	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1"
+	printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nRetry-After: %s\r\n\r\n%s\n' "$3" "$2"
+	exit 0
+}
+
+code_msg() {
+	case "${1:-}" in
+		0) printf 'ok' ;;
+		1001) printf 'invalid_payload' ;;
+		1002) printf 'unsupported_action' ;;
+		1003) printf 'expired' ;;
+		1004) printf 'busy' ;;
+		1006) printf 'permission_denied' ;;
+		*) printf 'internal_error' ;;
+	esac
+}
+
+result_json() { # id code
+	printf '{"v":%s,"id":"%s","device_id":"%s","code":%s,"msg":"%s","ts":%s,"data":{}}' \
+		"$KIDS_PROTO_VERSION" "$(json_escape "${1:-}")" "$(json_escape "${DEVICE_ID:-}")" \
+		"${2:-1005}" "$(code_msg "${2:-1005}")" "$(now_epoch)"
+}
+
+read_token() {
+	[ -r "$TOKEN_FILE" ] || return 1
+	tr -d ' \r\n' <"$TOKEN_FILE" 2>/dev/null
+}
+
+write_token_atomic() { # token
+	_tmp="$TOKEN_FILE.tmp.$$"
+	printf '%s\n' "$1" >"$_tmp" 2>/dev/null || {
+		rm -f "$_tmp" 2>/dev/null
+		return 1
+	}
+	chmod 600 "$_tmp" 2>/dev/null || true
+	mv -f "$_tmp" "$TOKEN_FILE" 2>/dev/null || {
+		rm -f "$_tmp" 2>/dev/null
+		return 1
+	}
+	chmod 600 "$TOKEN_FILE" 2>/dev/null || true
+	return 0
+}
+
+token_hash() { printf '%s' "${1:-}" | sha256sum 2>/dev/null | cut -c1-64; }
+
+# 配对失败限速：按 IP 文件名（sha256 前缀，不含敏感字符）；失败 fail-closed（503）。
+pair_bucket() {
+	mkdir -p "$PAIR_DIR" 2>/dev/null || return 1
+	chmod 700 "$PAIR_DIR" 2>/dev/null || true
+	_h=$(token_hash "${REMOTE_ADDR:-unknown}")
+	[ -n "$_h" ] || return 1
+	printf '%s' "$PAIR_DIR/fail.${_h}"
+}
+
+pair_fail_count() { # bucket-file -> count (顺带 prune)
+	_bf=$1
+	_now=$(now_epoch)
+	[ -f "$_bf" ] || {
+		printf '0'
+		return 0
+	}
+	awk -v now="$_now" -v win="$PAIR_WINDOW" '$1 ~ /^[0-9]+$/ && now - $1 <= win' "$_bf" >"$_bf.tmp" 2>/dev/null
+	mv -f "$_bf.tmp" "$_bf" 2>/dev/null || rm -f "$_bf.tmp" 2>/dev/null
+	wc -l <"$_bf" 2>/dev/null | tr -d ' '
+}
+
+pair_fail_record() { # bucket-file
+	[ -n "$1" ] || return 1
+	printf '%s\n' "$(now_epoch)" >>"$1" 2>/dev/null || return 1
+	chmod 600 "$1" 2>/dev/null || true
+	return 0
+}
+
+method=${REQUEST_METHOD:-GET}
+query=${QUERY_STRING:-}
+op=''
+case "$query" in
+	op=*)
+		op=${query#op=}
+		op=${op%%&*}
+		;;
+esac
+
+# 总开关：关闭时直接 403（不解析请求体）
+case "${LOCAL_API_ENABLED:-1}" in
+	0) reply 403 '{"ok":false,"code":"api_disabled"}' ;;
+	*) : ;;
+esac
+
+body=''
+if [ "$method" = POST ]; then
+	len=${CONTENT_LENGTH:-0}
+	case "$len" in
+		'' | *[!0-9]*) len=0 ;;
+	esac
+	[ "$len" -le 4096 ] || reply 413 '{"ok":false,"code":"body_too_large"}'
+	if [ "$len" -gt 0 ]; then
+		body=$(head -c "$len" 2>/dev/null)
+	fi
+fi
+
+# --- 配对：配对密钥换 token（默认仅 UCI pair_key；Wi-Fi 密码需显式开启） -------
+if [ "$op" = 'pair' ]; then
+	[ "$method" = POST ] || reply 405 '{"ok":false,"code":"invalid_method"}'
+	bucket=$(pair_bucket) || reply 503 '{"ok":false,"code":"pair_unavailable"}'
+	tries=$(pair_fail_count "$bucket")
+	case "$tries" in
+		'' | *[!0-9]*) tries=0 ;;
+	esac
+	[ "$tries" -lt "$PAIR_MAX_FAILS" ] || reply_retry 429 '{"ok":false,"code":"pair_rate_limited"}' "$PAIR_WINDOW"
+
+	key=$(printf '%s' "$body" | jsonfilter -e '@.key' 2>/dev/null | head -n1)
+	[ -n "$key" ] || {
+		pair_fail_record "$bucket"
+		reply 400 '{"ok":false,"code":"invalid_payload"}'
+	}
+
+	match=0
+	manual=$(uci -q get kids-remote.main.pair_key 2>/dev/null)
+	if [ -n "$manual" ] && [ "$manual" = "$key" ]; then
+		match=1
+	fi
+	if [ "$match" = 0 ] && [ "$PAIR_ALLOW_WIFI_KEY" = 1 ]; then
+		# 仅演示/内测：Wi-Fi 密码本可被受管孩子知道，不能作为控制凭据
+		for i in 0 1 2 3 4 5; do
+			_k=$(uci -q get "wireless.@wifi-iface[$i].key" 2>/dev/null)
+			[ -n "$_k" ] || continue
+			if [ "$_k" = "$key" ]; then
+				match=1
+				break
+			fi
+		done
+	fi
+	if [ "$match" != 1 ]; then
+		pair_fail_record "$bucket"
+		if [ -z "$manual" ] && [ "$PAIR_ALLOW_WIFI_KEY" != 1 ]; then
+			reply 403 '{"ok":false,"code":"pair_disabled"}'
+		fi
+		reply 403 '{"ok":false,"code":"pair_denied"}'
+	fi
+	rm -f "$bucket" 2>/dev/null || true
+
+	tok=$(read_token)
+	if [ -z "$tok" ]; then
+		tok=$(openssl rand -hex 16 2>/dev/null)
+		[ -n "$tok" ] || tok=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+		[ -n "$tok" ] || reply 503 '{"ok":false,"code":"pair_unavailable"}'
+		write_token_atomic "$tok" || reply 503 '{"ok":false,"code":"pair_unavailable"}'
+	fi
+	reply 200 "{\"ok\":true,\"token\":\"$(json_escape "$tok")\",\"device_id\":\"$(json_escape "${DEVICE_ID:-}")\"}"
+fi
+
+# --- 其余接口都要 token（Bearer；uhttpd 只透传 Authorization） ---------------
+tok=$(read_token)
+[ -n "$tok" ] || reply 503 '{"ok":false,"code":"pair_unavailable"}'
+_auth=${HTTP_AUTHORIZATION:-}
+case "$_auth" in
+	Bearer\ *) _auth=${_auth#Bearer } ;;
+	Bearer*)
+		_auth=${_auth#Bearer}
+		_auth=$(printf '%s' "$_auth" | tr -d ' \t')
+		;;
+esac
+[ -n "$_auth" ] || _auth=${HTTP_X_PAIR_TOKEN:-}
+_th=$(token_hash "$_auth")
+[ -n "$_th" ] && [ "$_th" = "$(token_hash "$tok")" ] || reply 401 '{"ok":false,"code":"unauthorized"}'
+
+if [ "$op" = 'status' ]; then
+	[ "$method" = GET ] || reply 405 '{"ok":false,"code":"invalid_method"}'
+	state_init >/dev/null 2>&1
+	state_load 2>/dev/null
+	grade=$(uci -q get kids-remote.main.quiz_default_grade 2>/dev/null)
+	[ -n "$grade" ] || grade=g5
+	reply 200 "{\"ok\":true,\"device_id\":\"$(json_escape "${DEVICE_ID:-}")\",\"state\":$(state_summary_json),\"grade_default\":\"$(json_escape "$grade")\",\"fw\":\"$(json_escape "${KIDS_VERSION:-}")\"}"
+fi
+
+[ "$op" = 'cmd' ] || reply 400 '{"ok":false,"code":"invalid_op"}'
+[ "$method" = POST ] || reply 405 '{"ok":false,"code":"invalid_method"}'
+[ -n "$body" ] || reply 400 '{"ok":false,"code":"invalid_payload"}'
+
+validate_payload "$body"
+if [ "$V_CODE" != 0 ]; then
+	reply 400 "$(result_json "${V_ID:-}" "$V_CODE")"
+fi
+
+D=$KIDS_ACTION_DIR
+_rc=0
+case "$V_ACTION" in
+	quiz.enable | quiz.disable)
+		"$D/$V_ACTION.sh"
+		;;
+	quiz.unlock | quiz.extend)
+		"$D/$V_ACTION.sh" --minutes "$V_MINUTES"
+		;;
+	quiz.grade.set)
+		if [ -n "$V_MAC" ]; then
+			"$D/quiz.grade.set.sh" --grade "$V_GRADE" --mac "$V_MAC"
+		else
+			"$D/quiz.grade.set.sh" --grade "$V_GRADE"
+		fi
+		;;
+	net.block)
+		"$D/net.block.sh"
+		;;
+	net.allow)
+		if [ -n "$V_MINUTES" ] && [ "$V_MINUTES" != 0 ]; then
+			"$D/net.allow.sh" --minutes "$V_MINUTES"
+		else
+			"$D/net.allow.sh"
+		fi
+		;;
+	net.whitelist.set)
+		"$D/net.whitelist.set.sh" --cidr "$V_CIDR"
+		;;
+	*)
+		reply 200 "$(result_json "$V_ID" 1002)"
+		;;
+esac
+_rc=$?
+code=$(exit_status_code "$_rc")
+reply 200 "$(result_json "$V_ID" "$code")"

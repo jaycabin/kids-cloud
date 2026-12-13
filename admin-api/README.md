@@ -1,10 +1,11 @@
-# admin-api · 商家后台后端（kids-cloud）
+# admin-api · 商家后台后端（kids-cloud，V1.5）
 
 商家/运营后台 API：登录会话（HttpOnly Cookie JWT + CSRF）、RBAC、仪表盘、设备、家庭/续费、订单、激活码、
 到期服务、告警、审计、操作员。与 **bind-api 同库**（复用 `parents`/`devices`，新增 `admin_*` 表），
 并同源静态托管 `admin-web/`（纯静态 SPA）。
 
-契约：`docs/14-商家后台接口与页面契约.md`（唯一契约；前端 `admin-web/` 与本文均以其为准）。
+契约：`docs/14-商家后台接口与页面契约.md`（基础）+ `docs/15-商家后台V1.5扩展契约.md`（增量：固件/OTA、内容中心、工单、2FA、心跳/告警）。
+前端 `admin-web/` 与本文均以契约为准。
 
 ```
 浏览器 ──HTTPS──> nginx(admin.域名) ──> admin-api:3001
@@ -28,7 +29,7 @@ npm run dev
 ADMIN_PGLITE_DATA_DIR=./.pglite npm run dev
 
 # ③ 测试（PGlite 真 schema + app.inject，无网络/无 EMQX）
-npm test                                # 64 tests
+npm test                                # 100 tests
 node ../tests/admin/contract-check.mjs  # 前后端静态契约检查（admin-web 存在时全量校验）
 
 # ④ 生产（真实 postgres；先执行 002 再 001）
@@ -85,6 +86,13 @@ node src/index.js
 | 激活码 | `GET /activation-codes`、`POST /activation-codes/batch`、`POST /activation-codes/{code}/revoke`、`GET /activation-codes/export?batch=` | codes:read / codes:write |
 | 告警 | `GET /alerts?status&type`、`POST /alerts/{id}/ack` | alerts:read / alerts:ack |
 | 审计 | `GET /audit?action&operator&from&to` | audit:read |
+| 固件 | `GET /firmware`、`POST /firmware`、`PATCH /firmware/{id}` | firmware:read / firmware:write（operator/tech/superadmin） |
+| OTA | `GET /ota-jobs`、`POST /ota-jobs`、`GET /ota-jobs/{id}`、`POST /ota-jobs/{id}/cancel` | ota:read / ota:write（operator/tech/superadmin） |
+| 内容中心 | `GET /content`、`GET /content/{id}`、`POST /content`、`PATCH /content/{id}` | content:read（所有登录）/ content:write（operator/superadmin） |
+| 工单 | `GET /tickets`、`POST /tickets`、`GET /tickets/{id}`、`POST /tickets/{id}/replies`、`PATCH /tickets/{id}` | tickets:read / tickets:write（operator/support/superadmin） |
+| 2FA | `POST /auth/2fa/setup`、`/enable`、`/disable` | 登录用户（写请求需 CSRF；disable 校验密码） |
+| 心跳 | `POST /internal/heartbeat`（完整路径 `/api/admin/internal/heartbeat`） | header `x-heartbeat-token`（ADMIN_HEARTBEAT_TOKEN；未配置 404） |
+| 告警生成 | `POST /alerts/refresh` | alerts:refresh（operator/support/tech/superadmin） |
 | 操作员 | `GET /operators`、`POST /operators`、`PATCH /operators/{id}` | superadmin only |
 | 健康 | `GET /health`（另有 `GET /healthz`） | 公开 |
 
@@ -122,6 +130,7 @@ node src/index.js
 ```bash
 psql ... -f postgres/init/002_schema.sql   # 现有 parents/devices/auth_failures/audit_log（bind-api）
 psql ... -f admin-api/sql/001_admin.sql    # 幂等：admins/orders/activation_codes/families_service/renewals/devices_admin_meta/alerts/admin_audit
+psql ... -f admin-api/sql/002_v15.sql      # V1.5 幂等：firmware/ota_jobs/content_banks/tickets/ticket_replies + admins.totp_enabled
 ```
 
 - `admin-api/sql/001_admin.sql` 全部 `CREATE TABLE/INDEX IF NOT EXISTS`，可重复执行。
@@ -134,6 +143,8 @@ psql ... -f admin-api/sql/001_admin.sql    # 幂等：admins/orders/activation_c
 - 2 家庭：`u10001`（服务期 300 天）、`u10002`（10 天，将到期）
 - 4 设备：`KIDS-SEED01/02`（u10001）、`KIDS-SEED03`（u10002）、`KIDS-SEED04`（未激活）
 - 2 订单（硬件/服务费）、4 激活码（2 unused / 1 bound / 1 revoked）、1 条未确认离线告警、1 条续费记录、审计样例
+- V1.5 演示：1 固件（1.0.0/KIDS-R1 published，sha256 由固定字符串计算）、1 题库内容包（draft）、
+  1 工单 `TK202612130001`（含首条回复）
 - 幂等（`ON CONFLICT`），可重复执行；不写入任何真实密钥。
 
 ## 本机验收记录（2026-12-13，无 postgres 环境）
@@ -153,7 +164,7 @@ $ ADMIN_DB_DRIVER=pg <unreachable-db> node src/index.js
 GET /api/admin/health -> 503 {"ok":false,"status":"degraded","db":"error"}（进程存活，静态页 200，登录 503 fail-closed）
 ```
 
-## 测试（64 个，`node --test` + PGlite + `app.inject`，无网络）
+## 测试（100 个，`node --test` + PGlite + `app.inject`，无网络）
 
 覆盖：登录成功/失败/不存在用户同文案/锁定 429/停用/伪造/过期会话、HttpOnly+SameSite cookie、me 恢复 csrf、
 token_version 失效、退出、TOTP（可选）、CSRF 缺/错/通过、RBAC 五角色允许与越权 403、设备列表筛选/分页/详情、
@@ -166,6 +177,40 @@ DB 挂 503 degraded、登录 fail-closed 503）、404/x-request-id。
 静态检查：`node ../tests/admin/contract-check.mjs`（后端路由/表/索引、admin-web 端点一致性与页面路由/文案、
 安全基线、无硬编码密钥）。
 
+## V1.5 扩展（docs/15）
+
+- **固件/OTA**：`firmware`（version+model 唯一、sha256 64hex、draft/published/archived）与 `ota_jobs`
+  （target `all|model|devices`，devices 校验存在性，rollout 1–100，queued→cancel；**真实 OTA 下发未实现（stub）**，
+  路由器 OTA 属 P1，任务创建仅登记 + 审计）。
+- **内容中心**：`content_banks`（type=quiz/app_catalog/template；payload JSON ≤65536 字符；列表只给 `payload_size`，
+  详情含 payload；发布互斥——同 type 仅一个 published，发布自动归档其他并写 `published_at`）。
+- **工单**：`tickets` + `ticket_replies`；编号 `TK{yyyymmdd}{4 位大写字母数字}`；创建时 content 写为首条回复；
+  详情 replies 最新在前；回复/状态/处理人变更更新 `updated_at`；空/纯空白内容 400。
+- **2FA（TOTP）**：setup 生成 160bit base32 secret + `otpauth_url`（SHA1/6 位/30s），enable 校验动态码后
+  `totp_enabled=true`；disable 需密码；登录时 `totp_enabled=true` 强制 code（缺 400 `totp_required`、
+  错 401 `invalid_totp`）；login/me 的 profile 均返回 `totp_enabled`。
+- **心跳/告警生成**：`POST /api/admin/internal/heartbeat`（`x-heartbeat-token` 常数时间比对；未配置 404；
+  online=true 更新 last_seen/online + devices.fw_version；online=false 只置离线）；`POST /alerts/refresh`
+  生成 `service_expiring`(30 天内)/`service_expired`/`offline`(last_seen>24h)，幂等返回 `{created,skipped}`；
+  dashboard `devices_online` 按 5 分钟心跳窗口计算，并新增 `ota_jobs_queued`/`open_tickets`（additive）。
+- **迁移顺序**：`postgres/init/002_schema.sql` → `admin-api/sql/001_admin.sql` → `admin-api/sql/002_v15.sql`；
+  dev/PGlite 与 `npm run seed`（pglite/pg）自动按序执行；生产 `scripts/admin-migrate.sh` 已追加执行 002_v15.sql。
+
+### V1.5 扩展联调（同一 `npm run dev`，PGlite + seed）
+
+```text
+登录 profile: ok, role=superadmin, totp_enabled=false
+固件: POST /firmware {1.0.5,KIDS-R1,sha256} -> 201；PATCH published -> 200；POST /ota-jobs {target:all,50%} -> 201 queued（stub）
+内容: 发布 e2e-2026.12 后再发布 e2e-2026.12b → 列表 published 仅剩 b（旧的自动 archived，列表不含 payload，仅 payload_size）
+工单: POST /tickets -> TK20261213NKNC open（首条回复入库）；回复 201；纯空白回复 -> 400；详情 replies=2 最新在前
+2FA: setup -> 32 字符 secret + otpauth_url；enable（本地 computeTotp 生成 code）-> totp_enabled=true；
+     重新登录无 code -> 400 totp_required；带 code -> 200；disable（密码）-> 200
+告警: POST /alerts/refresh -> created=3 skipped=0；再次 -> created=0 skipped=3（幂等）
+心跳: POST /api/admin/internal/heartbeat（x-heartbeat-token）-> 200 fw=1.0.9；dashboard devices_online 2→3；
+     无 token -> 401
+审计: device.heartbeat / alert.refresh / auth.2fa_disable / auth.login 均落 admin_audit
+```
+
 ## 与契约的解释/差异（均已实测）
 
 1. `dashboard:read` 对所有可登录角色开放（契约 §3.2 未单列 dashboard；只读总览，登录后首屏需要）。
@@ -173,12 +218,15 @@ DB 挂 503 degraded、登录 fail-closed 503）、404/x-request-id。
 3. `GET /auth/me` 额外返回 `csrf`（契约只列 profile）：前端刷新后内存 csrf 丢失，需要已认证的 cookie 会话换回，安全等价。
 4. 登录锁定复用同库 `auth_failures`（scope='login'）而非新表；不改 `postgres/init/002_schema.sql`。
 5. `device.disable/enable` 为管理动作（DB status + EMQX kick），不属于 MQTT 动作白名单。
-6. TOTP（`admins.totp_secret` 非空时登录校验）已实现后端校验，但无启用 UI/接口（P1）。
+6. TOTP（`admins.totp_secret` 非空时登录校验）已实现后端校验；V1.5 已有 setup/enable/disable 接口与 admin-web 安全设置 UI。
 
 ## 待接项（P1/P2，不在本任务范围）
 
-- **EMQX 真实发布/踢会话**：配置 `ADMIN_EMQX_API_*` 后启用（当前 stub 记录"已提交"，V1 不等设备回执）；在线数/心跳上报接口（`devices_admin_meta` 更新）。
-- **2FA（TOTP）管理 UI/启用接口**；OTA/内容中心/工单/代理多租户/在线支付（V1 不做）。
-- **部署接入**：docker compose 新增 `admin` 服务、nginx `admin.{DOMAIN}` 反代 + TLS + IP 白名单（infra）。
+- **真实 OTA 下发**：V1.5 仅登记 `ota_jobs`（queued，stub 审计），路由器 OTA 未实现；后续接入 MQTT `ota.*` 指令与回执后更新 status/stats。
+- **设备心跳接入**：接口已就绪（`x-heartbeat-token`），需路由器/固件侧定时上报（建议 ≤5 分钟）以驱动 dashboard 在线判定与 offline 告警。
+- **EMQX 真实发布/踢会话**：配置 `ADMIN_EMQX_API_*` 后启用（当前 stub 记录"已提交"，V1 不等设备回执）。
+- OTA/内容中心/工单/代理多租户/在线支付后续按 docs/13 排期。
+- **部署接入**：docker compose 新增 `admin` 服务、nginx `admin.{DOMAIN}` 反代 + TLS + IP 白名单（infra）；
+  `scripts/admin-migrate.sh` 已追加执行 `sql/002_v15.sql`。
 - **根脚本**：`package.json` 的 `admin:dev` / `admin:seed` / `verify:admin` 由 Lead 添加（本任务 write scope 仅 `admin-api/`、`tests/admin/`）。
 - 生产建议：`ADMIN_COOKIE_SECURE=true`、`ADMIN_ALLOWED_ORIGIN=https://admin.<域名>`、非默认 `ADMIN_SEED_PASSWORD`（或直接不 seed）。

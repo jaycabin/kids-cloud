@@ -1,18 +1,22 @@
 # =============================================================================
 # kids-cloud 生产级单机编排（唯一事实源：docs/02-contracts.md §1/§8）
 #
-# 拓扑（契约 §1）：
+# 拓扑（契约 §1 + docs/14 §2 商家后台）：
 #   Internet ──80/443──▶ nginx ──edge(172.28.0.0/24)──▶ bind-api:3000
+#                       └─ admin.{ADMIN_HOST} ──edge──▶ admin:3001（admin-api + admin-web）
 #   Internet ──8883────▶ emqx  ──mqtt_cb(172.29.0.0/24)──HTTP 认证/ACL──▶ bind-api
-#                         └────────data(172.30.0.0/24)──▶ postgres
+#                         └────────data(172.30.0.0/24)──▶ postgres ◀──data── bind-api / admin
+#   admin 可选 ──mqtt_cb──▶ emqx:18083（REST：踢会话/在线数；未配置=stub）
 #
 # 端口发布（契约 §1 只允许这些）：
 #   80/443 公网；8883 公网（MQTT 必须走 mqtt.{MQTT_HOST} 灰云直连）；
 #   127.0.0.1:18083 EMQX Dashboard（SSH 隧道）；127.0.0.1:3000 bind-api（排障）
+#   admin **不发布任何宿主端口**（仅 edge 内网供 nginx 反代，绝不公网直连）。
 #
-# Cloudflare：HTTP(S) 走 api.${API_HOST} 橙云；MQTT 走 mqtt.${MQTT_HOST} DNS-only。
+# Cloudflare：HTTP(S) 走 api.${API_HOST} / admin.${ADMIN_HOST} 橙云；
+#             MQTT 走 mqtt.${MQTT_HOST} DNS-only。
 # 2C2G 小机：内存上限按小规格档（nginx 64M / bind-api 192M / postgres 384M /
-# EMQX 512M），合计约 1.1G，给宿主 + 2G swap 留余量（详见 docs/03）。
+# EMQX 512M / admin 192M），合计约 1.34G，给宿主 + 2G swap 留余量（详见 docs/03）。
 #
 # 要求：Docker Engine ≥ 24 + Compose v2.24（mem_limit/cpus 在非 swarm 模式生效）。
 # 密钥一律在 .env（chmod 600），本文件只做变量引用，不含任何明文密钥。
@@ -52,18 +56,25 @@ services:
       - "443:443"
     environment:
       TZ: ${TZ:-Asia/Shanghai}
-      # 官方镜像 /docker-entrypoint.d/20-envsubst-on-templates.sh 用 API_HOST
-      # 渲染模板里的 ${API_HOST}（nginx 自身不会读环境变量）
+      # 官方镜像 /docker-entrypoint.d/20-envsubst-on-templates.sh 用 API_HOST/ADMIN_HOST
+      # 渲染模板里的 ${API_HOST}、${ADMIN_HOST}（nginx 自身不会读环境变量）
       API_HOST: ${API_HOST:?未设置 API_HOST（api.{DOMAIN}，见 .env.example）}
+      # 商家后台子域（通常 admin.{DOMAIN}；证书 *.{DOMAIN} 通配符已覆盖）
+      ADMIN_HOST: ${ADMIN_HOST:?未设置 ADMIN_HOST（admin.{DOMAIN}，见 .env.example）}
     volumes:
       # 以「模板」形式挂载，渲染产物写入 /etc/nginx/conf.d/kids.conf
       - ./nginx/conf.d/kids.conf:/etc/nginx/templates/kids.conf.template:ro
+      # admin 子域安全头 snippet（静态文件、无 envsubst 变量；由模板 include 引用）
+      - ./nginx/snippets:/etc/nginx/snippets:ro
       # api.{DOMAIN} 证书（DNS-01 通配符 *.{DOMAIN}，与 EMQX 共用同一份）
       - ./certs:/etc/nginx/certs:ro
       # HTTP-01 备选方案的 ACME webroot（与宿主机 certbot -w 指向同一目录）
       - ./certbot/www:/var/www/certbot:ro
     depends_on:
       bind-api:
+        condition: service_healthy
+      # admin 未 healthy 前 nginx 不启动：避免 admin 子域 502 被外部探针误判为可用
+      admin:
         condition: service_healthy
     healthcheck:
       # 仅判 nginx 自身存活（80 端口 loopback 静态 _healthz）；
@@ -243,8 +254,96 @@ services:
       - data
 
   # ---------------------------------------------------------------------------
+  # admin：商家后台（admin-api + 同源 admin-web；docs/14 §2）
+  #   - 仅内网：不发布 ports；nginx 经 edge 反代 admin.{ADMIN_HOST}:443 → admin:3001
+  #   - 与 bind-api 同库（data 网段）；可选 mqtt_cb 仅为访问 EMQX REST(18083)
+  #   - 非 root(1000:1000) + read_only + tmpfs，与 bind-api 同标准
+  # ---------------------------------------------------------------------------
+  admin:
+    build:
+      context: ./admin-api
+      dockerfile: Dockerfile
+      # admin-web 位于 admin-api/ 之外：用独立构建上下文传入（Dockerfile COPY --from=adminweb），
+      # 避免把仓库根整个作为上下文（node_modules 等不会进入构建）。
+      # 要求 Compose ≥2.17 + BuildKit（本文件已要求 Compose v2.24）。
+      additional_contexts:
+        adminweb: ./admin-web
+    image: kids-cloud/admin-api:0.1.0
+    container_name: kids-admin-api
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m,mode=1777
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-Asia/Shanghai}
+      HOME: /tmp
+      SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      ADMIN_PORT: "3001"
+      # 容器内必须监听 0.0.0.0（默认 127.0.0.1 只能容器内访问）
+      ADMIN_HOST: 0.0.0.0
+      # 镜像内静态目录（Dockerfile 从 admin-web additional context 复制）
+      ADMIN_STATIC_DIR: /app/admin-web
+      # ---- 数据库（与 bind-api 同库；admin 用 PG_* 分项，最小权限角色 kids_app）----
+      ADMIN_DB_DRIVER: pg
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_DATABASE: ${POSTGRES_DB:-kids}
+      PG_APP_USER: ${DB_APP_USER:-kids_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?未设置 DB_APP_PASSWORD（openssl rand -hex 24）}
+      ADMIN_DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-3000}
+      # ---- 会话/安全（docs/14 §8）----
+      ADMIN_JWT_SECRET: ${ADMIN_JWT_SECRET:?未设置 ADMIN_JWT_SECRET（openssl rand -hex 32，≥32 字节）}
+      ADMIN_COOKIE_SECURE: ${ADMIN_COOKIE_SECURE:-true}
+      ADMIN_ALLOWED_ORIGIN: ${ADMIN_ALLOWED_ORIGIN:-}
+      ADMIN_TRUST_PROXY: ${ADMIN_TRUST_PROXY:-172.28.0.0/24}
+      ADMIN_SESSION_TTL_HOURS: ${ADMIN_SESSION_TTL_HOURS:-12}
+      # ---- 首次初始化（仅首次；完成后必须把 ADMIN_SEED 改回 false 并删除密码）----
+      ADMIN_SEED: ${ADMIN_SEED:-false}
+      ADMIN_SEED_PASSWORD: ${ADMIN_SEED_PASSWORD:-}
+      # ---- 可选：admin 操作 EMQX（踢会话/在线数）；三件套同时配置才生效，未配置=stub ----
+      ADMIN_EMQX_API_URL: ${ADMIN_EMQX_API_URL:-}
+      ADMIN_EMQX_API_KEY: ${ADMIN_EMQX_API_KEY:-}
+      ADMIN_EMQX_API_SECRET: ${ADMIN_EMQX_API_SECRET:-}
+      ADMIN_EMQX_TIMEOUT_MS: ${EMQX_TIMEOUT_MS:-2000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      # 用 node 自带 fetch，不依赖镜像内 curl/wget；DB 异常时 admin-api 返回 503 → 不健康
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3001/api/admin/health').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    mem_limit: 192m
+    cpus: 0.30
+    pids_limit: 256
+    stop_grace_period: 15s
+    logging: *default-logging
+    networks:
+      # edge: 供 nginx 反代；data: 访问 postgres；mqtt_cb: 可选 EMQX REST(18083)
+      # 安全说明：admin 为第一方镜像、无公网端口、非 root/read_only；加入 mqtt_cb
+      # 仅为复用 EMQX 内网 API，不影响 /mqtt 回调白名单（只信任该网段来源）。
+      - edge
+      - data
+      - mqtt_cb
+
+  # ---------------------------------------------------------------------------
   # postgres：唯一数据存储；不发布任何端口
   # ---------------------------------------------------------------------------
+
   postgres:
     # 契约 §1 v1.1 固定 16.16-alpine（安全评审 C1 后由 16.4 升级；只升 patch）。
     # 只升 patch 不跨大版本，避免需要 pg_upgrade/数据卷迁移。

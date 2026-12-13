@@ -219,11 +219,15 @@ function main() {
     '/etc/config/kids-remote': 0o600,
     '/etc/kids-remote/questions.json': 0o600,
     '/etc/uci-defaults/95-kids-quiz-portal': 0o755,
+    '/etc/uci-defaults/96-kids-remote-provision': 0o755,
     '/etc/init.d/kids-remote': 0o755,
     '/usr/lib/kids-remote/agent.sh': 0o755,
     '/usr/lib/kids-remote/quiz.sh': 0o644,
     '/usr/lib/kids-remote/actions.d/quiz.unlock.sh': 0o755,
+    '/usr/lib/kids-remote/actions.d/quiz.grade.set.sh': 0o755,
     '/usr/share/kids-remote/cgi-bin/quiz': 0o755,
+    '/usr/share/kids-remote/cgi-bin/api': 0o755,
+    '/usr/share/kids-remote/www/cgi-bin/api': 0o755,
     '/usr/share/kids-remote/www/index.html': 0o644,
     '/usr/share/kids-remote/questions.default.json': 0o644,
     '/usr/share/kids-remote/nft/blocked.nft': 0o644,
@@ -233,7 +237,8 @@ function main() {
     check(`安装文件存在: ${rel}`, !!got)
     check(`安装权限 ${want.toString(8)}: ${rel}`, !!got && got.mode === want, got ? got.mode.toString(8) : 'missing')
   }
-  check('actions.d 共 7 个可执行动作', [...installed.keys()].filter((p) => p.startsWith('/usr/lib/kids-remote/actions.d/')).length === 7)
+  check('actions.d 共 8 个可执行动作', [...installed.keys()].filter((p) => p.startsWith('/usr/lib/kids-remote/actions.d/')).length === 8)
+  check('postinst 运行 96 provision（配对密钥/题库门禁）', /96-kids-remote-provision/.test(postinst))
   check('quiz.key 未随包安装', !installed.has('/etc/kids-remote/quiz.key'))
   // P1-1：默认题库参考副本必须与随包默认题库字节一致（运行时据此判定"未替换默认题库"）
   {

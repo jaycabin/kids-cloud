@@ -43,13 +43,13 @@ APP ── HTTPS(api.*) ──► Cloudflare ──► nginx ──► bind-api 
 前置：2C2G 云服务器、域名（Cloudflare 托管）、安全组放行 80/443/8883、Docker + Compose v2。
 
 ```bash
-# 1) 准备配置与证书（Cloudflare DNS-01 通配符，一次覆盖 api.* 与 mqtt.*）
+# 1) 准备配置与证书（Cloudflare DNS-01 通配符，一次覆盖 api.* / mqtt.* / admin.*）
 cp .env.example .env && chmod 600 .env    # 填 API_HOST/MQTT_HOST/密钥/CF token
 sudo scripts/issue-cert.sh --dry-run      # 先验证 CF token/域名/SAN（staging，不消耗配额）
 sudo scripts/issue-cert.sh                # 正式签发并部署到 ./certs，hook 自动 reload nginx
 
 # 2) 启动（先只起后端；nginx 在证书就绪后起）
-docker compose up -d postgres bind-api emqx
+docker compose up -d postgres bind-api emqx admin
 docker compose ps && curl -fsS http://127.0.0.1:3000/healthz   # 内部端口仅 loopback
 
 # 3) 创建设备与家长账号（一次性凭据只显示一次；/internal/* 不经过 nginx，只能走 loopback + op token）
@@ -58,6 +58,12 @@ set -a; . ./.env; set +a
 curl -X POST http://127.0.0.1:3000/internal/parents \
   -H "x-internal-token: $INTERNAL_TOKEN" -H 'content-type: application/json' \
   -d '{"user_id":"13800000000","password":"<符合策略的密码>"}'
+
+# 3b) 商家后台（迁移 + 超管；幂等；需 .env 已配 ADMIN_HOST/ADMIN_JWT_SECRET 等，见 docs/09 §3.5）
+scripts/admin-migrate.sh                 # admin 表不在 postgres/init 中：002(仅缺失)+001+GRANT
+export ADMIN_SEED_PASSWORD="$(openssl rand -hex 16)"   # 只读变量，不写文件/日志
+scripts/admin-init.sh                    # 只建超管（不写 demo）；密码从 ADMIN_SEED_PASSWORD 读
+unset ADMIN_SEED_PASSWORD
 
 # 4) 全链路验证（错误密码/越权/通配符订阅必须全部被拒）
 docker compose up -d nginx
@@ -77,7 +83,7 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 
 | 套件 | 命令 | 覆盖 |
 |---|---|---|
-| 静态契约 | `npm run verify:static` | compose 拓扑/端口/网络、EMQX fail-closed、nginx、DDL 一致、变量/链接/密钥基线（97 项断言） |
+| 静态契约 | `npm run verify:static` | compose 拓扑/端口/网络、EMQX fail-closed、nginx、DDL 一致、变量/链接/密钥基线（100 项断言） |
 | 后端集成 | `npm run verify:backend` | bind-api 143 用例：PGlite 真 Postgres 执行 DDL + 认证/ACL/绑定/锁定/踢会话（~70s） |
 | 路由器插件 | `npm run verify:router` | OpenWrt 插件 90 个 bash 用例（答题页安全加固：默认题库门禁/断网权威/并发限速/HMAC/防重放/答案不下发） |
 | 路由器真 broker | `npm run verify:router-e2e` | aedes + mqtt 参数 shim，真实运行 agent.sh：上线/指令闭环/LWT/kill-9→重启恢复/P0 clientid 回归（36 断言；同进程自动重连未覆盖） |
@@ -110,6 +116,8 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 
 ## 商家后台（admin-api + admin-web）
 
+V1.5 已补齐：固件/OTA、内容中心（题库/应用库/模板）、工单、2FA（TOTP）、设备心跳/告警自动生成（详见 [docs/15](docs/15-商家后台V1.5扩展契约.md)）。
+
 面向闲鱼卖成品后的统一运营后台（详见 [docs/13](docs/13-云端总控后台策划.md)、[docs/14](docs/14-商家后台接口与页面契约.md)）。
 
 ```bash
@@ -119,7 +127,11 @@ npm run admin:dev      # 根目录执行：PGlite 内存库 + 自动建表 + see
 ```
 
 - 页面：登录、仪表盘、设备（动作/停用）、家庭/服务期/续费（¥20/年/家庭、闲鱼订单号）、订单、激活码（批量/CSV）、服务到期、告警、审计、操作员；
-- 生产：`ADMIN_DB_DRIVER=pg` + `ADMIN_JWT_SECRET`（≥32 字节）+ `ADMIN_COOKIE_SECURE=true`，先执行 `postgres/init/002_schema.sql` 与 `admin-api/sql/001_admin.sql`；
+- **生产（compose 内网 `admin` 服务 + nginx `admin.{ADMIN_HOST}`，无宿主端口）**：
+  `.env` 配 `ADMIN_HOST`、`ADMIN_JWT_SECRET`（≥32B）、`ADMIN_COOKIE_SECURE=true`、`ADMIN_ALLOWED_ORIGIN=https://{ADMIN_HOST}`，
+  然后 `scripts/admin-migrate.sh`（幂等建表）→ `scripts/admin-init.sh`（只建超管）→ `docker compose up -d --build`；
+  迁移/回滚/备份/改密/上线清单见 [docs/09 §3.5](docs/09-上线检查单.md) 与 [docs/03 §7.1](docs/03-编排与配置.md)。
+- **staging 演示数据**：`ADMIN_SEED=true + ADMIN_SEED_PASSWORD` 可写 demo 家庭/设备（仅 staging；seed 后必须改回 false 并删密码）。
 - 测试：`npm run verify:admin`（64 个 API 测试 + 147 项静态契约检查）。
 
 ## 文档索引
@@ -145,6 +157,7 @@ npm run admin:dev      # 根目录执行：PGlite 内存库 + 自动建表 + see
 | [12 APP 产品策划](docs/12-APP产品策划.md) | 家长端重做方案：IA/页面/视觉规范/统计与时段/后端需求/迭代计划（v1.1 已定选型） |
 | [13 云端总控后台策划](docs/13-云端总控后台策划.md) | 卖成品/多客户统一管理：授权激活、订单、设备、OTA、内容、告警、工单、合规与 MVP |
 | [14 商家后台接口与页面契约](docs/14-商家后台接口与页面契约.md) | admin-api/admin-web 的认证/权限/表结构/API/页面路由契约（v1.0 冻结） |
+| [15 商家后台 V1.5 扩展契约](docs/15-商家后台V1.5扩展契约.md) | 固件/OTA、内容中心、工单、2FA、心跳/告警的增量表/API/页面契约 |
 | [10 交付与验收总结](docs/10-交付与验收总结.md) | M0–M6 里程碑对照、最终验证证据、待线上项、上线路径 |
 
 ## 安全提醒

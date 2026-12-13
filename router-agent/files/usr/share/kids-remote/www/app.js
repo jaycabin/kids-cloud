@@ -1,35 +1,36 @@
-// 答题上网 · 本地答题页逻辑
+// 答题上网 · 单题流程
 //
 // 安全约束：
-//   * 答案只在路由器本地判定——本文件与 GET 响应中都不含任何答案字段；
-//   * 只用 textContent 渲染服务端文本（不 innerHTML，防题库内容 XSS）；
-//   * 提交的答案由 CGI 严格校验，前端校验只是 UX（未答题提示）。
+//   * 答案只在路由器本地判定，GET 响应与前端都不含答案；
+//   * 只用 textContent 渲染服务端文本（不 innerHTML）；
+//   * 前端只做“是否选过”的 UX 校验，真正判定在 CGI。
 (() => {
   'use strict'
 
   const $ = (id) => document.getElementById(id)
   const els = {
-    loading: $('state-loading'),
-    error: $('state-error'),
+    start: $('screen-start'),
+    loading: $('screen-loading'),
+    error: $('screen-error'),
+    quiz: $('screen-quiz'),
+    result: $('screen-result'),
     errorText: $('error-text'),
-    refresh: $('btn-refresh'),
-    form: $('quiz-form'),
-    questions: $('questions'),
-    progress: $('meta-progress'),
-    required: $('meta-required'),
-    submit: $('btn-submit'),
-    submitHint: $('submit-hint'),
-    result: $('state-result'),
+    reload: $('btn-reload'),
+    startBtn: $('btn-start'),
+    startTotal: $('start-total'),
+    startMinutes: $('start-minutes'),
+    qText: $('q-text'),
+    qOptions: $('q-options'),
+    progress: $('progress-text'),
+    barFill: $('bar-fill'),
+    back: $('btn-back'),
+    next: $('btn-next'),
+    resultIcon: $('result-icon'),
     resultTitle: $('result-title'),
     resultDetail: $('result-detail'),
     countdown: $('countdown'),
-    retry: $('btn-retry')
+    again: $('btn-again')
   }
-
-  let token = ''
-  let requiredCount = 0
-  let questionList = []
-  let countdownTimer = null
 
   const CODE_TEXT = {
     portal_disabled: '答题功能未启用，请联系管理员在路由器上打开答题页。',
@@ -56,21 +57,19 @@
     unlock_failed: '放行失败，请稍后再试或联系管理员。'
   }
 
-  function textFor(code) {
-    return CODE_TEXT[code] || '操作失败（' + String(code || 'unknown') + '），请稍后重试。'
-  }
+  const textFor = (code) => CODE_TEXT[code] || '操作失败（' + String(code || 'unknown') + '），请稍后重试。'
 
-  function show(el) {
-    el.classList.remove('hidden')
-  }
-  function hide(el) {
-    el.classList.add('hidden')
-  }
+  let token = ''
+  let questions = []
+  let answers = []
+  let index = 0
+  let required = 0
+  let unlockMinutes = 0
+  let countdownTimer = null
+
+  const screens = [els.start, els.loading, els.error, els.quiz, els.result]
   function showOnly(target) {
-    for (const key of ['loading', 'error', 'form', 'result']) {
-      if (els[key] === target) show(els[key])
-      else hide(els[key])
-    }
+    for (const el of screens) el.classList.toggle('hidden', el !== target)
   }
 
   function showError(code) {
@@ -87,9 +86,8 @@
   }
 
   async function loadQuestions() {
-    if (countdownTimer) clearInterval(countdownTimer)
+    clearTimer()
     showOnly(els.loading)
-    els.loading.querySelector('p').textContent = '正在加载题目…'
     try {
       const response = await fetch('cgi-bin/quiz', {
         method: 'GET',
@@ -101,149 +99,101 @@
         showError(data && data.code)
         return
       }
-      renderQuestions(data)
+      token = typeof data.token === 'string' ? data.token : ''
+      questions = Array.isArray(data.questions) ? data.questions : []
+      required = Number(data.required) || questions.length
+      unlockMinutes = Number(data.unlock_minutes) || 0
+      if (!token || questions.length === 0) {
+        showError('bank_invalid')
+        return
+      }
+      answers = new Array(questions.length).fill('')
+      index = 0
+      els.startTotal.textContent = String(questions.length)
+      els.startMinutes.textContent = String(unlockMinutes || 30)
+      renderQuestion()
+      showOnly(els.quiz)
     } catch {
       showError('network_error')
     }
   }
 
-  function renderQuestions(data) {
-    token = typeof data.token === 'string' ? data.token : ''
-    requiredCount = Number(data.required) || 0
-    questionList = Array.isArray(data.questions) ? data.questions : []
-    if (!token || questionList.length === 0) {
-      showError('bank_invalid')
-      return
-    }
+  function renderQuestion() {
+    const q = questions[index]
+    if (!q) return
+    els.qText.textContent = String(q.text || '')
+    els.qOptions.textContent = ''
 
-    els.questions.textContent = ''
-    questionList.forEach((question, index) => {
-      const li = document.createElement('li')
-      li.className = 'question'
+    const options = Array.isArray(q.options) ? q.options : []
+    options.forEach((optionText, optionIndex) => {
+      const letter = String.fromCharCode(65 + optionIndex)
+      const button = document.createElement('button')
+      button.type = 'button'
+      button.className = 'option'
+      button.setAttribute('role', 'radio')
+      button.setAttribute('aria-checked', answers[index] === letter ? 'true' : 'false')
+      if (answers[index] === letter) button.classList.add('selected')
 
-      const title = document.createElement('p')
-      title.className = 'q-text'
-      title.textContent = index + 1 + '. ' + String(question.text || '')
-      li.appendChild(title)
+      const tag = document.createElement('span')
+      tag.className = 'letter'
+      tag.textContent = letter
+      const text = document.createElement('span')
+      text.textContent = String(optionText || '')
 
-      const options = document.createElement('div')
-      options.className = 'options'
-      const list = Array.isArray(question.options) ? question.options : []
-      list.forEach((optionText, optionIndex) => {
-        const letter = String.fromCharCode(65 + optionIndex)
-        const label = document.createElement('label')
-        label.className = 'option'
-        const input = document.createElement('input')
-        input.type = 'radio'
-        input.name = 'q-' + String(question.id || index)
-        input.value = letter
-        const span = document.createElement('span')
-        span.textContent = letter + '. ' + String(optionText || '')
-        label.appendChild(input)
-        label.appendChild(span)
-        options.appendChild(label)
-      })
-      li.appendChild(options)
-      els.questions.appendChild(li)
+      button.appendChild(tag)
+      button.appendChild(text)
+      button.addEventListener('click', () => choose(letter))
+      els.qOptions.appendChild(button)
     })
 
-    els.progress.textContent = '共 ' + questionList.length + ' 题'
-    els.required.textContent = '答对 ' + requiredCount + ' 题即可通过'
-    if (data.unlock_minutes) {
-      els.submitHint.textContent =
-        '通过后放行 ' + data.unlock_minutes + ' 分钟。答案由路由器本地判定，不会发到互联网。'
-    }
-    els.submit.disabled = false
-    els.submit.textContent = '提交答案'
-    showOnly(els.form)
+    els.progress.textContent = index + 1 + ' / ' + questions.length
+    els.barFill.style.width = Math.round(((index + 1) / questions.length) * 100) + '%'
+    els.back.disabled = index === 0
+    els.next.disabled = !answers[index]
+    els.next.textContent = index === questions.length - 1 ? '提交答案' : '下一题'
   }
 
-  function collectAnswers() {
-    let allAnswered = true
-    const parts = []
-    questionList.forEach((question) => {
-      const selected = document.querySelector(
-        'input[name="q-' + CSS.escape(String(question.id)) + '"]:checked'
-      )
-      if (!selected) {
-        allAnswered = false
-        return
-      }
-      parts.push(String(question.id) + ':' + selected.value)
-    })
-    return { allAnswered, answers: parts.join(',') }
+  function choose(letter) {
+    answers[index] = letter
+    renderQuestion()
   }
 
-  function showCountdown(expiresAt, unlockMinutes) {
-    if (countdownTimer) clearInterval(countdownTimer)
-    const end = Number(expiresAt) > 0 ? Number(expiresAt) * 1000 : Date.now() + Number(unlockMinutes || 0) * 60000
-    const tick = () => {
-      const left = Math.max(0, Math.round((end - Date.now()) / 1000))
-      const minutes = Math.floor(left / 60)
-      const seconds = left % 60
-      els.countdown.textContent =
-        '已放行，剩余 ' + minutes + ' 分 ' + String(seconds).padStart(2, '0') + ' 秒'
-      els.countdown.classList.remove('hidden')
-      if (left <= 0) {
-        clearInterval(countdownTimer)
-        countdownTimer = null
-        els.countdown.textContent = '上网时间已用完，如需继续请再答一轮。'
-        show(els.retry)
-      }
-    }
-    tick()
-    countdownTimer = setInterval(tick, 1000)
-  }
-
-  function showSuccess(data) {
-    showOnly(els.result)
-    els.resultTitle.textContent = '通过！已为你放行上网'
-    els.resultTitle.className = 'result-title ok'
-    els.resultDetail.textContent =
-      '答对 ' + data.correct + ' / ' + data.total + ' 题（要求 ' + data.required + ' 题）'
-    showCountdown(data.expires_at, data.unlock_minutes)
-    hide(els.retry)
-  }
-
-  function showNotPassed(data) {
-    showOnly(els.result)
-    els.resultTitle.textContent = '未通过，再看看题目吧'
-    els.resultTitle.className = 'result-title bad'
-    els.resultDetail.textContent =
-      '答对 ' + data.correct + ' / ' + data.total + ' 题，需要答对 ' + data.required + ' 题。'
-    hide(els.countdown)
-    show(els.retry)
-    els.retry.textContent = '重新出题'
-  }
-
-  async function submitAnswers(event) {
-    event.preventDefault()
-    if (countdownTimer) return
-    const { allAnswered, answers } = collectAnswers()
-    if (!allAnswered) {
-      els.submitHint.textContent = '还有题目没有选择答案，请全部作答后再提交。'
+  function goNext() {
+    if (!answers[index]) return
+    if (index < questions.length - 1) {
+      index += 1
+      renderQuestion()
       return
     }
-    els.submit.disabled = true
-    els.submit.textContent = '提交中…'
+    submit()
+  }
+
+  function goBack() {
+    if (index > 0) {
+      index -= 1
+      renderQuestion()
+    }
+  }
+
+  async function submit() {
+    if (answers.some((a) => !a)) return
+    els.next.disabled = true
+    els.next.textContent = '提交中…'
+    const answerText = questions.map((q, i) => String(q.id) + ':' + answers[i]).join(',')
     try {
       const response = await fetch('cgi-bin/quiz', {
         method: 'POST',
         cache: 'no-store',
         headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({ token, answers })
+        body: JSON.stringify({ token, answers: answerText })
       })
       const data = await readJson(response)
       if (response.status === 429) {
-        els.submitHint.textContent = textFor('rate_limited')
-        els.submit.disabled = false
-        els.submit.textContent = '提交答案'
+        showError('rate_limited')
         return
       }
       if (!data) {
-        els.submitHint.textContent = textFor('invalid_request')
-        els.submit.disabled = false
-        els.submit.textContent = '提交答案'
+        showError('invalid_request')
         return
       }
       if (data.ok && data.correct !== undefined) {
@@ -254,23 +204,79 @@
         showNotPassed(data)
         return
       }
-      if (data.code === 'token_expired' || data.code === 'token_reused' || data.code === 'invalid_token') {
+      if (['token_expired', 'token_reused', 'invalid_token'].includes(data.code)) {
         loadQuestions()
         return
       }
-      els.submit.disabled = false
-      els.submit.textContent = '提交答案'
-      els.submitHint.textContent = textFor(data.code)
+      els.next.disabled = false
+      els.next.textContent = '提交答案'
+      els.resultDetail.textContent = textFor(data.code)
+      showError(data.code)
     } catch {
-      els.submit.disabled = false
-      els.submit.textContent = '提交答案'
-      els.submitHint.textContent = textFor('network_error')
+      els.next.disabled = false
+      els.next.textContent = '提交答案'
+      showError('network_error')
     }
   }
 
-  els.form.addEventListener('submit', submitAnswers)
-  els.refresh.addEventListener('click', loadQuestions)
-  els.retry.addEventListener('click', loadQuestions)
+  function clearTimer() {
+    if (countdownTimer) {
+      clearInterval(countdownTimer)
+      countdownTimer = null
+    }
+  }
 
-  loadQuestions()
+  function showCountdown(expiresAt) {
+    clearTimer()
+    const end = Number(expiresAt) > 0
+      ? Number(expiresAt) * 1000
+      : Date.now() + Number(unlockMinutes || 0) * 60000
+    const tick = () => {
+      const left = Math.max(0, Math.round((end - Date.now()) / 1000))
+      const minutes = Math.floor(left / 60)
+      const seconds = left % 60
+      els.countdown.textContent = '已放行，剩余 ' + minutes + ' 分 ' + String(seconds).padStart(2, '0') + ' 秒'
+      els.countdown.classList.remove('hidden')
+      if (left <= 0) {
+        clearTimer()
+        els.countdown.textContent = '上网时间已用完，如需继续请再答一轮。'
+        els.again.classList.remove('hidden')
+      }
+    }
+    tick()
+    countdownTimer = setInterval(tick, 1000)
+  }
+
+  function showSuccess(data) {
+    showOnly(els.result)
+    els.resultIcon.textContent = '✓'
+    els.resultIcon.classList.remove('bad')
+    els.resultTitle.textContent = '通过，已为你放行'
+    els.resultTitle.className = 'result-title ok'
+    els.resultDetail.textContent =
+      '答对 ' + data.correct + ' / ' + data.total + ' 题（要求 ' + data.required + ' 题）'
+    els.again.classList.add('hidden')
+    showCountdown(data.expires_at)
+  }
+
+  function showNotPassed(data) {
+    showOnly(els.result)
+    els.resultIcon.textContent = '!'
+    els.resultIcon.classList.add('bad')
+    els.resultTitle.textContent = '还差一点'
+    els.resultTitle.className = 'result-title bad'
+    els.resultDetail.textContent =
+      '答对 ' + data.correct + ' / ' + data.total + ' 题，需要答对 ' + data.required + ' 题。'
+    els.countdown.classList.add('hidden')
+    els.again.classList.remove('hidden')
+    els.again.textContent = '重新出题'
+  }
+
+  els.startBtn.addEventListener('click', loadQuestions)
+  els.reload.addEventListener('click', loadQuestions)
+  els.next.addEventListener('click', goNext)
+  els.back.addEventListener('click', goBack)
+  els.again.addEventListener('click', loadQuestions)
+
+  showOnly(els.start)
 })()

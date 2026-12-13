@@ -341,7 +341,7 @@ human_header "3. 编排静态契约（镜像 tag / 端口 / 网络 / 加固）"
 COMPOSE_FILE="${PROJECT_DIR}/docker-compose.yml"
 if [[ -r "$COMPOSE_FILE" ]]; then
   img_bad=0; img_summary=""
-  for pair in "nginx:nginx:1.30.9-alpine" "emqx:emqx/emqx:5.8.9" "postgres:postgres:16.16-alpine"; do
+  for pair in "nginx:nginx:1.30.9-alpine" "emqx:emqx/emqx:5.8.9" "postgres:postgres:16.16-alpine" "admin:kids-cloud/admin-api:0.1.0"; do
     svc="${pair%%:*}"; rest="${pair#*:}"; want_after="${rest#*:}"
     got="$(grep -E "^[[:space:]]*image: ${rest%%:*}" "$COMPOSE_FILE" | head -n1 | awk '{print $2}' | tr -d '"' || true)"
     if [[ "$got" != "$rest" ]]; then
@@ -385,12 +385,13 @@ if [[ -r "$COMPOSE_FILE" ]]; then
   ro_count="$(grep -cE '^[[:space:]]*read_only: true' "$COMPOSE_FILE" || true)"
   mem_ok=1
   for m in "64m" "192m" "384m" "512m"; do grep -q "mem_limit: ${m}" "$COMPOSE_FILE" || mem_ok=0; done
-  if [[ $hc_count -eq 4 && $init_count -eq 4 && $sec_count -eq 4 && $ro_count -ge 1 && $mem_ok -eq 1 ]]; then
-    pass "COMPOSE-03" "加固项齐全（4×healthcheck/init/no-new-privileges，bind-api read_only，mem_limit 小规格档）"
+  if [[ $hc_count -eq 5 && $init_count -eq 5 && $sec_count -eq 5 && $ro_count -ge 2 && $mem_ok -eq 1 ]]; then
+    pass "COMPOSE-03" "加固项齐全（5×healthcheck/init/no-new-privileges，bind-api+admin read_only，mem_limit 小规格档）"
   else
     warn "COMPOSE-03" "加固项不完整（healthcheck=${hc_count} init=${init_count} no-new-privileges=${sec_count} read_only=${ro_count} mem_limit_ok=${mem_ok}）" \
-      "对照 docker-compose.yml 恢复：每服务 healthcheck+init+no-new-privileges、bind-api read_only+tmpfs、2C2G 内存档"
+      "对照 docker-compose.yml 恢复：每服务 healthcheck+init+no-new-privileges、bind-api/admin read_only+tmpfs、2C2G 内存档"
   fi
+
 else
   fail "COMPOSE-01" "缺少 docker-compose.yml" "从仓库根运行本脚本；或确认部署目录完整"
 fi

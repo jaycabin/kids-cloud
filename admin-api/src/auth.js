@@ -215,6 +215,37 @@ function base32Decode(input) {
   return Buffer.from(output);
 }
 
+/** 生成 160bit base32 TOTP secret（32 字符，无填充；RFC 4648）。 */
+export function generateTotpSecret() {
+  const bytes = randomBytes(20); // 160 bit
+  let bits = 0;
+  let value = 0;
+  let output = '';
+  for (const byte of bytes) {
+    value = (value << 8) | byte;
+    bits += 8;
+    while (bits >= 5) {
+      output += BASE32_ALPHABET[(value >>> (bits - 5)) & 31];
+      bits -= 5;
+    }
+  }
+  if (bits > 0) output += BASE32_ALPHABET[(value << (5 - bits)) & 31];
+  return output;
+}
+
+/** 构建 otpauth:// URL（RFC 6238：SHA1/6 位/30s）。 */
+export function buildOtpauthUrl({ secret, username, issuer = 'kids-cloud-admin' }) {
+  const label = encodeURIComponent(`${issuer}:${username}`);
+  const params = new URLSearchParams({
+    secret,
+    issuer,
+    algorithm: 'SHA1',
+    digits: '6',
+    period: '30',
+  });
+  return `otpauth://totp/${label}?${params.toString()}`;
+}
+
 /** 计算某个时间步的 6 位 TOTP（测试与登录校验共用）。 */
 export function computeTotp(secretBase32, timestampMs = Date.now(), stepSeconds = 30) {
   const counter = Math.floor(timestampMs / 1000 / stepSeconds);

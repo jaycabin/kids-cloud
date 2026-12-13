@@ -5,6 +5,8 @@
  * 安全：admin 密码只存 argon2id hash；默认密码 123456 仅本地开发（调用方负责警告），生产必须 ADMIN_SEED_PASSWORD。
  */
 
+import { createHash } from 'node:crypto';
+
 import { hashPassword } from './security/hash.js';
 
 export const SEED_ADMIN_USERNAME = 'admin';
@@ -132,12 +134,42 @@ export async function seedDatabase({ db, logger = console, adminPassword = LOCAL
     [adminId, JSON.stringify({ families: SEED_FAMILIES.length, devices: SEED_DEVICES.length, codes: SEED_CODES.length })],
   );
 
+  // 9) V1.5 演示数据（docs/15）：1 固件 / 1 内容包 / 1 工单（含首条回复）
+  const firmwareSha256 = createHash('sha256').update('kids-seed-firmware-1.0.0').digest('hex');
+  await db.query(
+    `INSERT INTO firmware (version, model, size_bytes, sha256, url, release_notes, status, created_by)
+     VALUES ('1.0.0', 'KIDS-R1', 1048576, $1, NULL, '种子演示固件（无真实二进制，URL 留空）', 'published', $2)
+     ON CONFLICT (version, model) DO NOTHING`,
+    [firmwareSha256, adminId],
+  );
+  await db.query(
+    `INSERT INTO content_banks (type, version, payload, status, created_by, published_at)
+     VALUES ('quiz', 'seed-2026.12', $1::jsonb, 'draft', $2, NULL)
+     ON CONFLICT (type, version) DO NOTHING`,
+    [JSON.stringify({ title: '种子演示题库', questions: [{ q: '1 + 1 = ?', options: ['1', '2'], answer: 1 }] }), adminId],
+  );
+  const ticketSeed = await db.query(
+    `INSERT INTO tickets (ticket_no, family_id, device_id, source, subject, status, created_by)
+     VALUES ('TK202612130001', 'u10001', 'KIDS-SEED02', 'wechat', '种子演示工单：设备离线排查', 'open', $1)
+     ON CONFLICT (ticket_no) DO NOTHING
+     RETURNING id`,
+    [adminId],
+  );
+  if (ticketSeed.rows[0]) {
+    await db.query(
+      `INSERT INTO ticket_replies (ticket_id, operator_id, content)
+       VALUES ($1, $2, '您好，已收到设备离线反馈，我们正在排查（种子演示）。')`,
+      [ticketSeed.rows[0].id, adminId],
+    );
+  }
+
   log.info(
     {
       admin: SEED_ADMIN_USERNAME,
       families: SEED_FAMILIES.map((family) => family.userId),
       devices: SEED_DEVICES.map((device) => device.deviceId),
       codes: SEED_CODES.map((item) => `${item.code}:${item.status}`),
+      v15: { firmware: '1.0.0/KIDS-R1', content: 'quiz/seed-2026.12', ticket: 'TK202612130001' },
     },
     'seed: done',
   );

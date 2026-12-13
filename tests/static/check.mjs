@@ -296,6 +296,7 @@ try {
     'docs/12-APP产品策划.md',
     'docs/13-云端总控后台策划.md',
     'docs/14-商家后台接口与页面契约.md',
+    'docs/15-商家后台V1.5扩展契约.md',
   ]) {
     if (exists(doc) && read(doc).trim().length > 500) ok(`文档存在且有内容: ${doc}`);
     else bad(`文档存在且有内容: ${doc}`, '缺失或过短');

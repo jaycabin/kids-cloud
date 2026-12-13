@@ -1,0 +1,21 @@
+# 两个架构共用的包清单（ImageBuilder PACKAGES）
+# 语法：每行一个；-pkg 表示从默认包集中移除。
+
+# 门户
+uhttpd
+jsonfilter
+openssl-util
+ca-bundle
+
+# 云端 agent（mosquitto_sub / mosquitto_pub，带 TLS）
+mosquitto-client-ssl
+
+# 答题门户取随机数用 od（OpenWrt 24.10 busybox 不带 od applet）
+coreutils-od
+
+# OTA / 诊断下载
+uclient-fetch
+
+# DNS 劫持与租约需要 full 版
+-dnsmasq
+dnsmasq-full

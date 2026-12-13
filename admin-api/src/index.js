@@ -22,6 +22,7 @@ const SRC_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SRC_DIR, '../..');
 const CORE_SCHEMA_PATH = path.join(REPO_ROOT, 'postgres/init/002_schema.sql');
 const ADMIN_SCHEMA_PATH = path.join(SRC_DIR, '../sql/001_admin.sql');
+const ADMIN_V15_SCHEMA_PATH = path.join(SRC_DIR, '../sql/002_v15.sql');
 
 /** 按 config.dbDriver 创建 DB（pg Pool / PGlite）。 */
 export async function createDatabase(config, logger) {
@@ -30,7 +31,7 @@ export async function createDatabase(config, logger) {
     const { createPgliteDb } = await import('./pglite.js');
     return createPgliteDb({
       dataDir: config.pgliteDataDir,
-      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH],
+      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH],
       logger,
     });
   }

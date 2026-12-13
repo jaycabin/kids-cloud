@@ -1,0 +1,14 @@
+# admin-api/.dockerignore — 构建上下文只保留运行所需（context=./admin-api）
+# admin-web 通过 compose additional_contexts(adminweb) 单独传入，不在此上下文内。
+node_modules/
+test/
+.pglite/
+coverage/
+*.log
+npm-debug.log*
+.env
+.env.*
+.DS_Store
+.git/
+Dockerfile
+.dockerignore

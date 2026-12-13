@@ -47,6 +47,7 @@ before(async () => {
     password: 'TotpPass123',
     role: 'viewer',
     totpSecret: 'JBSWY3DPEHPK3PXP',
+    totpEnabled: true,
   });
 });
 
@@ -153,14 +154,16 @@ describe('登录 / 会话', () => {
     assert.ok(count.rows[0].c >= 1);
   });
 
-  test('TOTP：启用 2FA 的账号缺码/错码 401，正确码 200', async () => {
+  test('TOTP：启用 2FA 的账号缺码 400 totp_required、错码 401 invalid_totp，正确码 200', async () => {
     const noCode = await api(h.app, 'POST', '/api/admin/auth/login', { body: { username: 'totp', password: 'TotpPass123' } });
-    assert.equal(noCode.statusCode, 401);
+    assert.equal(noCode.statusCode, 400);
+    assert.equal(noCode.json().error.code, 'totp_required');
 
     const wrongCode = await api(h.app, 'POST', '/api/admin/auth/login', {
       body: { username: 'totp', password: 'TotpPass123', totp: '000000' },
     });
     assert.equal(wrongCode.statusCode, 401);
+    assert.equal(wrongCode.json().error.code, 'invalid_totp');
 
     const code = computeTotp('JBSWY3DPEHPK3PXP');
     const ok = await api(h.app, 'POST', '/api/admin/auth/login', { body: { username: 'totp', password: 'TotpPass123', totp: code } });

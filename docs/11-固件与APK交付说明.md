@@ -10,7 +10,7 @@
 | `kidscloud-app-debug.apk` | 7,771,023 B | `5403592d0416c143a708b6d9f78b0b9c38e84a682fe17a3908be233d472cbfe6` | Android 调试 APK（新 UI，minSdk 24 / targetSdk 34） |
 | `kidscloud-app-demo.apk` | 6,275,730 B | `bcac2de3aed7678096b5e1c3c29860e49bb5a9c198cc8e2f1af5eb58483a6b88` | **新 UI 演示版 APK**：跳过登录、本地演示数据（5 Tab 同正式版），不联网（不可分发） |
 | `kidscloud-app-release.apk` | 2,234,654 B | `680f8e8a47af1a49f2d4624eec944371cba7ed46b4db3bccd130fb51d28ca780` | **正式版内测 APK**：5 Tab 管控中心、真实登录/设备/MQTT 指令、服务器可配置；R8 混淆，本地测试签名（不可上架） |
-| `kids-remote_1.2.4-1_all.ipk` | 53,116 B | `9ea70dbc63610cc0141f64c85a9c6dab90e8021efb5682d186d898846b1be6de` | OpenWrt「答题上网」插件（架构 all，适用 OpenWrt 23.05.x） |
+| `kids-remote_1.2.5-1_all.ipk` | 60,612 B | `8726c70af3ea8b0a2b30228c164280c4786d3955f895c7218e018590bc177f06` | OpenWrt「答题上网」插件 v1.2.5（架构 all，8 动作：答题/断网/年级同步/本地 API；适用 OpenWrt 23.05.x） |
 | `openwrt-23.05.5-x86-64-generic-squashfs-combined-efi.img.gz` | 10,671,304 B | `e5300e3cb4c32029c3eec5cf8e85ac99222233a231b35e2175608badb10a7638` | x86/64 通用固件（UEFI 启动） |
 | `openwrt-23.05.5-x86-64-generic-squashfs-combined.img.gz` | 10,485,443 B | `788a786a7c2692cce1ac8922b71c4030958cb8ddd7f6b507fbba79c757a04fdf` | x86/64 通用固件（Legacy BIOS 启动） |
 | `sha256sums` | 124,703 B | — | OpenWrt 官方校验清单（已 `sha256sum -c` 验证两镜像 OK） |
@@ -19,7 +19,7 @@
 
 ```bash
 npm run verify:android-apk                       # 产出 android-app/dist/app-debug.apk
-node router-agent/tools/build-ipk.mjs            # 产出 router-agent/dist/kids-remote_1.2.4-1_all.ipk
+node router-agent/tools/build-ipk.mjs            # 产出 router-agent/dist/kids-remote_1.2.5-1_all.ipk
 scripts/openwrt-firmware-fetch.sh --target x86/64 --image openwrt-23.05.5-x86-64-generic-squashfs-combined-efi.img.gz --out deliverables
 ```
 
@@ -62,7 +62,7 @@ scripts/openwrt-firmware-fetch.sh --target x86/64 --image openwrt-23.05.5-x86-64
 
 ```bash
 opkg update
-opkg install /tmp/kids-remote_1.2.4-1_all.ipk
+opkg install /tmp/kids-remote_1.2.5-1_all.ipk
 uci set kids-remote.main.mqtt_host='mqtt.example.com'
 uci set kids-remote.main.mqtt_port='8883'
 uci set kids-remote.main.device_id='KIDS-TEST01'

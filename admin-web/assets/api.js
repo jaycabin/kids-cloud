@@ -33,6 +33,18 @@
  *   GET    /api/admin/operators
  *   POST   /api/admin/operators
  *   PATCH  /api/admin/operators/{id}
+ *
+ * V1.5（docs/15）新增：
+ *   GET    /api/admin/firmware            POST /api/admin/firmware        PATCH /api/admin/firmware/{id}
+ *   GET    /api/admin/ota-jobs            POST /api/admin/ota-jobs
+ *   GET    /api/admin/ota-jobs/{id}       POST /api/admin/ota-jobs/{id}/cancel
+ *   GET    /api/admin/content             POST /api/admin/content         PATCH /api/admin/content/{id}
+ *   GET    /api/admin/content/{id}
+ *   GET    /api/admin/tickets             POST /api/admin/tickets
+ *   GET    /api/admin/tickets/{id}        POST /api/admin/tickets/{id}/replies
+ *   PATCH  /api/admin/tickets/{id}
+ *   POST   /api/admin/auth/2fa/setup      POST /api/admin/auth/2fa/enable  POST /api/admin/auth/2fa/disable
+ *   POST   /api/admin/alerts/refresh
  */
 
 const WRITE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
@@ -313,6 +325,10 @@ export const api = {
   ackAlert(id) {
     return request('POST', `/api/admin/alerts/${enc(id)}/ack`, { body: undefined });
   },
+  /** V1.5：手动触发生成告警（service_expiring/service_expired/offline），幂等。 */
+  refreshAlerts() {
+    return request('POST', '/api/admin/alerts/refresh', {});
+  },
   audit(params = {}) {
     return request('GET', '/api/admin/audit', { query: params });
   },
@@ -324,6 +340,71 @@ export const api = {
   },
   patchOperator(id, payload) {
     return request('PATCH', `/api/admin/operators/${enc(id)}`, { body: payload });
+  },
+
+  // ---- V1.5 固件 / OTA（docs/15 §2.1）----
+  firmware(params = {}) {
+    return request('GET', '/api/admin/firmware', { query: params });
+  },
+  createFirmware(payload) {
+    return request('POST', '/api/admin/firmware', { body: payload });
+  },
+  patchFirmware(id, payload) {
+    return request('PATCH', `/api/admin/firmware/${enc(id)}`, { body: payload });
+  },
+  otaJobs(params = {}) {
+    return request('GET', '/api/admin/ota-jobs', { query: params });
+  },
+  otaJob(id) {
+    return request('GET', `/api/admin/ota-jobs/${enc(id)}`);
+  },
+  createOtaJob(payload) {
+    return request('POST', '/api/admin/ota-jobs', { body: payload });
+  },
+  cancelOtaJob(id) {
+    return request('POST', `/api/admin/ota-jobs/${enc(id)}/cancel`, {});
+  },
+
+  // ---- V1.5 内容中心（docs/15 §2.2）----
+  contents(params = {}) {
+    return request('GET', '/api/admin/content', { query: params });
+  },
+  content(id) {
+    return request('GET', `/api/admin/content/${enc(id)}`);
+  },
+  createContent(payload) {
+    return request('POST', '/api/admin/content', { body: payload });
+  },
+  patchContent(id, payload) {
+    return request('PATCH', `/api/admin/content/${enc(id)}`, { body: payload });
+  },
+
+  // ---- V1.5 工单（docs/15 §2.3）----
+  tickets(params = {}) {
+    return request('GET', '/api/admin/tickets', { query: params });
+  },
+  ticket(id) {
+    return request('GET', `/api/admin/tickets/${enc(id)}`);
+  },
+  createTicket(payload) {
+    return request('POST', '/api/admin/tickets', { body: payload });
+  },
+  replyTicket(id, payload) {
+    return request('POST', `/api/admin/tickets/${enc(id)}/replies`, { body: payload });
+  },
+  patchTicket(id, payload) {
+    return request('PATCH', `/api/admin/tickets/${enc(id)}`, { body: payload });
+  },
+
+  // ---- V1.5 当前账号 2FA（docs/15 §2.4）----
+  setup2fa() {
+    return request('POST', '/api/admin/auth/2fa/setup', {});
+  },
+  enable2fa(payload) {
+    return request('POST', '/api/admin/auth/2fa/enable', { body: payload });
+  },
+  disable2fa(payload) {
+    return request('POST', '/api/admin/auth/2fa/disable', { body: payload });
   },
 };
 

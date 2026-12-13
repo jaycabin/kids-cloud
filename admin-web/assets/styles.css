@@ -1016,3 +1016,177 @@ details.details[open] > summary { margin-bottom: 6px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.001ms !important; transition-duration: 0.001ms !important; }
 }
+
+/* ==========================================================================
+   V1.5 扩展（docs/15）：固件/OTA、内容中心、工单时间线、2FA 安全设置
+   ========================================================================== */
+
+/* JSON / 内容 payload 编辑器 */
+.textarea.code {
+  font-family: var(--mono);
+  font-size: 12px;
+  line-height: 1.6;
+  min-height: 240px;
+  tab-size: 2;
+}
+.editor-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.editor-toolbar .spacer { flex: 1; }
+.editor-status { font-size: 12px; }
+.editor-status.ok { color: #15803D; }
+.editor-status.bad { color: #B91C1C; }
+
+/* 工单回复时间线 */
+.timeline {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-left: 18px;
+}
+.timeline::before {
+  content: "";
+  position: absolute;
+  left: 5px;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  background: var(--border);
+  border-radius: 2px;
+}
+.timeline-item { position: relative; }
+.timeline-item::before {
+  content: "";
+  position: absolute;
+  left: -17px;
+  top: 5px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand);
+  box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px var(--brand-soft);
+}
+.timeline-item.system::before { background: var(--t3); box-shadow: 0 0 0 2px var(--surface), 0 0 0 3px #EEF1F4; }
+.timeline-meta {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 11px;
+  color: var(--t3);
+  margin-bottom: 3px;
+}
+.timeline-meta b { color: var(--t2); font-size: 12px; }
+.timeline-content {
+  background: #F7F9FB;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 9px 12px;
+  font-size: 13px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.timeline-item.mine .timeline-content { background: var(--brand-soft); border-color: #CFEEDF; }
+
+/* 2FA 安全设置 */
+.secret-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: #F7F9FB;
+  border: 1px dashed var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 10px 12px;
+  margin: 8px 0;
+}
+.secret-box .secret-value {
+  flex: 1;
+  font-family: var(--mono);
+  font-size: 13px;
+  letter-spacing: 0.04em;
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+.otpauth-url {
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--t2);
+  background: #F7F9FB;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xs);
+  padding: 8px 10px;
+  overflow-wrap: anywhere;
+  max-height: 86px;
+  overflow-y: auto;
+}
+.code-input {
+  font-family: var(--mono);
+  font-size: 20px;
+  letter-spacing: 0.35em;
+  text-align: center;
+  height: 46px;
+}
+.security-status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: #FBFCFD;
+}
+.security-status .security-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  background: #F1F4F7;
+  color: var(--t2);
+}
+.security-status.enabled .security-icon { background: var(--success-soft); color: #15803D; }
+
+/* OTA 目标/进度小标签 */
+.target-lines { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+.target-lines .muted-line { font-size: 11px; color: var(--t3); }
+.ota-stats { font-family: var(--mono); font-size: 11px; color: var(--t2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.progress-mini { width: 92px; }
+
+/* 内容中心 Tabs 区域 */
+.content-tabs {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.content-preview {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 11px;
+  color: var(--t3);
+}
+
+/* 抽屉宽版（工单详情/内容编辑） */
+.drawer.drawer-lg { width: min(720px, 100vw); }
+.modal.modal-editor { max-width: 860px; }
+
+/* 列表行内次要操作间隔 */
+.inline-actions { display: inline-flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; }
+
+/* 移动端：时间线/安全设置内边距收敛 */
+@media (max-width: 760px) {
+  .timeline { padding-left: 14px; }
+  .secret-box { flex-direction: column; align-items: stretch; }
+  .content-tabs { flex-direction: column; align-items: stretch; }
+}

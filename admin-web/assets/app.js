@@ -18,6 +18,7 @@ import {
   confirmModal,
   esc,
   icon,
+  openSecurityDrawer,
   resetPageCaches,
   roleBadge,
   toast,
@@ -37,6 +38,9 @@ export const ROUTES = Object.freeze([
   { path: '#/orders', name: 'orders', title: '订单', capability: 'orders:read' },
   { path: '#/codes', name: 'codes', title: '激活码', capability: 'codes:read' },
   { path: '#/service', name: 'service', title: '服务/续费', capability: 'service:read' },
+  { path: '#/firmware', name: 'firmware', title: '固件 / OTA', capability: 'firmware:read' },
+  { path: '#/content', name: 'content', title: '内容中心', capability: 'content:read' },
+  { path: '#/tickets', name: 'tickets', title: '工单', capability: 'tickets:read' },
   { path: '#/alerts', name: 'alerts', title: '告警', capability: 'alerts:read' },
   { path: '#/audit', name: 'audit', title: '审计', capability: 'audit:read' },
   { path: '#/operators', name: 'operators', title: '操作员', capability: 'operators:read' },
@@ -53,6 +57,9 @@ const NAV_GROUPS = Object.freeze([
       { path: '#/orders', label: '订单', icon: 'order', capability: 'orders:read', names: ['orders'] },
       { path: '#/codes', label: '激活码', icon: 'code', capability: 'codes:read', names: ['codes'] },
       { path: '#/service', label: '服务/续费', icon: 'service', capability: 'service:read', names: ['service'] },
+      { path: '#/firmware', label: '固件/OTA', icon: 'chip', capability: 'firmware:read', names: ['firmware'] },
+      { path: '#/content', label: '内容中心', icon: 'layers', capability: 'content:read', names: ['content'] },
+      { path: '#/tickets', label: '工单', icon: 'message', capability: 'tickets:read', names: ['tickets'] },
     ],
   },
   {
@@ -86,7 +93,16 @@ const CAPABILITIES = {
     'service:read',
     'alerts:read',
     'alerts:ack',
+    'alerts:refresh',
     'audit:read',
+    'firmware:read',
+    'firmware:write',
+    'ota:read',
+    'ota:write',
+    'content:read',
+    'content:write',
+    'tickets:read',
+    'tickets:write',
   ],
   support: [
     'dashboard:read',
@@ -98,10 +114,42 @@ const CAPABILITIES = {
     'service:read',
     'alerts:read',
     'alerts:ack',
+    'alerts:refresh',
     'audit:read',
+    'firmware:read',
+    'ota:read',
+    'content:read',
+    'tickets:read',
+    'tickets:write',
   ],
-  tech: ['dashboard:read', 'devices:read', 'devices:action', 'alerts:read', 'alerts:ack', 'audit:read'],
-  viewer: ['dashboard:read', 'devices:read', 'families:read', 'orders:read', 'service:read', 'alerts:read', 'audit:read'],
+  tech: [
+    'dashboard:read',
+    'devices:read',
+    'devices:action',
+    'alerts:read',
+    'alerts:ack',
+    'alerts:refresh',
+    'audit:read',
+    'firmware:read',
+    'firmware:write',
+    'ota:read',
+    'ota:write',
+    'content:read',
+    'tickets:read',
+  ],
+  viewer: [
+    'dashboard:read',
+    'devices:read',
+    'families:read',
+    'orders:read',
+    'service:read',
+    'alerts:read',
+    'audit:read',
+    'firmware:read',
+    'ota:read',
+    'content:read',
+    'tickets:read',
+  ],
 };
 
 /** 契约 §3.3：各角色可下发的设备动作；* = 全部支持动作。 */
@@ -208,6 +256,17 @@ const app = {
     void renderCurrentRoute();
   },
 
+  /** 重新拉取当前账号 profile（2FA 状态/角色变更后同步顶栏与权限），返回 profile。 */
+  async refreshProfile() {
+    const me = await api.me();
+    const profile = me && me.profile ? me.profile : null;
+    if (!profile) throw new Error('刷新账号信息失败');
+    if (me && me.csrf) setCsrf(me.csrf);
+    this.session = { profile };
+    this.profile = profile;
+    return profile;
+  },
+
   /** 登录（登录页调用）：成功后保存 profile/CSRF 并进入目标页面。 */
   async login(payload) {
     const result = await api.login(payload);
@@ -305,6 +364,7 @@ function renderShell() {
           <div class="user-avatar">${esc(initial)}</div>
           <div class="user-meta"><b>${esc(profile.display_name || profile.username || '管理员')}</b><span>${esc(roleLabel)}</span></div>
         </div>
+        <button class="icon-btn" type="button" data-act="security" title="安全设置（两步验证）" aria-label="安全设置">${icon('security', 18)}</button>
         <button class="icon-btn" type="button" data-act="logout" title="退出登录" aria-label="退出登录">${icon('logout', 18)}</button>
       </header>
       <main class="content">
@@ -316,6 +376,7 @@ function renderShell() {
   app.mountEl = root.querySelector('#page');
   bindActs(root, {
     'toggle-sidebar': () => setBodySidebar(!document.body.classList.contains('sidebar-open')),
+    security: () => openSecurityDrawer(app),
     logout: () => handleLogoutClick(),
   });
   root.querySelectorAll('[data-nav]').forEach((link) => {

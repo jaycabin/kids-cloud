@@ -16,7 +16,7 @@ const listQuerySchema = z.object({
 });
 
 export function registerAlertRoutes(app, deps) {
-  const { db, auth, audit } = deps;
+  const { db, auth, audit, logger } = deps;
   const { requireAdmin, requireCsrf } = auth;
 
   app.get('/api/admin/alerts', { preHandler: [requireAdmin] }, async (request, reply) => {
@@ -46,6 +46,88 @@ export function registerAlertRoutes(app, deps) {
       [...values, pageSize, offset],
     );
     return reply.send({ ok: true, items: rows, total: totalResult.rows[0].total, page, page_size: pageSize });
+  });
+
+  // 告警自动生成（docs/15 §2.5）：service_expiring(30天)/service_expired/offline(>24h) 幂等插入
+  app.post('/api/admin/alerts/refresh', { preHandler: [requireAdmin, requireCsrf] }, async (request, reply) => {
+    if (!can(request.admin.role, 'alerts:refresh')) throw new AppError(403, 'forbidden');
+
+    const result = await db.withTransaction(async (tx) => {
+      let created = 0;
+      let skipped = 0;
+
+      async function insertIfAbsent(type, level, { deviceId = null, familyId = null, payload = null } = {}) {
+        const existing = await tx.query(
+          `SELECT 1 FROM alerts
+            WHERE type = $1 AND status = 'open'
+              AND device_id IS NOT DISTINCT FROM $2
+              AND family_id IS NOT DISTINCT FROM $3
+            LIMIT 1`,
+          [type, deviceId, familyId],
+        );
+        if (existing.rows.length > 0) {
+          skipped += 1;
+          return;
+        }
+        await tx.query(
+          `INSERT INTO alerts (type, level, device_id, family_id, payload, status)
+           VALUES ($1, $2, $3, $4, $5::jsonb, 'open')`,
+          [type, level, deviceId, familyId, payload === null ? null : JSON.stringify(payload)],
+        );
+        created += 1;
+      }
+
+      // 1) 30 天内到期（不含已过期）
+      const expiring = await tx.query(
+        `SELECT family_id,
+                GREATEST(0, CEIL(EXTRACT(EPOCH FROM (service_expires_at - now())) / 86400))::int AS days_left
+           FROM families_service
+          WHERE status = 'active' AND service_expires_at > now() AND service_expires_at <= now() + interval '30 days'`,
+      );
+      for (const row of expiring.rows) {
+        await insertIfAbsent('service_expiring', 'warning', {
+          familyId: row.family_id,
+          payload: { family_id: row.family_id, days_left: row.days_left },
+        });
+      }
+
+      // 2) 已过期
+      const expired = await tx.query('SELECT family_id FROM families_service WHERE service_expires_at <= now()');
+      for (const row of expired.rows) {
+        await insertIfAbsent('service_expired', 'critical', {
+          familyId: row.family_id,
+          payload: { family_id: row.family_id },
+        });
+      }
+
+      // 3) 离线：last_seen 超 24h（无 last_seen 的不生成）
+      const offline = await tx.query(
+        `SELECT m.device_id, m.last_seen_at
+           FROM devices_admin_meta m
+          WHERE m.last_seen_at IS NOT NULL AND m.last_seen_at < now() - interval '24 hours'`,
+      );
+      for (const row of offline.rows) {
+        await insertIfAbsent('offline', 'warning', {
+          deviceId: row.device_id,
+          payload: { device_id: row.device_id, last_seen_at: row.last_seen_at },
+        });
+      }
+
+      const auditId = await audit.write(
+        {
+          ...actor(request),
+          action: 'alert.refresh',
+          targetType: 'system',
+          targetId: 'alerts',
+          detail: { created, skipped },
+        },
+        tx,
+      );
+      return { created, skipped, auditId };
+    });
+
+    logger.info({ event: 'alerts.refresh', created: result.created, skipped: result.skipped }, 'alerts refreshed');
+    return reply.send({ ok: true, created: result.created, skipped: result.skipped, audit_id: result.auditId });
   });
 
   app.post('/api/admin/alerts/:id/ack', { preHandler: [requireAdmin, requireCsrf] }, async (request, reply) => {

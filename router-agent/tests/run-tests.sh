@@ -138,7 +138,7 @@ config agent 'main'
 	option quiz_unlock_minutes '15'
 	option max_unlock_minutes '240'
 	option quiz_whitelist '203.0.113.0/24 2001:db8::/32'
-	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend net.block net.allow net.whitelist.set'
+	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set'
 	option result_qos '1'
 	# 本地答题页（M4b）：默认关闭；测试里按需 enable_portal 打开
 	option quiz_portal_enabled '0'
@@ -362,6 +362,9 @@ json_has() { # payload pattern label
 # shellcheck source=tests/portal-tests.sh
 . "$ROOT/tests/portal-tests.sh"
 # 工具链（.ipk 生命周期模拟 / 题库导入）
+# shellcheck source=tests/feature-tests.sh
+. "$ROOT/tests/feature-tests.sh"
+
 # shellcheck source=tests/tool-tests.sh
 . "$ROOT/tests/tool-tests.sh"
 
@@ -399,6 +402,8 @@ test_shell_syntax() {
 	# bash 测试库（portal-tests.sh 使用 bash 的 here-string，不做 POSIX 校验）
 	bash -n "$ROOT/tests/portal-tests.sh" 2>"$T/syntax.err" ||
 		tfail "bash -n failed: tests/portal-tests.sh $(cat "$T/syntax.err")"
+	bash -n "$ROOT/tests/feature-tests.sh" 2>"$T/syntax.err" ||
+		tfail "bash -n failed: tests/feature-tests.sh $(cat "$T/syntax.err")"
 	bash -n "$ROOT/tests/tool-tests.sh" 2>"$T/syntax.err" ||
 		tfail "bash -n failed: tests/tool-tests.sh $(cat "$T/syntax.err")"
 	# 关键可执行位（OpenWrt 下 actions/agent/CGI/uci-defaults 直接执行）
@@ -1387,6 +1392,13 @@ run_test test_quiz_random_source_failure
 run_test test_quiz_portal_bind_config
 
 # 工具链：.ipk 生命周期模拟 + 题库导入
+# T39 集成分支功能：年级同步 / 本地 API / 题库 / 镜像构建
+run_test test_grade_action_and_validate
+run_test test_grade_bank_selection
+run_test test_local_api_pair_auth_and_limits
+run_test test_local_api_command_and_grade
+run_test test_image_build_static
+run_test test_feature_packaging_files
 run_test test_tools_simulate_install
 run_test test_quiz_bank_import_tool
 run_test test_quiz_bank_import_atomic_write

@@ -74,6 +74,7 @@ console.log('== admin-api 交付物 ==');
 for (const relative of [
   'package.json',
   'sql/001_admin.sql',
+  'sql/002_v15.sql',
   'scripts/seed.mjs',
   'src/app.js',
   'src/index.js',
@@ -117,6 +118,15 @@ for (const table of ['admins', 'orders', 'activation_codes', 'families_service',
   check(`SQL 包含表 ${table}`, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`).test(sql));
 }
 check('SQL 幂等（CREATE INDEX IF NOT EXISTS）', /CREATE INDEX IF NOT EXISTS/.test(sql));
+
+const v15sqlPath = ADMIN_API + '/sql/002_v15.sql';
+check('存在 V1.5 SQL 002_v15.sql', existsSync(v15sqlPath));
+const v15sql = existsSync(v15sqlPath) ? read(v15sqlPath) : '';
+for (const table of ['firmware', 'ota_jobs', 'content_banks', 'tickets', 'ticket_replies']) {
+  check(`SQL 包含 V1.5 表 ${table}`, new RegExp(`CREATE TABLE IF NOT EXISTS ${table}\\b`).test(v15sql));
+}
+check('V1.5 admins.totp_enabled ALTER ADD COLUMN IF NOT EXISTS', /ALTER TABLE admins ADD COLUMN IF NOT EXISTS totp_enabled/.test(v15sql));
+check('V1.5 SQL 幂等（CREATE INDEX IF NOT EXISTS）', /CREATE INDEX IF NOT EXISTS/.test(v15sql));
 check('admins.role CHECK 五角色', /role\s+text NOT NULL CHECK \(role IN \('superadmin','operator','support','tech','viewer'\)\)/.test(sql));
 check('activation_codes CHECK 16位 [A-Z2-9]', /\^\[A-Z2-9\]\{16\}\$/.test(sql));
 check('admin_audit 索引存在', /admin_audit_ts_idx/.test(sql) && /admin_audit_action_idx/.test(sql));
@@ -162,6 +172,28 @@ const EXPECTED_ROUTES = [
   ['PATCH', '/api/admin/operators/:id'],
   ['GET', '/api/admin/health'],
   ['GET', '/healthz'],
+  // V1.5（docs/15 §2）
+  ['GET', '/api/admin/firmware'],
+  ['POST', '/api/admin/firmware'],
+  ['PATCH', '/api/admin/firmware/:id'],
+  ['GET', '/api/admin/ota-jobs'],
+  ['POST', '/api/admin/ota-jobs'],
+  ['GET', '/api/admin/ota-jobs/:id'],
+  ['POST', '/api/admin/ota-jobs/:id/cancel'],
+  ['GET', '/api/admin/content'],
+  ['GET', '/api/admin/content/:id'],
+  ['POST', '/api/admin/content'],
+  ['PATCH', '/api/admin/content/:id'],
+  ['GET', '/api/admin/tickets'],
+  ['POST', '/api/admin/tickets'],
+  ['GET', '/api/admin/tickets/:id'],
+  ['POST', '/api/admin/tickets/:id/replies'],
+  ['PATCH', '/api/admin/tickets/:id'],
+  ['POST', '/api/admin/auth/2fa/setup'],
+  ['POST', '/api/admin/auth/2fa/enable'],
+  ['POST', '/api/admin/auth/2fa/disable'],
+  ['POST', '/api/admin/internal/heartbeat'],
+  ['POST', '/api/admin/alerts/refresh'],
 ];
 for (const [method, routePath] of EXPECTED_ROUTES) {
   check(`路由 ${method} ${routePath}`, registered.has(`${method} ${routePath}`));
@@ -188,6 +220,18 @@ if (!webExists) {
   }
   for (const copy of ['仪表盘', '设备', '家庭', '订单', '激活码', '服务', '续费', '告警', '审计', '操作员']) {
     check(`关键文案“${copy}”`, webSource.includes(copy));
+  }
+
+  // V1.5 页面（docs/15 §3）：前端并行交付；交付后自动转为硬断言
+  const v15PageRoutes = ['#/firmware', '#/content', '#/tickets'];
+  const webHasV15Pages = v15PageRoutes.some((pageRoute) => webRoutes.has(pageRoute));
+  if (webHasV15Pages) {
+    for (const pageRoute of v15PageRoutes) check(`V1.5 页面路由 ${pageRoute}`, webRoutes.has(pageRoute));
+    for (const copy of ['固件', 'OTA', '内容中心', '工单', '两步验证', '2FA']) {
+      check(`V1.5 关键文案“${copy}”`, webSource.includes(copy));
+    }
+  } else {
+    skip('V1.5 页面路由（#/firmware/#/content/#/tickets）', 'admin-web V1.5 页面尚未交付（前端并行 Agent）');
   }
 
   // 前端实际消费的 API 路径必须全部在后端注册

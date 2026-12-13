@@ -16,7 +16,8 @@ export function registerDashboardRoutes(app, deps) {
     const statsResult = await db.query(
       `SELECT
          (SELECT count(*)::int FROM devices) AS devices_total,
-         (SELECT count(*)::int FROM devices_admin_meta WHERE online = true) AS devices_online,
+         (SELECT count(*)::int FROM devices_admin_meta
+            WHERE online = true AND last_seen_at >= now() - interval '5 minutes') AS devices_online,
          (SELECT count(*)::int FROM parents) AS families_total,
          (SELECT count(*)::int FROM devices WHERE owner_user IS NULL) AS devices_unactivated,
          (SELECT count(*)::int FROM families_service
@@ -24,7 +25,9 @@ export function registerDashboardRoutes(app, deps) {
               AND service_expires_at <= now() + interval '30 days') AS services_expiring_30d,
          (SELECT count(*)::int FROM alerts WHERE status = 'open') AS open_alerts,
          (SELECT count(*)::int FROM orders WHERE status = 'pending') AS orders_pending,
-         (SELECT count(*)::int FROM renewals WHERE paid_at >= date_trunc('month', now())) AS renewals_this_month`,
+         (SELECT count(*)::int FROM renewals WHERE paid_at >= date_trunc('month', now())) AS renewals_this_month,
+         (SELECT count(*)::int FROM ota_jobs WHERE status = 'queued') AS ota_jobs_queued,
+         (SELECT count(*)::int FROM tickets WHERE status IN ('open','processing','waiting')) AS open_tickets`,
     );
     const stats = statsResult.rows[0];
 

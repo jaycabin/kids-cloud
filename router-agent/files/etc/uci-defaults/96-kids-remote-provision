@@ -1,0 +1,99 @@
+#!/bin/sh
+# =============================================================================
+# kids-remote · 首启补齐：device_id / 题库门禁模式 / 本地 API 配对密钥
+#
+# 在「首次启动 / sysupgrade 后」执行一次（uci-defaults 语义）。
+# bank-mode 由镜像构建脚本写入：
+#   production = 镜像内已带分年级题库（banks/，600），允许年级库模式的 P1-1 门禁；
+#   demo/缺失 = 只有示例题库：quiz_bank_customized=0 且 quiz_allow_default_bank=0
+#               （安全默认：portal 返回 503 bank_not_customized，必须由管理员导入自建题库）。
+# 配对密钥（本地 APP API，T39）：pair_key 为空时生成 16 字节随机 hex 写入 UCI
+#   （生产镜像应由工装/标签/二维码下发，避免每台设备不同且家长拿不到）；
+#   同时写 /etc/kids-remote/pair_key（0600）便于产线读码工装；Wi-Fi 密码回退默认关闭。
+#
+# KIDS_SIM_ROOT：仅供离线生命周期模拟重定向路径；生产为空、行为不变。
+# =============================================================================
+[ -n "$IPKG_INSTROOT" ] && exit 0
+
+_R="${KIDS_SIM_ROOT:-}"
+umask 077
+mkdir -p "${_R}/etc/kids-remote" 2>/dev/null
+chmod 700 "${_R}/etc/kids-remote" 2>/dev/null
+
+if [ -z "$_R" ]; then
+	uci -q get kids-remote.main >/dev/null 2>&1 || exit 0
+fi
+
+# --- device_id：仅空/占位值时按 MAC 生成 --------------------------------------
+DEVICE_ID=$(uci -q get kids-remote.main.device_id 2>/dev/null)
+if [ -z "$DEVICE_ID" ] || [ "$DEVICE_ID" = "KIDS-TEST01" ]; then
+	MAC=''
+	for IF in br-lan eth0 eth1 lan; do
+		if [ -r "/sys/class/net/$IF/address" ]; then
+			MAC=$(cat "/sys/class/net/$IF/address" 2>/dev/null)
+			[ -n "$MAC" ] && break
+		fi
+	done
+	if [ -z "$MAC" ]; then
+		IF=$(ls /sys/class/net 2>/dev/null | grep -v '^lo$' | head -n1)
+		[ -n "$IF" ] && MAC=$(cat "/sys/class/net/$IF/address" 2>/dev/null)
+	fi
+	HEX=$(printf '%s' "$MAC" | tr -d ':' | tr 'A-F' 'a-f')
+	if [ -n "$HEX" ]; then
+		DEVICE_ID="ow-$HEX"
+	else
+		DEVICE_ID="ow-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+	fi
+	if [ -z "$_R" ]; then
+		uci set "kids-remote.main.device_id=$DEVICE_ID"
+		uci set "kids-remote.main.clientid=dev:$DEVICE_ID"
+		uci set "kids-remote.main.username=dev:$DEVICE_ID"
+	fi
+fi
+
+# --- 题库门禁模式：只有显式 production 且 banks/ 非空才放行年级库 ------------
+BANK_MODE=$(cat "${_R}/etc/kids-remote/bank-mode" 2>/dev/null)
+BANKS_PRESENT=0
+if ls "${_R}/etc/kids-remote/banks/"questions.*.json >/dev/null 2>&1; then
+	BANKS_PRESENT=1
+fi
+if [ "$BANK_MODE" = 'production' ] && [ "$BANKS_PRESENT" = 1 ]; then
+	[ -z "$_R" ] && {
+		uci set kids-remote.main.quiz_bank_customized=1
+		uci set kids-remote.main.quiz_allow_default_bank=0
+	}
+else
+	# 安全默认：未带自建/年级题库时仍拒绝默认题库（不自动开启 demo 允许）
+	[ -z "$_R" ] && {
+		uci set kids-remote.main.quiz_bank_customized=0
+		uci set kids-remote.main.quiz_allow_default_bank=0
+	}
+fi
+
+# --- 本地 APP API 配对密钥（pair_key）：为空则随机生成 16 hex ----------------
+PAIR_KEY_FILE="${_R}/etc/kids-remote/pair_key"
+PAIR_KEY=$(uci -q get kids-remote.main.pair_key 2>/dev/null)
+if [ -z "$PAIR_KEY" ]; then
+	PAIR_KEY=$(head -c 16 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+	if [ -n "$PAIR_KEY" ]; then
+		[ -z "$_R" ] && uci set "kids-remote.main.pair_key=$PAIR_KEY"
+	fi
+fi
+if [ -n "$PAIR_KEY" ]; then
+	printf '%s\n' "$PAIR_KEY" >"$PAIR_KEY_FILE" 2>/dev/null
+	chmod 600 "$PAIR_KEY_FILE" 2>/dev/null
+fi
+
+# --- 配对 token（APP 用 pair_key 配对后由 API 返回/创建；这里预生成便于升级保留） --
+TOKEN_FILE="${_R}/etc/kids-remote/pair.token"
+if [ ! -s "$TOKEN_FILE" ]; then
+	TOK=$(head -c 16 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n')
+	[ -n "$TOK" ] || TOK=$(openssl rand -hex 16 2>/dev/null)
+	if [ -n "$TOK" ]; then
+		printf '%s\n' "$TOK" >"$TOKEN_FILE"
+		chmod 600 "$TOKEN_FILE" 2>/dev/null
+	fi
+fi
+
+[ -z "$_R" ] && uci commit kids-remote
+exit 0

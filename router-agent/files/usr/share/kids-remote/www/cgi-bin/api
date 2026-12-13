@@ -1,0 +1,3 @@
+#!/bin/sh
+# uhttpd CGI 入口：只做固定路径 exec，不接受参数。
+exec /usr/share/kids-remote/cgi-bin/api

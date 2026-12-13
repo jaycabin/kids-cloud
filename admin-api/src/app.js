@@ -19,7 +19,12 @@ import { registerAlertRoutes } from './routes/alerts.js';
 import { registerAuditRoutes } from './routes/audit.js';
 import { registerAuthRoutes } from './routes/auth.js';
 import { registerDashboardRoutes } from './routes/dashboard.js';
+import { registerContentRoutes } from './routes/content.js';
 import { registerDeviceRoutes } from './routes/devices.js';
+import { registerFirmwareRoutes } from './routes/firmware.js';
+import { registerHeartbeatRoutes } from './routes/heartbeat.js';
+import { registerOtaJobRoutes } from './routes/ota-jobs.js';
+import { registerTicketRoutes } from './routes/tickets.js';
 import { registerFamilyRoutes } from './routes/families.js';
 import { registerHealthRoutes } from './routes/health.js';
 import { registerOperatorRoutes } from './routes/operators.js';
@@ -142,6 +147,12 @@ export async function buildApp({ config, db, commandPublisher, logger } = {}) {
   registerAlertRoutes(app, deps);
   registerAuditRoutes(app, deps);
   registerOperatorRoutes(app, deps);
+  // V1.5（docs/15）
+  registerFirmwareRoutes(app, deps);
+  registerOtaJobRoutes(app, deps);
+  registerContentRoutes(app, deps);
+  registerTicketRoutes(app, deps);
+  registerHeartbeatRoutes(app, deps);
 
   app.setNotFoundHandler((request, reply) => {
     if (request.url.startsWith('/api/')) {

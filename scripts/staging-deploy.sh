@@ -331,7 +331,7 @@ log "容器已提交启动"
 # [3] 等 healthy
 # =============================================================================
 log "[3/6] 等待服务 healthy（超时 ${WAIT_TIMEOUT}s）..."
-SERVICES=(postgres emqx bind-api nginx)
+SERVICES=(postgres emqx bind-api admin nginx)
 wait_healthy() {
   local start elapsed cid status all_ok svc
   start="$(date +%s)"
@@ -364,7 +364,7 @@ wait_healthy() {
 printf '等待中'
 wait_healthy || die "服务未在 ${WAIT_TIMEOUT}s 内全部 healthy" 3
 printf '\n'
-log "4 个服务均 healthy：$(run_compose ps --format '{{.Service}}={{.State}}' 2>/dev/null | tr '\n' ' ')"
+log "${#SERVICES[@]} 个服务均 healthy：$(run_compose ps --format '{{.Service}}={{.State}}' 2>/dev/null | tr '\n' ' ')"
 
 # =============================================================================
 # [4] 可选种子数据

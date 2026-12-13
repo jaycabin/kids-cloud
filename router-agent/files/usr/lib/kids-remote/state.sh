@@ -103,6 +103,11 @@ state_init() {
 	ensure_state_dir
 	if [ ! -s "$KIDS_STATE_FILE" ]; then
 		state_defaults
+		# 首次启动按 UCI quiz_enabled 初始化：镜像出厂 quiz_enabled=1，开机即进入答题受限态，
+		# 不必等云端先下发 quiz.enable。
+		case "${QUIZ_ENABLED:-0}" in
+			1) S_QUIZ_ENABLED=1 ;;
+		esac
 		state_write || return 1
 	fi
 	state_load
