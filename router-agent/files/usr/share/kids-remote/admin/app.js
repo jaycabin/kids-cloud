@@ -5,6 +5,7 @@
   const TOKEN_KEY = 'ow-admin-token'
   let token = sessionStorage.getItem(TOKEN_KEY) || ''
   let stateTimer = null
+  let logSource = 'kids'
 
   const GRADE = {
     g1: '小学一年级', g2: '小学二年级', g3: '小学三年级', g4: '小学四年级', g5: '小学五年级', g6: '小学六年级',
@@ -77,15 +78,21 @@
   }
 
   async function loadOverview() {
-    const [sys, st, net] = await Promise.all([api('sys.info'), api('status'), api('net.status')])
+    const [sys, st, net, disk, cloud] = await Promise.all([
+      api('sys.info'), api('status'), api('net.status'), api('sys.storage'), api('cloud.status')
+    ])
     const memPct = sys.mem_total_mb ? Math.round((sys.mem_used_mb / sys.mem_total_mb) * 100) : 0
+    const diskUsed = disk.total_kb ? Math.round((disk.used_kb / disk.total_kb) * 100) : 0
+    const cloudText = cloud.connected ? '已连接' : (cloud.host ? '未连接' : '未配置')
     $('overview-cards').innerHTML = [
       card('设备', sys.model || 'OpenWrt', sys.kernel),
       card('固件', sys.fw || '-', 'kids-remote'),
       card('运行时长', fmtUptime(sys.uptime), '负载 ' + (sys.load || '-')),
       card('内存', memPct + '%', sys.mem_used_mb + ' / ' + sys.mem_total_mb + ' MB'),
+      card('存储', diskUsed + '%', Math.round(disk.free_kb / 1024) + ' MB 可用'),
       card('LAN', net.lan_ip || '-', 'WAN ' + (net.wan_ip || '未连接')),
-      card('在线设备', String(net.clients || 0), 'DHCP 租约')
+      card('在线设备', String(net.clients || 0), 'DHCP 租约'),
+      card('云端', cloudText, cloud.host || '未配置中继')
     ].join('')
     $('side-device').textContent = st.device_id || '路由器'
     renderState(st.state)
@@ -116,12 +123,17 @@
 
   /* ---------- 网络 ---------- */
   async function loadNetwork() {
-    const [net, cl] = await Promise.all([api('net.status'), api('clients')])
+    const [net, cl, ifaces] = await Promise.all([api('net.status'), api('clients'), api('net.interfaces')])
     $('net-cards').innerHTML = [
       card('LAN 地址', net.lan_ip || '-'),
       card('WAN 地址', net.wan_ip || '未连接'),
       card('在线设备', String(net.clients || 0))
     ].join('')
+    $('iface-body').innerHTML = ifaces.interfaces.map((i) =>
+      '<tr><td>' + esc(i.name.toUpperCase()) + '</td><td>' + esc(i.proto || '-') + '</td><td class="mono">' +
+      esc(i.ip || '-') + '</td><td><span class="badge ' + (i.up ? 'ok' : 'warn') + '">' +
+      (i.up ? '已连接' : '未连接') + '</span></td></tr>'
+    ).join('')
     const body = $('clients-body')
     if (!cl.clients.length) {
       body.innerHTML = '<tr><td colspan="3" class="muted">暂无设备</td></tr>'
@@ -134,9 +146,10 @@
 
   /* ---------- Wi-Fi ---------- */
   async function loadWifi() {
-    const w = await api('wifi.get')
+    const [w, wc] = await Promise.all([api('wifi.get'), api('wifi.clients')])
     if (!w.present) {
       $('wifi-note').textContent = '当前设备没有无线网卡（虚拟机/软路由），无法在这里修改无线设置。'
+      $('wifi-clients').textContent = ''
       $('wifi-form').querySelectorAll('input,button').forEach((el) => { el.disabled = true })
       return
     }
@@ -144,17 +157,27 @@
     $('wifi-key').value = ''
     $('wifi-disabled').checked = !!w.disabled
     $('wifi-note').textContent = '密码' + (w.key_set ? '已设置，留空保持不变。' : '未设置。')
+    $('wifi-clients').textContent = '当前无线客户端：' + wc.count + ' 台'
   }
 
   /* ---------- 答题 ---------- */
   async function loadQuiz() {
-    const q = await api('quiz.get')
+    const [q, banks] = await Promise.all([api('quiz.get'), api('quiz.banks')])
     $('quiz-enabled').checked = Number(q.enabled) === 1
     $('quiz-minutes').value = q.unlock_minutes
     $('quiz-round').value = q.per_round
     $('quiz-required').value = q.required
     $('quiz-grade').value = q.default_grade || 'g5'
     renderState(q.state)
+    const body = $('bank-body')
+    if (!banks.banks.length) {
+      body.innerHTML = '<tr><td colspan="3" class="muted">未安装分年级题库，使用全局题库</td></tr>'
+    } else {
+      body.innerHTML = banks.banks.map((b) =>
+        '<tr><td>' + esc(GRADE[b.grade] || b.grade) + '</td><td>' + b.questions +
+        '</td><td>' + Math.round(b.bytes / 1024) + ' KB</td></tr>'
+      ).join('')
+    }
   }
 
   /* ---------- 年级 ---------- */
@@ -172,18 +195,19 @@
 
   /* ---------- 云端 ---------- */
   async function loadCloud() {
-    const c = await api('cloud.get')
+    const [c, live] = await Promise.all([api('cloud.get'), api('cloud.status')])
     $('cloud-host').value = c.host || ''
     $('cloud-port').value = c.port || 8883
     $('cloud-device').value = c.device_id || ''
     $('cloud-secret').value = ''
-    $('cloud-note').textContent = c.secret_set ? '密钥已设置，留空保持不变。' : '尚未下发密钥。'
+    $('cloud-note').textContent = (live.connected ? '中继已连接。' : (live.host ? '中继未连接。' : '尚未配置中继。')) +
+      (c.secret_set ? ' 密钥已设置，留空保持不变。' : ' 尚未下发密钥。')
   }
 
   /* ---------- 日志 ---------- */
   async function loadLogs() {
-    const l = await api('log.tail')
-    $('log-box').textContent = l.lines.length ? l.lines.join('\n') : '暂无日志'
+    const l = logSource === 'system' ? await api('logs.system') : await api('log.tail')
+    $('log-box').textContent = l.log ? l.log : '暂无日志'
     $('log-box').scrollTop = $('log-box').scrollHeight
   }
 
@@ -214,6 +238,14 @@
     btn.addEventListener('click', () => {
       const name = btn.dataset.refresh
       if (loaders[name]) loaders[name]().catch((e) => toast('刷新失败：' + e.message, true))
+    })
+  })
+
+  document.querySelectorAll('.log-tab').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      logSource = btn.dataset.log
+      document.querySelectorAll('.log-tab').forEach((b) => b.classList.toggle('active', b === btn))
+      loadLogs().catch((e) => toast('加载失败：' + e.message, true))
     })
   })
 

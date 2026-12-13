@@ -59,6 +59,13 @@
         <h2>网络</h2>
         <div class="cards" id="net-cards"></div>
         <div class="panel">
+          <div class="panel-head"><h3>接口</h3></div>
+          <table class="table">
+            <thead><tr><th>接口</th><th>协议</th><th>地址</th><th>状态</th></tr></thead>
+            <tbody id="iface-body"><tr><td colspan="4" class="muted">加载中…</td></tr></tbody>
+          </table>
+        </div>
+        <div class="panel">
           <div class="panel-head"><h3>在线设备</h3><button class="btn ghost small" data-refresh="network">刷新</button></div>
           <table class="table">
             <thead><tr><th>主机名</th><th>IP</th><th>MAC</th></tr></thead>
@@ -74,6 +81,7 @@
           <label>密码（留空不修改）<input id="wifi-key" type="password" placeholder="至少 8 位"></label>
           <label class="row"><span>关闭无线</span><input id="wifi-disabled" type="checkbox"></label>
           <p class="muted small" id="wifi-note"></p>
+          <p class="muted small" id="wifi-clients"></p>
           <button class="btn primary" type="submit">保存 Wi-Fi 设置</button>
         </form>
       </section>
@@ -99,6 +107,13 @@
           </div>
           <button class="btn primary" type="submit">保存答题设置</button>
         </form>
+        <div class="panel">
+          <div class="panel-head"><h3>题库</h3></div>
+          <table class="table">
+            <thead><tr><th>年级</th><th>题数</th><th>大小</th></tr></thead>
+            <tbody id="bank-body"><tr><td colspan="3" class="muted">加载中…</td></tr></tbody>
+          </table>
+        </div>
       </section>
 
       <section id="tab-grades" class="tab">
@@ -142,7 +157,14 @@
       <section id="tab-logs" class="tab">
         <h2>日志</h2>
         <div class="panel">
-          <div class="panel-head"><h3>kids-remote</h3><button class="btn ghost small" data-refresh="logs">刷新</button></div>
+          <div class="panel-head">
+            <h3>运行日志</h3>
+            <div>
+              <button class="btn ghost small log-tab active" data-log="kids" type="button">应用</button>
+              <button class="btn ghost small log-tab" data-log="system" type="button">系统</button>
+              <button class="btn ghost small" data-refresh="logs" type="button">刷新</button>
+            </div>
+          </div>
           <pre id="log-box" class="log">加载中…</pre>
         </div>
       </section>

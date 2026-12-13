@@ -229,6 +229,66 @@ case "$op" in
 		_ss=0; [ -n "$_sec" ] && _ss=1
 		ok_json ",\"host\":\"$(esc "$(uci -q get kids-remote.main.mqtt_host)")\",\"port\":$(uci -q get kids-remote.main.mqtt_port || echo 8883),\"device_id\":\"$(esc "$(uci -q get kids-remote.main.device_id)")\",\"secret_set\":$( [ "$_ss" = 1 ] && echo true || echo false )"
 		;;
+	sys.storage)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_df=$(df -k / 2>/dev/null | awk 'NR==2{printf "%d %d %d", $2, $3, $4}')
+		set -- $_df
+		ok_json ",\"total_kb\":${1:-0},\"used_kb\":${2:-0},\"free_kb\":${3:-0}"
+		;;
+	net.interfaces)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_lan_ip=$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{print $2; exit}')
+		_wan_ip=$(ip -4 addr show eth1 2>/dev/null | awk '/inet /{print $2; exit}')
+		_lan_proto=$(uci -q get network.lan.proto)
+		_wan_proto=$(uci -q get network.wan.proto)
+		_lan_up=false; [ -n "$_lan_ip" ] && _lan_up=true
+		_wan_up=false; [ -n "$_wan_ip" ] && _wan_up=true
+		ok_json ",\"interfaces\":[{\"name\":\"lan\",\"proto\":\"$(esc "$_lan_proto")\",\"ip\":\"$(esc "$_lan_ip")\",\"up\":$_lan_up},{\"name\":\"wan\",\"proto\":\"$(esc "$_wan_proto")\",\"ip\":\"$(esc "$_wan_ip")\",\"up\":$_wan_up}]"
+		;;
+	wifi.clients)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_cnt=0
+		if command -v iw >/dev/null 2>&1; then
+			for _if in $(iw dev 2>/dev/null | awk '/Interface/{print $2}'); do
+				_n=$(iw dev "$_if" station dump 2>/dev/null | grep -c '^Station')
+				_cnt=$((_cnt + _n))
+			done
+		fi
+		ok_json ",\"count\":$_cnt"
+		;;
+	quiz.banks)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_arr=''
+		for _f in /etc/kids-remote/banks/questions.*.json; do
+			[ -f "$_f" ] || continue
+			_g=${_f##*/questions.}
+			_g=${_g%.json}
+			_n=$(jsonfilter -i "$_f" -e '@.questions[*].id' 2>/dev/null | wc -l | tr -d ' ')
+			_sz=$(wc -c <"$_f" 2>/dev/null | tr -d ' ')
+			_item="{\"grade\":\"$(esc "$_g")\",\"questions\":${_n:-0},\"bytes\":${_sz:-0}}"
+			[ -n "$_arr" ] && _arr="$_arr,"
+			_arr="$_arr$_item"
+		done
+		ok_json ",\"banks\":[$_arr]"
+		;;
+	cloud.status)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_host=$(uci -q get kids-remote.main.mqtt_host)
+		_conn=false
+		if [ -n "$_host" ] && ps 2>/dev/null | grep -q '[m]osquitto_sub'; then
+			_conn=true
+		fi
+		ok_json ",\"host\":\"$(esc "$_host")\",\"connected\":$_conn,\"device_id\":\"$(esc "$(uci -q get kids-remote.main.device_id)")\""
+		;;
+	logs.system)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_n=100
+		case "$query" in *n=*) _n=${query#*n=}; _n=${_n%%&*} ;; esac
+		case "$_n" in '' | *[!0-9]*) _n=100 ;; esac
+		[ "$_n" -le 400 ] || _n=400
+		_syslog=$(logread 2>/dev/null | tail -n "$_n")
+		ok_json ",\"log\":\"$(esc_nl "$_syslog")\""
+		;;
 	log.tail)
 		[ "$method" = GET ] || err_json invalid_method 405
 		_n=80

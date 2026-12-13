@@ -189,6 +189,7 @@ form label.row input[type="checkbox"] { width: 20px; height: 20px; margin: 0; ac
 .btn.ghost { background: #fff; border-color: var(--line); color: var(--ink); }
 .btn.small { padding: 6px 12px; font-size: 13px; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.log-tab.active { border-color: var(--brand); color: var(--brand); background: var(--brand-soft); }
 
 .log {
   margin: 0;
