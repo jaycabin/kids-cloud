@@ -83,7 +83,7 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 
 | 套件 | 命令 | 覆盖 |
 |---|---|---|
-| 静态契约 | `npm run verify:static` | compose 拓扑/端口/网络、EMQX fail-closed、nginx、DDL 一致、变量/链接/密钥基线（100 项断言） |
+| 静态契约 | `npm run verify:static` | compose 拓扑/端口/网络、EMQX fail-closed、nginx、DDL 一致、变量/链接/密钥基线（101 项断言） |
 | 后端集成 | `npm run verify:backend` | bind-api 143 用例：PGlite 真 Postgres 执行 DDL + 认证/ACL/绑定/锁定/踢会话（~70s） |
 | 路由器插件 | `npm run verify:router` | OpenWrt 插件 90 个 bash 用例（答题页安全加固：默认题库门禁/断网权威/并发限速/HMAC/防重放/答案不下发） |
 | 路由器真 broker | `npm run verify:router-e2e` | aedes + mqtt 参数 shim，真实运行 agent.sh：上线/指令闭环/LWT/kill-9→重启恢复/P0 clientid 回归（36 断言；同进程自动重连未覆盖） |
@@ -158,6 +158,7 @@ npm run admin:dev      # 根目录执行：PGlite 内存库 + 自动建表 + see
 | [13 云端总控后台策划](docs/13-云端总控后台策划.md) | 卖成品/多客户统一管理：授权激活、订单、设备、OTA、内容、告警、工单、合规与 MVP |
 | [14 商家后台接口与页面契约](docs/14-商家后台接口与页面契约.md) | admin-api/admin-web 的认证/权限/表结构/API/页面路由契约（v1.0 冻结） |
 | [15 商家后台 V1.5 扩展契约](docs/15-商家后台V1.5扩展契约.md) | 固件/OTA、内容中心、工单、2FA、心跳/告警的增量表/API/页面契约 |
+| [16 完整产品实施计划](docs/16-完整产品实施计划.md) | 整机固件+认证答题+家长APP+商家后台的完整方案：架构/契约增量/排期/多Agent分工/验收 |
 | [10 交付与验收总结](docs/10-交付与验收总结.md) | M0–M6 里程碑对照、最终验证证据、待线上项、上线路径 |
 
 ## 安全提醒
