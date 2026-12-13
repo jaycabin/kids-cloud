@@ -12,7 +12,7 @@
  * 不使用内联事件处理器（CSP 友好）；会话不写入 localStorage/sessionStorage。
  */
 
-import { ApiError, api } from './api.js';
+import { ApiError, api } from './api.js?v=1.5.0';
 
 export { ApiError, api };
 
