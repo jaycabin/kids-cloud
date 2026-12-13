@@ -1,5 +1,7 @@
 # kids-cloud · 儿童上网管控云侧
 
+[![ci](https://github.com/jaycabin/kids-cloud/actions/workflows/ci.yml/badge.svg)](https://github.com/jaycabin/kids-cloud/actions/workflows/ci.yml)
+
 一台 2C2G 云服务器 + Docker Compose 即可跑起来的云侧底座：**家长 APP ⟷ EMQX(mqtt 子域, 8883/TLS) ⟷ OpenWrt 路由器插件**，配 **bind-api**（账号/绑定/MQTT 认证与 ACL）和 **postgres**。
 
 - 设计原则：公网只暴露 `80/443/8883`；postgres 与 bind-api 不对外；EMQX 认证/ACL 全部回调 bind-api，绑定关系是唯一事实源。

@@ -1,0 +1,130 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # 与本地一致的缓存位置（Actions cache 挂载后复用，避免每次重下 JDK/Kotlin/SDK）
+  KIDS_JVM_CACHE: ${{ github.workspace }}/.cache/kids-android-jvm
+  KIDS_APK_CACHE: ${{ github.workspace }}/.cache/kids-android-build
+
+jobs:
+  verify:
+    name: verify (8 suites + lifecycle/mock/load)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: |
+            bind-api/package-lock.json
+            tests/static/package-lock.json
+            tests/router-e2e/package-lock.json
+            tests/local-e2e/package-lock.json
+            tests/load/package-lock.json
+
+      - name: Install test dependencies
+        run: |
+          npm ci --prefix bind-api
+          npm ci --prefix tests/static
+          npm ci --prefix tests/router-e2e
+          npm ci --prefix tests/local-e2e
+          npm ci --prefix tests/load
+
+      - name: Cache portable JDK + Kotlin (android JVM tests)
+        uses: actions/cache@v4
+        with:
+          path: .cache/kids-android-jvm
+          key: kids-jvm-${{ runner.os }}-${{ hashFiles('tests/android/run-jvm-tests.sh', 'tests/android/jvm-runner/**') }}
+
+      - name: Verify all local suites
+        run: npm run verify
+
+      - name: Lifecycle / staging-mock / load drill
+        run: |
+          npm run verify:router-lifecycle
+          npm run verify:staging-mock
+          npm run verify:load
+
+  android:
+    name: android APK (debug/demo/release, no keystore in repo)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Cache Android SDK/Gradle tools
+        uses: actions/cache@v4
+        with:
+          path: .cache/kids-android-build
+          key: kids-apk-${{ runner.os }}-${{ hashFiles('android-app/app/build.gradle.kts', 'android-app/gradle/**', 'tests/android/build-apk.sh') }}
+
+      - name: Cache portable JDK
+        uses: actions/cache@v4
+        with:
+          path: .cache/kids-android-jvm
+          key: kids-jvm-${{ runner.os }}-${{ hashFiles('tests/android/run-jvm-tests.sh', 'tests/android/jvm-runner/**') }}
+
+      - name: Build debug / demo / release APKs
+        run: |
+          bash tests/android/build-apk.sh --variant debug
+          bash tests/android/build-apk.sh --variant demo
+          bash tests/android/build-apk.sh --variant release
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-apks
+          path: |
+            android-app/dist/app-debug.apk
+            android-app/dist/app-demo.apk
+            android-app/dist/app-release.apk
+          if-no-files-found: error
+          retention-days: 14
+
+  ipk:
+    name: openwrt ipk (arch all)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Build + verify generic ipk
+        run: |
+          node router-agent/tools/build-ipk.mjs
+          node router-agent/tools/verify-ipk.mjs
+
+      - name: Upload ipk
+        uses: actions/upload-artifact@v4
+        with:
+          name: openwrt-ipk
+          path: router-agent/dist/*.ipk
+          if-no-files-found: error
+          retention-days: 14
