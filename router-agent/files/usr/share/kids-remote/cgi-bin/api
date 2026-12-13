@@ -1,18 +1,27 @@
 #!/bin/sh
 # =============================================================================
-# 本地控制 API（手机 APP 在局域网直连路由器时使用）
+# 本地管理 API（路由器后台 / 手机 APP / 云端共用）
 #
-# 与云端 MQTT 共用同一套指令信封与动作集：
-#   POST /cgi-bin/api            {"v":1,"id":"...","ts":...,"ttl":30,
-#                                 "action":"quiz.unlock","params":{"minutes":30}}
-#   POST /cgi-bin/api?op=pair    {"key":"<Wi-Fi 密码>"}   -> {"ok":true,"token":"..."}
-#   GET  /cgi-bin/api?op=status  （需 Authorization: Bearer）      -> 在线状态/年级
+# 鉴权：配对得到的 token（Wi-Fi 密码换），请求头 Authorization: Bearer <token>
 #
-# 鉴权：配对得到的 token 同时用于 HTTP 头 Authorization: Bearer 和 MQTT（云端）场景。
-# 配对密钥取路由器 Wi-Fi 密码（家长/孩子本来就知道），不额外记密码。
-#
-# 安全：token 文件 0600；正文 <=4KB；动作经 validate.sh 白名单与参数 schema 校验；
-#       动作以固定 argv 调用 actions.d，不 eval、不拼 shell。
+# 读接口（GET）：
+#   ?op=status        运行状态 + 年级默认值
+#   ?op=sys.info      系统信息
+#   ?op=net.status    网络与在线设备数
+#   ?op=clients       DHCP 客户端列表
+#   ?op=wifi.get      Wi-Fi 配置（密码不返回）
+#   ?op=quiz.get      答题配置 + 状态
+#   ?op=grade.get     年级绑定表
+#   ?op=cloud.get     云端 MQTT 配置（secret 只返回是否已设置）
+#   ?op=log.tail      最近日志
+# 写接口（POST，JSON body）：
+#   ?op=pair          {"key":"Wi-Fi 密码"} -> token
+#   ?op=wifi.set      {"ssid":"...","key":"...","disabled":0|1}
+#   ?op=quiz.set      {"enabled":1,"unlock_minutes":30,"per_round":5,"required":5,"default_grade":"g5"}
+#   ?op=grade.set     {"grade":"g3","mac":"..."(可选)}
+#   ?op=cloud.set     {"host":"...","port":8883,"device_id":"...","secret":"..."(可选)}
+#   ?op=reboot        {}
+#   ?op=cmd           云端/APP 指令信封（与 MQTT 完全一致）
 # =============================================================================
 KIDS_LIB_DIR=${KIDS_LIB_DIR:-/usr/lib/kids-remote}
 export KIDS_LIB_DIR
@@ -24,11 +33,13 @@ config_load
 
 TOKEN_FILE=/etc/kids-remote/pair.token
 
-json_header() {
+reply() {
 	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1"
 	printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n%s\n' "$2"
+	exit 0
 }
-reply() { json_header "$1" "$2"; exit 0; }
+ok_json() { reply 200 "{\"ok\":true$1}"; }
+err_json() { reply "${2:-400}" "{\"ok\":false,\"code\":\"$1\"}"; }
 
 code_msg() {
 	case "${1:-}" in
@@ -41,136 +52,297 @@ code_msg() {
 		*) printf 'internal_error' ;;
 	esac
 }
-
-result_json() { # id code
+result_json() {
 	printf '{"v":%s,"id":"%s","device_id":"%s","code":%s,"msg":"%s","ts":%s,"data":{}}' \
 		"$KIDS_PROTO_VERSION" "$(json_escape "${1:-}")" "$(json_escape "${DEVICE_ID:-}")" \
 		"${2:-1005}" "$(code_msg "${2:-1005}")" "$(now_epoch)"
 }
+jget() { printf '%s' "$body" | jsonfilter -e "$1" 2>/dev/null | head -n1; }
+esc() { json_escape "${1:-}"; }
+# 换行/制表符转义（日志用）
+esc_nl() { printf '%s' "${1:-}" | sed -e 's/\\/\\\\/g' -e 's/"/\\"/g' -e ':a' -e 'N' -e '$!ba' -e 's/\n/\\n/g' -e 's/\r/\\r/g' -e 's/\t/\\t/g'; }
 
-read_token() {
-	[ -r "$TOKEN_FILE" ] || return 1
-	tr -d ' \r\n' <"$TOKEN_FILE" 2>/dev/null
-}
+read_token() { [ -r "$TOKEN_FILE" ] && tr -d ' \r\n' <"$TOKEN_FILE" 2>/dev/null; }
 
 method=${REQUEST_METHOD:-GET}
 query=${QUERY_STRING:-}
 op=''
 case "$query" in
-	op=*)
-		op=${query#op=}
-		op=${op%%&*}
-		;;
+	op=*) op=${query#op=}; op=${op%%&*} ;;
 esac
 
 body=''
 if [ "$method" = POST ]; then
 	len=${CONTENT_LENGTH:-0}
-	case "$len" in
-		'' | *[!0-9]*) len=0 ;;
-	esac
-	[ "$len" -le 4096 ] || reply 413 '{"ok":false,"code":"body_too_large"}'
-	if [ "$len" -gt 0 ]; then
-		body=$(head -c "$len" 2>/dev/null)
+	case "$len" in '' | *[!0-9]*) len=0 ;; esac
+	[ "$len" -le 8192 ] || err_json body_too_large 413
+	[ "$len" -gt 0 ] && body=$(head -c "$len" 2>/dev/null)
+fi
+
+# --- 首次设置管理密码（仅在未设置时可用，无需鉴权） --------------------------
+ADMIN_PASS=/etc/kids-remote/admin.pass
+admin_configured() { [ -s "$ADMIN_PASS" ]; }
+hash_pw() { printf '%s' "${1:-}" | sha256sum 2>/dev/null | cut -d' ' -f1; }
+
+if [ "$op" = 'setup.status' ]; then
+	[ "$method" = GET ] || err_json invalid_method 405
+	if admin_configured; then
+		ok_json ',"needed":false'
+	else
+		ok_json ',"needed":true'
 	fi
 fi
 
-# --- 配对：用 Wi-Fi 密码换 token ---------------------------------------------
-if [ "$op" = 'pair' ]; then
-	[ "$method" = POST ] || reply 405 '{"ok":false,"code":"invalid_method"}'
-	key=$(printf '%s' "$body" | jsonfilter -e '@.key' 2>/dev/null | head -n1)
-	[ -n "$key" ] || reply 400 '{"ok":false,"code":"invalid_payload"}'
+if [ "$op" = 'setup' ]; then
+	[ "$method" = POST ] || err_json invalid_method 405
+	admin_configured && err_json already_configured 409
+	_pw=$(jget '@.password')
+	[ "${#_pw}" -ge 6 ] && [ "${#_pw}" -le 64 ] || err_json weak_password
+	hash_pw "$_pw" >"$ADMIN_PASS" 2>/dev/null || err_json write_failed 500
+	chmod 600 "$ADMIN_PASS" 2>/dev/null
+	ok_json ',"configured":true'
+fi
 
+# --- 配对 --------------------------------------------------------------------
+if [ "$op" = 'pair' ]; then
+	[ "$method" = POST ] || err_json invalid_method 405
+	key=$(jget '@.key')
+	[ -n "$key" ] || err_json invalid_payload
 	match=0
-	manual=$(uci -q get kids-remote.main.pair_key 2>/dev/null)
-	if [ -n "$manual" ] && [ "$manual" = "$key" ]; then
-		match=1
+	if admin_configured; then
+		_saved=$(tr -d ' \r\n' <"$ADMIN_PASS" 2>/dev/null)
+		[ -n "$_saved" ] && [ "$(hash_pw "$key")" = "$_saved" ] && match=1
 	fi
+	manual=$(uci -q get kids-remote.main.pair_key 2>/dev/null)
+	[ "$match" = 0 ] && [ -n "$manual" ] && [ "$manual" = "$key" ] && match=1
 	if [ "$match" = 0 ]; then
 		for i in 0 1 2 3 4 5; do
 			_k=$(uci -q get "wireless.@wifi-iface[$i].key" 2>/dev/null)
 			[ -n "$_k" ] || continue
-			if [ "$_k" = "$key" ]; then
-				match=1
-				break
-			fi
+			[ "$_k" = "$key" ] && { match=1; break; }
 		done
 	fi
-	[ "$match" = 1 ] || reply 403 '{"ok":false,"code":"pair_denied"}'
-
+	[ "$match" = 1 ] || err_json pair_denied 403
 	tok=$(read_token)
 	if [ -z "$tok" ]; then
 		tok=$(openssl rand -hex 16 2>/dev/null)
 		[ -n "$tok" ] || tok=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
-		[ -n "$tok" ] || reply 503 '{"ok":false,"code":"pair_unavailable"}'
+		[ -n "$tok" ] || err_json pair_unavailable 503
 		printf '%s\n' "$tok" >"$TOKEN_FILE" 2>/dev/null
 		chmod 600 "$TOKEN_FILE" 2>/dev/null
 	fi
-	reply 200 "{\"ok\":true,\"token\":\"$(json_escape "$tok")\",\"device_id\":\"$(json_escape "${DEVICE_ID:-}")\"}"
+	ok_json ",\"token\":\"$(esc "$tok")\",\"device_id\":\"$(esc "${DEVICE_ID:-}")\""
 fi
 
-# --- 其余接口都要 token ------------------------------------------------------
+# --- 鉴权 --------------------------------------------------------------------
 tok=$(read_token)
-[ -n "$tok" ] || reply 503 '{"ok":false,"code":"pair_unavailable"}'
-# uhttpd 不会把自定义 X- 头传进 CGI，只透传 Authorization；两种都接受。
+[ -n "$tok" ] || err_json pair_unavailable 503
 _auth=${HTTP_AUTHORIZATION:-}
-case "$_auth" in
-	Bearer\ *) _auth=${_auth#Bearer } ;;
-esac
+case "$_auth" in Bearer\ *) _auth=${_auth#Bearer } ;; esac
 [ -n "$_auth" ] || _auth=${HTTP_X_PAIR_TOKEN:-}
-[ "$_auth" = "$tok" ] || reply 401 '{"ok":false,"code":"unauthorized"}'
+[ "$_auth" = "$tok" ] || err_json unauthorized 401
 
-if [ "$op" = 'status' ]; then
-	[ "$method" = GET ] || reply 405 '{"ok":false,"code":"invalid_method"}'
-	state_init >/dev/null 2>&1
-	state_load 2>/dev/null
-	grade=$(uci -q get kids-remote.main.quiz_default_grade 2>/dev/null)
-	[ -n "$grade" ] || grade=g5
-	reply 200 "{\"ok\":true,\"device_id\":\"$(json_escape "${DEVICE_ID:-}")\",\"state\":$(state_summary_json),\"grade_default\":\"$(json_escape "$grade")\",\"fw\":\"$KIDS_VERSION\"}"
-fi
+# --- 读接口 ------------------------------------------------------------------
+case "$op" in
+	status)
+		[ "$method" = GET ] || err_json invalid_method 405
+		state_init >/dev/null 2>&1
+		state_load 2>/dev/null
+		grade=$(uci -q get kids-remote.main.quiz_default_grade 2>/dev/null)
+		[ -n "$grade" ] || grade=g5
+		ok_json ",\"device_id\":\"$(esc "${DEVICE_ID:-}")\",\"state\":$(state_summary_json),\"grade_default\":\"$(esc "$grade")\",\"fw\":\"$KIDS_VERSION\""
+		;;
+	sys.info)
+		[ "$method" = GET ] || err_json invalid_method 405
+		model=$(cat /tmp/sysinfo/model 2>/dev/null)
+		[ -n "$model" ] || model='OpenWrt'
+		uptime=$(cut -d. -f1 /proc/uptime 2>/dev/null)
+		load=$(cut -d' ' -f1-3 /proc/loadavg 2>/dev/null)
+		mem=$(free 2>/dev/null | awk 'NR==2{printf "%d %d %d", $2/1024, $3/1024, $7/1024}')
+		mem_total=$(printf '%s' "$mem" | awk '{print $1}')
+		mem_used=$(printf '%s' "$mem" | awk '{print $2}')
+		mem_avail=$(printf '%s' "$mem" | awk '{print $3}')
+		ok_json ",\"model\":\"$(esc "$model")\",\"kernel\":\"$(esc "$(uname -r)")\",\"uptime\":${uptime:-0},\"load\":\"$(esc "$load")\",\"mem_total_mb\":${mem_total:-0},\"mem_used_mb\":${mem_used:-0},\"mem_avail_mb\":${mem_avail:-0},\"fw\":\"$KIDS_VERSION\""
+		;;
+	net.status)
+		[ "$method" = GET ] || err_json invalid_method 405
+		lan_ip=$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{print $2; exit}')
+		[ -n "$lan_ip" ] || lan_ip=$(uci -q get network.lan.ipaddr 2>/dev/null)
+		wan_ip=$(ip -4 addr show eth1 2>/dev/null | awk '/inet /{print $2; exit}')
+		[ -n "$wan_ip" ] || wan_ip=''
+		clients=$(awk 'END{print NR}' /tmp/dhcp.leases 2>/dev/null)
+		ok_json ",\"lan_ip\":\"$(esc "$lan_ip")\",\"wan_ip\":\"$(esc "$wan_ip")\",\"clients\":${clients:-0}"
+		;;
+	clients)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_arr=''
+		if [ -r /tmp/dhcp.leases ]; then
+			while read -r _exp _mac _ip _name _rest; do
+				[ -n "$_mac" ] || continue
+				[ -n "$_name" ] && [ "$_name" != '*' ] || _name='-'
+				_item="{\"mac\":\"$(esc "$_mac")\",\"ip\":\"$(esc "$_ip")\",\"hostname\":\"$(esc "$_name")\"}"
+				[ -n "$_arr" ] && _arr="$_arr,"
+				_arr="$_arr$_item"
+			done < /tmp/dhcp.leases
+		fi
+		ok_json ",\"clients\":[$_arr]"
+		;;
+	wifi.get)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_sec=$(uci -q show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.]*\)\.mode='ap'$/\1/p" | head -n1)
+		if [ -z "$_sec" ]; then
+			ok_json ',"present":false,"bands":[]'
+		fi
+		_ssid=$(uci -q get "wireless.$_sec.ssid")
+		_dis=$(uci -q get "wireless.$_sec.disabled")
+		_enc=$(uci -q get "wireless.$_sec.encryption")
+		_key=$(uci -q get "wireless.$_sec.key")
+		_ks=0; [ -n "$_key" ] && _ks=1
+		ok_json ",\"present\":true,\"ssid\":\"$(esc "$_ssid")\",\"disabled\":$( [ "$_dis" = 1 ] && echo true || echo false ),\"encryption\":\"$(esc "$_enc")\",\"key_set\":$( [ "$_ks" = 1 ] && echo true || echo false )"
+		;;
+	quiz.get)
+		[ "$method" = GET ] || err_json invalid_method 405
+		state_init >/dev/null 2>&1
+		state_load 2>/dev/null
+		ok_json ",\"state\":$(state_summary_json),\"enabled\":$(uci -q get kids-remote.main.quiz_enabled || echo 0),\"unlock_minutes\":$(uci -q get kids-remote.main.quiz_unlock_minutes || echo 30),\"per_round\":$(uci -q get kids-remote.main.quiz_questions_per_round || echo 5),\"required\":$(uci -q get kids-remote.main.quiz_questions_required || echo 5),\"default_grade\":\"$(esc "$(uci -q get kids-remote.main.quiz_default_grade || echo g5)")\",\"portal_enabled\":$(uci -q get kids-remote.main.quiz_portal_enabled || echo 1)"
+		;;
+	grade.get)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_arr=''
+		if [ -r /etc/kids-remote/grades.map ]; then
+			while read -r _k _v; do
+				[ -n "$_k" ] || continue
+				_item="{\"key\":\"$(esc "$_k")\",\"grade\":\"$(esc "$_v")\"}"
+				[ -n "$_arr" ] && _arr="$_arr,"
+				_arr="$_arr$_item"
+			done < /etc/kids-remote/grades.map
+		fi
+		ok_json ",\"entries\":[$_arr]"
+		;;
+	cloud.get)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_sec=$(uci -q get kids-remote.main.secret)
+		_ss=0; [ -n "$_sec" ] && _ss=1
+		ok_json ",\"host\":\"$(esc "$(uci -q get kids-remote.main.mqtt_host)")\",\"port\":$(uci -q get kids-remote.main.mqtt_port || echo 8883),\"device_id\":\"$(esc "$(uci -q get kids-remote.main.device_id)")\",\"secret_set\":$( [ "$_ss" = 1 ] && echo true || echo false )"
+		;;
+	log.tail)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_n=80
+		case "$query" in *n=*) _n=${query#*n=}; _n=${_n%%&*} ;; esac
+		case "$_n" in '' | *[!0-9]*) _n=80 ;; esac
+		[ "$_n" -le 300 ] || _n=300
+		_log=$(logread 2>/dev/null | grep -i kids-remote | tail -n "$_n")
+		[ -n "$_log" ] || _log=$(logread 2>/dev/null | tail -n "$_n")
+		ok_json ",\"log\":\"$(esc_nl "$_log")\""
+		;;
+	reboot)
+		[ "$method" = POST ] || err_json invalid_method 405
+		( sleep 1; reboot ) >/dev/null 2>&1 &
+		ok_json ',"reboot":true'
+		;;
+esac
 
-[ "$op" = 'cmd' ] || reply 400 '{"ok":false,"code":"invalid_op"}'
-[ "$method" = POST ] || reply 405 '{"ok":false,"code":"invalid_method"}'
-[ -n "$body" ] || reply 400 '{"ok":false,"code":"invalid_payload"}'
+# --- 写接口 ------------------------------------------------------------------
+case "$op" in
+	wifi.set)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_sec=$(uci -q show wireless 2>/dev/null | sed -n "s/^wireless\.\([^.]*\)\.mode='ap'$/\1/p" | head -n1)
+		[ -n "$_sec" ] || err_json wifi_unavailable 409
+		_ssid=$(jget '@.ssid'); _key=$(jget '@.key'); _dis=$(jget '@.disabled')
+		if [ -n "$_ssid" ]; then
+			[ "${#_ssid}" -le 32 ] || err_json invalid_ssid
+			uci set "wireless.$_sec.ssid=$_ssid" || err_json write_failed 500
+		fi
+		if [ -n "$_key" ]; then
+			[ "${#_key}" -ge 8 ] && [ "${#_key}" -le 63 ] || err_json invalid_key
+			uci set "wireless.$_sec.key=$_key" || err_json write_failed 500
+		fi
+		case "$_dis" in
+			0 | 1) uci set "wireless.$_sec.disabled=$_dis" ;;
+		esac
+		uci commit wireless || err_json write_failed 500
+		wifi reload >/dev/null 2>&1 &
+		ok_json ',"applied":true'
+		;;
+	quiz.set)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_en=$(jget '@.enabled'); _um=$(jget '@.unlock_minutes')
+		_pr=$(jget '@.per_round'); _rq=$(jget '@.required'); _dg=$(jget '@.default_grade')
+		case "$_en" in 0 | 1) uci set "kids-remote.main.quiz_enabled=$_en" ;; esac
+		if [ -n "$_um" ]; then valid_uint_range "$_um" 1 240 || err_json invalid_minutes; uci set "kids-remote.main.quiz_unlock_minutes=$_um"; fi
+		if [ -n "$_pr" ]; then valid_uint_range "$_pr" 1 20 || err_json invalid_round; uci set "kids-remote.main.quiz_questions_per_round=$_pr"; fi
+		if [ -n "$_rq" ]; then valid_uint_range "$_rq" 1 20 || err_json invalid_required; uci set "kids-remote.main.quiz_questions_required=$_rq"; fi
+		if [ -n "$_dg" ]; then valid_grade "$_dg" || err_json invalid_grade; uci set "kids-remote.main.quiz_default_grade=$_dg"; fi
+		uci commit kids-remote || err_json write_failed 500
+		ok_json ',"applied":true'
+		;;
+	grade.set)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_grade=$(jget '@.grade'); _mac=$(jget '@.mac')
+		valid_grade "$_grade" || err_json invalid_grade
+		if [ -n "$_mac" ]; then
+			valid_mac "$_mac" || err_json invalid_mac
+			"$KIDS_ACTION_DIR/quiz.grade.set.sh" --grade "$_grade" --mac "$_mac"
+		else
+			"$KIDS_ACTION_DIR/quiz.grade.set.sh" --grade "$_grade"
+		fi
+		_rc=$?
+		[ "$_rc" = 0 ] || err_json apply_failed 500
+		ok_json ',"applied":true'
+		;;
+	cloud.set)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_host=$(jget '@.host'); _port=$(jget '@.port'); _did=$(jget '@.device_id'); _sec=$(jget '@.secret')
+		if [ -n "$_host" ]; then
+			case "$_host" in *[!A-Za-z0-9.-]*) err_json invalid_host ;; esac
+			uci set "kids-remote.main.mqtt_host=$_host"
+		fi
+		if [ -n "$_port" ]; then valid_uint_range "$_port" 1 65535 || err_json invalid_port; uci set "kids-remote.main.mqtt_port=$_port"; fi
+		if [ -n "$_did" ]; then
+			case "$_did" in *[!A-Za-z0-9._-]*) err_json invalid_device_id ;; esac
+			uci set "kids-remote.main.device_id=$_did"
+			uci set "kids-remote.main.username=dev:$_did"
+			uci set "kids-remote.main.clientid=dev:$_did"
+		fi
+		if [ -n "$_sec" ]; then
+			[ "${#_sec}" -le 128 ] || err_json invalid_secret
+			uci set "kids-remote.main.secret=$_sec"
+		fi
+		uci commit kids-remote || err_json write_failed 500
+		( sleep 1; /etc/init.d/kids-remote restart ) >/dev/null 2>&1 &
+		ok_json ',"applied":true'
+		;;
+esac
+
+# --- 指令信封（云端/APP 同款） ----------------------------------------------
+[ "$op" = 'cmd' ] || err_json invalid_op 400
+[ "$method" = POST ] || err_json invalid_method 405
+[ -n "$body" ] || err_json invalid_payload
 
 validate_payload "$body"
-if [ "$V_CODE" != 0 ]; then
-	reply 400 "$(result_json "${V_ID:-}" "$V_CODE")"
-fi
+[ "$V_CODE" = 0 ] || reply 400 "$(result_json "${V_ID:-}" "$V_CODE")"
 
-D=$KIDS_ACTION_DIR
 _rc=0
 case "$V_ACTION" in
-	quiz.enable | quiz.disable)
-		"$D/$V_ACTION.sh"
-		;;
-	quiz.unlock | quiz.extend)
-		"$D/$V_ACTION.sh" --minutes "$V_MINUTES"
-		;;
+	quiz.enable | quiz.disable) "$KIDS_ACTION_DIR/$V_ACTION.sh" ;;
+	quiz.unlock | quiz.extend) "$KIDS_ACTION_DIR/$V_ACTION.sh" --minutes "$V_MINUTES" ;;
 	quiz.grade.set)
 		if [ -n "$V_MAC" ]; then
-			"$D/quiz.grade.set.sh" --grade "$V_GRADE" --mac "$V_MAC"
+			"$KIDS_ACTION_DIR/quiz.grade.set.sh" --grade "$V_GRADE" --mac "$V_MAC"
 		else
-			"$D/quiz.grade.set.sh" --grade "$V_GRADE"
+			"$KIDS_ACTION_DIR/quiz.grade.set.sh" --grade "$V_GRADE"
 		fi
 		;;
-	net.block)
-		"$D/net.block.sh"
-		;;
+	net.block) "$KIDS_ACTION_DIR/net.block.sh" ;;
 	net.allow)
 		if [ -n "$V_MINUTES" ] && [ "$V_MINUTES" != 0 ]; then
-			"$D/net.allow.sh" --minutes "$V_MINUTES"
+			"$KIDS_ACTION_DIR/net.allow.sh" --minutes "$V_MINUTES"
 		else
-			"$D/net.allow.sh"
+			"$KIDS_ACTION_DIR/net.allow.sh"
 		fi
 		;;
-	net.whitelist.set)
-		"$D/net.whitelist.set.sh" --cidr "$V_CIDR"
-		;;
-	*)
-		reply 200 "$(result_json "$V_ID" 1002)"
-		;;
+	net.whitelist.set) "$KIDS_ACTION_DIR/net.whitelist.set.sh" --cidr "$V_CIDR" ;;
+	*) reply 200 "$(result_json "$V_ID" 1002)" ;;
 esac
 _rc=$?
-code=$(exit_status_code "$_rc")
-reply 200 "$(result_json "$V_ID" "$code")"
+reply 200 "$(result_json "$V_ID" "$(exit_status_code "$_rc")")"

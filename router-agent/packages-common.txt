@@ -1,7 +1,7 @@
 # 两个架构共用的包清单（ImageBuilder PACKAGES）
 # 语法：每行一个；-pkg 表示从默认包集中移除。
 
-# 门户
+# 管理台 + 答题门户（uhttpd 同时提供 80 管理台与 8080 答题页）
 uhttpd
 jsonfilter
 openssl-util
@@ -10,14 +10,8 @@ ca-bundle
 # 云端 agent（mosquitto_sub / mosquitto_pub，带 TLS）
 mosquitto-client-ssl
 
-# 答题门户取随机数用 od（OpenWrt 24.10 busybox 不带 od applet）
+# 管理台/答题页取随机数用 od（OpenWrt 24.10 busybox 不带 od applet）
 coreutils-od
-
-# 系统后台（LuCI，中文）：路由器常规管理页，默认 http://LAN-IP/
-luci
-luci-ssl
-luci-i18n-base-zh-cn
-luci-i18n-firewall-zh-cn
 
 # OTA / 诊断下载
 uclient-fetch

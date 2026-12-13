@@ -1,0 +1,382 @@
+/* 路由器管理台 · 前端 */
+(() => {
+  'use strict'
+  const $ = (id) => document.getElementById(id)
+  const TOKEN_KEY = 'ow-admin-token'
+  let token = sessionStorage.getItem(TOKEN_KEY) || ''
+  let stateTimer = null
+
+  const GRADE = {
+    g1: '小学一年级', g2: '小学二年级', g3: '小学三年级', g4: '小学四年级', g5: '小学五年级', g6: '小学六年级',
+    g7: '初一', g8: '初二', g9: '初三', g10: '高一', g11: '高二', g12: '高三', guest: '访客'
+  }
+
+  function toast(text, bad) {
+    const el = $('toast')
+    el.textContent = text
+    el.classList.toggle('bad', !!bad)
+    el.classList.remove('hidden')
+    clearTimeout(toast._t)
+    toast._t = setTimeout(() => el.classList.add('hidden'), 2600)
+  }
+
+  async function api(op, data) {
+    const headers = { Accept: 'application/json' }
+    if (token) headers.Authorization = 'Bearer ' + token
+    let body
+    if (data !== undefined) {
+      headers['Content-Type'] = 'application/json'
+      body = JSON.stringify(data)
+    }
+    const res = await fetch('cgi-bin/api?op=' + encodeURIComponent(op), {
+      method: data === undefined ? 'GET' : 'POST',
+      headers,
+      body,
+      cache: 'no-store'
+    })
+    let json = null
+    try { json = await res.json() } catch { /* ignore */ }
+    if (res.status === 401) {
+      logout(true)
+      throw new Error('unauthorized')
+    }
+    if (!json) throw new Error('bad_response')
+    if (!json.ok) throw new Error(json.code || 'failed')
+    return json
+  }
+
+  function logout(silent) {
+    token = ''
+    sessionStorage.removeItem(TOKEN_KEY)
+    if (stateTimer) { clearInterval(stateTimer); stateTimer = null }
+    $('shell').classList.add('hidden')
+    $('login').classList.remove('hidden')
+    if (!silent) toast('已退出')
+  }
+
+  function enter() {
+    $('login').classList.add('hidden')
+    $('shell').classList.remove('hidden')
+    loadOverview()
+  }
+
+  /* ---------- 概览 ---------- */
+  function fmtUptime(sec) {
+    sec = Number(sec) || 0
+    const d = Math.floor(sec / 86400)
+    const h = Math.floor((sec % 86400) / 3600)
+    const m = Math.floor((sec % 3600) / 60)
+    if (d > 0) return d + ' 天 ' + h + ' 小时'
+    if (h > 0) return h + ' 小时 ' + m + ' 分'
+    return m + ' 分钟'
+  }
+
+  function card(label, value, sub) {
+    return '<div class="card"><div class="card-label">' + label + '</div><div class="card-value">' +
+      value + '</div>' + (sub ? '<div class="card-sub">' + sub + '</div>' : '') + '</div>'
+  }
+
+  async function loadOverview() {
+    const [sys, st, net] = await Promise.all([api('sys.info'), api('status'), api('net.status')])
+    const memPct = sys.mem_total_mb ? Math.round((sys.mem_used_mb / sys.mem_total_mb) * 100) : 0
+    $('overview-cards').innerHTML = [
+      card('设备', sys.model || 'OpenWrt', sys.kernel),
+      card('固件', sys.fw || '-', 'kids-remote'),
+      card('运行时长', fmtUptime(sys.uptime), '负载 ' + (sys.load || '-')),
+      card('内存', memPct + '%', sys.mem_used_mb + ' / ' + sys.mem_total_mb + ' MB'),
+      card('LAN', net.lan_ip || '-', 'WAN ' + (net.wan_ip || '未连接')),
+      card('在线设备', String(net.clients || 0), 'DHCP 租约')
+    ].join('')
+    $('side-device').textContent = st.device_id || '路由器'
+    renderState(st.state)
+  }
+
+  function renderState(s) {
+    const badge = $('state-badge')
+    const line = $('state-line')
+    if (stateTimer) { clearInterval(stateTimer); stateTimer = null }
+    if (!s) { badge.textContent = '-'; line.textContent = '-'; return }
+    const enabled = Number(s.quiz_enabled) === 1
+    const locked = s.state === 'locked' || s.state === 'answering'
+    badge.textContent = !enabled ? '未启用答题' : (s.state === 'unlocked' ? '已放行' : '答题受限')
+    badge.className = 'badge ' + (!enabled ? 'gray' : locked ? 'warn' : 'ok')
+    const tick = () => {
+      if (s.state === 'unlocked' && Number(s.expires_at) > 0) {
+        const left = Math.max(0, Math.round(Number(s.expires_at) - Date.now() / 1000))
+        line.textContent = left > 0
+          ? '已放行，剩余 ' + Math.floor(left / 60) + ' 分 ' + String(left % 60).padStart(2, '0') + ' 秒'
+          : '放行已到期，将回到答题受限'
+      } else {
+        line.textContent = enabled ? '内网设备需要答题后才能上网' : '答题未启用，内网设备直接放行'
+      }
+    }
+    tick()
+    stateTimer = setInterval(tick, 1000)
+  }
+
+  /* ---------- 网络 ---------- */
+  async function loadNetwork() {
+    const [net, cl] = await Promise.all([api('net.status'), api('clients')])
+    $('net-cards').innerHTML = [
+      card('LAN 地址', net.lan_ip || '-'),
+      card('WAN 地址', net.wan_ip || '未连接'),
+      card('在线设备', String(net.clients || 0))
+    ].join('')
+    const body = $('clients-body')
+    if (!cl.clients.length) {
+      body.innerHTML = '<tr><td colspan="3" class="muted">暂无设备</td></tr>'
+      return
+    }
+    body.innerHTML = cl.clients.map((c) =>
+      '<tr><td>' + esc(c.hostname) + '</td><td>' + esc(c.ip) + '</td><td class="mono">' + esc(c.mac) + '</td></tr>'
+    ).join('')
+  }
+
+  /* ---------- Wi-Fi ---------- */
+  async function loadWifi() {
+    const w = await api('wifi.get')
+    if (!w.present) {
+      $('wifi-note').textContent = '当前设备没有无线网卡（虚拟机/软路由），无法在这里修改无线设置。'
+      $('wifi-form').querySelectorAll('input,button').forEach((el) => { el.disabled = true })
+      return
+    }
+    $('wifi-ssid').value = w.ssid || ''
+    $('wifi-key').value = ''
+    $('wifi-disabled').checked = !!w.disabled
+    $('wifi-note').textContent = '密码' + (w.key_set ? '已设置，留空保持不变。' : '未设置。')
+  }
+
+  /* ---------- 答题 ---------- */
+  async function loadQuiz() {
+    const q = await api('quiz.get')
+    $('quiz-enabled').checked = Number(q.enabled) === 1
+    $('quiz-minutes').value = q.unlock_minutes
+    $('quiz-round').value = q.per_round
+    $('quiz-required').value = q.required
+    $('quiz-grade').value = q.default_grade || 'g5'
+    renderState(q.state)
+  }
+
+  /* ---------- 年级 ---------- */
+  async function loadGrades() {
+    const g = await api('grade.get')
+    const body = $('grades-body')
+    if (!g.entries.length) {
+      body.innerHTML = '<tr><td colspan="2" class="muted">暂无绑定，使用默认年级</td></tr>'
+      return
+    }
+    body.innerHTML = g.entries.map((e) =>
+      '<tr><td class="mono">' + esc(e.key) + '</td><td>' + esc(GRADE[e.grade] || e.grade) + '</td></tr>'
+    ).join('')
+  }
+
+  /* ---------- 云端 ---------- */
+  async function loadCloud() {
+    const c = await api('cloud.get')
+    $('cloud-host').value = c.host || ''
+    $('cloud-port').value = c.port || 8883
+    $('cloud-device').value = c.device_id || ''
+    $('cloud-secret').value = ''
+    $('cloud-note').textContent = c.secret_set ? '密钥已设置，留空保持不变。' : '尚未下发密钥。'
+  }
+
+  /* ---------- 日志 ---------- */
+  async function loadLogs() {
+    const l = await api('log.tail')
+    $('log-box').textContent = l.lines.length ? l.lines.join('\n') : '暂无日志'
+    $('log-box').scrollTop = $('log-box').scrollHeight
+  }
+
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, (ch) => (
+      { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]
+    ))
+  }
+
+  /* ---------- 导航 ---------- */
+  const loaders = {
+    overview: loadOverview, network: loadNetwork, wifi: loadWifi,
+    quiz: loadQuiz, grades: loadGrades, cloud: loadCloud, logs: loadLogs
+  }
+
+  function switchTab(name) {
+    document.querySelectorAll('.nav-item').forEach((b) => b.classList.toggle('active', b.dataset.tab === name))
+    document.querySelectorAll('.tab').forEach((t) => t.classList.toggle('active', t.id === 'tab-' + name))
+    if (loaders[name]) loaders[name]().catch((e) => toast('加载失败：' + e.message, true))
+  }
+
+  $('nav').addEventListener('click', (e) => {
+    const btn = e.target.closest('.nav-item')
+    if (btn) switchTab(btn.dataset.tab)
+  })
+
+  document.querySelectorAll('[data-refresh]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const name = btn.dataset.refresh
+      if (loaders[name]) loaders[name]().catch((e) => toast('刷新失败：' + e.message, true))
+    })
+  })
+
+  /* ---------- 表单 ---------- */
+  let setupMode = false
+
+  function applyAuthMode() {
+    $('auth-title').textContent = setupMode ? '首次设置' : '路由器管理'
+    $('auth-sub').textContent = setupMode
+      ? '设置管理密码（至少 6 位），之后用它登录'
+      : '输入管理密码登录'
+    $('login-key').placeholder = setupMode ? '新管理密码' : '管理密码'
+    $('login-key2').classList.toggle('hidden', !setupMode)
+    $('login-btn').textContent = setupMode ? '设置并登录' : '登录'
+  }
+
+  async function doPair(key) {
+    const res = await fetch('cgi-bin/api?op=pair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ key })
+    })
+    return res.json().catch(() => null)
+  }
+
+  $('login-form').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const key = $('login-key').value
+    if (!key) { $('login-error').textContent = '请输入密码'; return }
+    $('login-btn').disabled = true
+    $('login-error').textContent = ''
+    try {
+      if (setupMode) {
+        if ($('login-key2').value !== key) {
+          $('login-error').textContent = '两次输入的密码不一致'
+          return
+        }
+        if (key.length < 6) {
+          $('login-error').textContent = '密码至少 6 位'
+          return
+        }
+        const res = await fetch('cgi-bin/api?op=setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password: key })
+        })
+        const data = await res.json().catch(() => null)
+        if (!data || !data.ok) {
+          $('login-error').textContent = '设置失败（' + ((data && data.code) || 'network') + '）'
+          return
+        }
+        setupMode = false
+      }
+      const data = await doPair(key)
+      if (!data || !data.ok) {
+        $('login-error').textContent = data && data.code === 'pair_denied'
+          ? '密码不正确'
+          : '登录失败（' + ((data && data.code) || 'network') + '）'
+        return
+      }
+      token = data.token
+      sessionStorage.setItem(TOKEN_KEY, token)
+      $('login-key').value = ''
+      $('login-key2').value = ''
+      enter()
+    } catch {
+      $('login-error').textContent = '网络错误，请重试'
+    } finally {
+      $('login-btn').disabled = false
+    }
+  })
+
+  $('logout').addEventListener('click', () => logout())
+
+  $('wifi-form').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const payload = { disabled: $('wifi-disabled').checked ? 1 : 0 }
+    if ($('wifi-ssid').value.trim()) payload.ssid = $('wifi-ssid').value.trim()
+    if ($('wifi-key').value) payload.key = $('wifi-key').value
+    try {
+      await api('wifi.set', payload)
+      toast('Wi-Fi 设置已保存')
+      $('wifi-key').value = ''
+      loadWifi()
+    } catch (err) { toast('保存失败：' + err.message, true) }
+  })
+
+  $('quiz-form').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    try {
+      await api('quiz.set', {
+        enabled: $('quiz-enabled').checked ? 1 : 0,
+        unlock_minutes: Number($('quiz-minutes').value),
+        per_round: Number($('quiz-round').value),
+        required: Number($('quiz-required').value),
+        default_grade: $('quiz-grade').value
+      })
+      toast('答题设置已保存')
+      loadQuiz()
+    } catch (err) { toast('保存失败：' + err.message, true) }
+  })
+
+  $('grade-form').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const payload = { grade: $('grade-value').value }
+    const mac = $('grade-mac').value.trim()
+    if (mac) payload.mac = mac
+    try {
+      await api('grade.set', payload)
+      toast('年级绑定已保存')
+      $('grade-mac').value = ''
+      loadGrades()
+    } catch (err) { toast('保存失败：' + err.message, true) }
+  })
+
+  $('cloud-form').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const payload = {
+      host: $('cloud-host').value.trim(),
+      port: Number($('cloud-port').value),
+      device_id: $('cloud-device').value.trim()
+    }
+    if ($('cloud-secret').value) payload.secret = $('cloud-secret').value
+    try {
+      await api('cloud.set', payload)
+      toast('云端配置已保存，正在重连')
+      $('cloud-secret').value = ''
+    } catch (err) { toast('保存失败：' + err.message, true) }
+  })
+
+  $('reboot-btn').addEventListener('click', async () => {
+    if (!confirm('确定重启路由器？')) return
+    try {
+      await fetch('cgi-bin/api?op=reboot', {
+        method: 'POST',
+        headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+        body: '{}'
+      })
+      toast('正在重启…')
+    } catch { /* reboot drops connection */ }
+  })
+
+  /* ---------- 启动 ---------- */
+  async function boot() {
+    if (token) {
+      try {
+        await api('status')
+        enter()
+        return
+      } catch {
+        logout(true)
+      }
+    }
+    try {
+      const res = await fetch('cgi-bin/api?op=setup.status', { cache: 'no-store' })
+      const data = await res.json()
+      setupMode = !!(data && data.ok && data.needed)
+    } catch {
+      setupMode = false
+    }
+    applyAuthMode()
+    $('login').classList.remove('hidden')
+  }
+
+  boot()
+})()

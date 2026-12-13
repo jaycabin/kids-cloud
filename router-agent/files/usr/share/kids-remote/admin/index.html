@@ -1,0 +1,164 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0f172a">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'">
+  <title>路由器管理</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="login" class="login-wrap">
+    <div class="login-card">
+      <div class="brand-mark">⌂</div>
+      <h1 id="auth-title">路由器管理</h1>
+      <p class="muted" id="auth-sub">输入管理密码登录</p>
+      <form id="login-form" autocomplete="off">
+        <input id="login-key" type="password" placeholder="管理密码" autocomplete="current-password">
+        <input id="login-key2" type="password" class="hidden" placeholder="再输入一次密码" autocomplete="new-password">
+        <button id="login-btn" class="btn primary" type="submit">登录</button>
+      </form>
+      <p id="login-error" class="err" role="alert"></p>
+      <p class="tiny">仅限当前局域网访问。登录凭据只在本机使用。</p>
+    </div>
+  </div>
+
+  <div id="shell" class="shell hidden">
+    <aside class="side">
+      <div class="side-brand">
+        <span class="dot"></span>
+        <span id="side-device">路由器</span>
+      </div>
+      <nav id="nav">
+        <button class="nav-item active" data-tab="overview">概览</button>
+        <button class="nav-item" data-tab="network">网络</button>
+        <button class="nav-item" data-tab="wifi">Wi-Fi</button>
+        <button class="nav-item" data-tab="quiz">答题</button>
+        <button class="nav-item" data-tab="grades">年级</button>
+        <button class="nav-item" data-tab="cloud">云端</button>
+        <button class="nav-item" data-tab="logs">日志</button>
+        <button class="nav-item" data-tab="system">系统</button>
+      </nav>
+      <button id="logout" class="logout" type="button">退出登录</button>
+    </aside>
+
+    <main class="content">
+      <section id="tab-overview" class="tab active">
+        <h2>概览</h2>
+        <div class="cards" id="overview-cards"></div>
+        <div class="panel">
+          <div class="panel-head"><h3>答题状态</h3><span id="state-badge" class="badge">-</span></div>
+          <p id="state-line" class="muted">-</p>
+        </div>
+      </section>
+
+      <section id="tab-network" class="tab">
+        <h2>网络</h2>
+        <div class="cards" id="net-cards"></div>
+        <div class="panel">
+          <div class="panel-head"><h3>在线设备</h3><button class="btn ghost small" data-refresh="network">刷新</button></div>
+          <table class="table">
+            <thead><tr><th>主机名</th><th>IP</th><th>MAC</th></tr></thead>
+            <tbody id="clients-body"><tr><td colspan="3" class="muted">加载中…</td></tr></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tab-wifi" class="tab">
+        <h2>Wi-Fi</h2>
+        <form id="wifi-form" class="panel">
+          <label>名称（SSID）<input id="wifi-ssid" maxlength="32"></label>
+          <label>密码（留空不修改）<input id="wifi-key" type="password" placeholder="至少 8 位"></label>
+          <label class="row"><span>关闭无线</span><input id="wifi-disabled" type="checkbox"></label>
+          <p class="muted small" id="wifi-note"></p>
+          <button class="btn primary" type="submit">保存 Wi-Fi 设置</button>
+        </form>
+      </section>
+
+      <section id="tab-quiz" class="tab">
+        <h2>答题</h2>
+        <form id="quiz-form" class="panel">
+          <label class="row"><span>启用答题放行</span><input id="quiz-enabled" type="checkbox"></label>
+          <div class="grid2">
+            <label>放行时长（分钟）<input id="quiz-minutes" type="number" min="1" max="240"></label>
+            <label>每轮题数<input id="quiz-round" type="number" min="1" max="20"></label>
+            <label>需答对题数<input id="quiz-required" type="number" min="1" max="20"></label>
+            <label>默认年级
+              <select id="quiz-grade">
+                <option value="g1">小学一年级</option><option value="g2">小学二年级</option>
+                <option value="g3">小学三年级</option><option value="g4">小学四年级</option>
+                <option value="g5">小学五年级</option><option value="g6">小学六年级</option>
+                <option value="g7">初一</option><option value="g8">初二</option><option value="g9">初三</option>
+                <option value="g10">高一</option><option value="g11">高二</option><option value="g12">高三</option>
+                <option value="guest">访客</option>
+              </select>
+            </label>
+          </div>
+          <button class="btn primary" type="submit">保存答题设置</button>
+        </form>
+      </section>
+
+      <section id="tab-grades" class="tab">
+        <h2>年级绑定</h2>
+        <div class="panel">
+          <table class="table">
+            <thead><tr><th>对象</th><th>年级</th></tr></thead>
+            <tbody id="grades-body"><tr><td colspan="2" class="muted">加载中…</td></tr></tbody>
+          </table>
+        </div>
+        <form id="grade-form" class="panel">
+          <label>MAC（留空 = 整机默认）<input id="grade-mac" placeholder="aa:bb:cc:dd:ee:ff"></label>
+          <label>年级
+            <select id="grade-value">
+              <option value="g1">小学一年级</option><option value="g2">小学二年级</option>
+              <option value="g3">小学三年级</option><option value="g4">小学四年级</option>
+              <option value="g5">小学五年级</option><option value="g6">小学六年级</option>
+              <option value="g7">初一</option><option value="g8">初二</option><option value="g9">初三</option>
+              <option value="g10">高一</option><option value="g11">高二</option><option value="g12">高三</option>
+              <option value="guest">访客</option>
+            </select>
+          </label>
+          <button class="btn primary" type="submit">保存绑定</button>
+        </form>
+      </section>
+
+      <section id="tab-cloud" class="tab">
+        <h2>云端中继</h2>
+        <form id="cloud-form" class="panel">
+          <label>MQTT 主机<input id="cloud-host" placeholder="mqtt.example.com"></label>
+          <div class="grid2">
+            <label>端口<input id="cloud-port" type="number" min="1" max="65535"></label>
+            <label>设备 ID<input id="cloud-device"></label>
+          </div>
+          <label>密钥（留空不修改）<input id="cloud-secret" type="password" placeholder="由云端 provision 下发"></label>
+          <p class="muted small" id="cloud-note"></p>
+          <button class="btn primary" type="submit">保存并重连</button>
+        </form>
+      </section>
+
+      <section id="tab-logs" class="tab">
+        <h2>日志</h2>
+        <div class="panel">
+          <div class="panel-head"><h3>kids-remote</h3><button class="btn ghost small" data-refresh="logs">刷新</button></div>
+          <pre id="log-box" class="log">加载中…</pre>
+        </div>
+      </section>
+
+      <section id="tab-system" class="tab">
+        <h2>系统</h2>
+        <div class="panel">
+          <h3>重启路由器</h3>
+          <p class="muted">重启期间网络会中断约 30 秒。</p>
+          <button id="reboot-btn" class="btn danger" type="button">重启</button>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script src="app.js" defer></script>
+</body>
+</html>
