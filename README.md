@@ -95,6 +95,18 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 
 > 这些验证证明「云侧逻辑与端侧代码在契约上跑通」，**不等于生产可用**：真实 EMQX 5.8/TLS、nginx+Cloudflare、OpenWrt 真机、Android 构建/真机仍需按 `docs/03`/`docs/06` 在 staging 验证（`docs/10` §4 与 `docs/100` 列明未验证项）。
 
+## 持续集成（GitHub Actions）
+
+公开仓库，Actions 免费。工作流：`.github/workflows/ci.yml`，在 **push / PR / 手动** 时触发：
+
+| Job | 内容 | 参考耗时 | 产物 |
+|---|---|---|---|
+| `verify` | 8 套件（static/backend/router/router-e2e/router-pack/android/android-jvm/e2e）+ 生命周期/staging-mock/load 演练 | ~3 分钟 | — |
+| `android` | debug / demo / release 三个 APK（release 用 CI 临时生成的测试 keystore，不注入任何密钥） | ~5 分钟（首次含 SDK） | `android-apks` artifact（14 天） |
+| `ipk` | 通用 OpenWrt `.ipk` 构建 + 89 项结构校验 | ~5 秒 | `openwrt-ipk` artifact（14 天） |
+
+手动触发：仓库 **Actions → ci → Run workflow**。CI 不读取任何 GitHub/业务密钥；release 包仅供测试，正式发布需替换正式签名。
+
 ## 文档索引
 
 | 文档 | 内容 |
