@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  TLS 信任配置（契约 §9 / docs/06 §4.3 方案 A：内置 CA 链 PEM + network_security_config）。
+
+  规则（静态检查 tests/android/contract-check.mjs 会校验）：
+  1) base-config 只信任「系统 CA + APK 内置 CA（@raw/kids_ca）」；
+     内置文件 res/raw/kids_ca.pem 是占位符，构建前必须替换为 scripts/export-ca-chain.sh
+     导出的 CA 链（根+中间证书），禁止放服务器叶子证书（CF 90 天续期后会失联）。
+  2) debug-overrides 只对 debug 构建生效：额外信任用户 CA，便于 Charles/mitmproxy 联调；
+     release 包不会信任用户安装的证书（Android 7+ 默认也不信任用户 CA）。
+  3) 禁止 cleartextTrafficPermitted="true"，禁止在 base-config 信任 user/all，
+     禁止「全信任」TrustManager（代码侧同样 fail-closed）。
+-->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/kids_ca" />
+        </trust-anchors>
+    </base-config>
+
+    <debug-overrides>
+        <trust-anchors>
+            <certificates src="system" />
+            <certificates src="@raw/kids_ca" />
+            <certificates src="user" />
+        </trust-anchors>
+    </debug-overrides>
+</network-security-config>

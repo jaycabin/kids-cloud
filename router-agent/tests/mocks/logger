@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+# =============================================================================
+# TEST MOCK · logger
+# 记录格式：prio=<p> tag=<tag> msg=<message>
+# =============================================================================
+set -u
+
+log="${MOCK_LOGGER_LOG:-/dev/null}"
+tag=''
+prio=''
+msg=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		-t)
+			tag="${2:-}"
+			shift 2
+			;;
+		-p)
+			prio="${2:-}"
+			shift 2
+			;;
+		*)
+			msg+=("$1")
+			shift
+			;;
+	esac
+done
+printf 'prio=%s tag=%s msg=%s\n' "$prio" "$tag" "${msg[*]:-}" >>"$log" 2>/dev/null || true
+exit 0

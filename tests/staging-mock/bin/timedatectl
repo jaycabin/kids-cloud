@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# tests/staging-mock/bin/timedatectl
+# timedatectl shim：预检只读 `timedatectl show -p NTPSynchronized --value`，返回 yes（时间已同步）。
+set -u
+case "${1:-}" in
+  show) printf 'yes\n'; exit 0 ;;
+  status) printf 'System clock synchronized: yes\nNTP service: active\n'; exit 0 ;;
+  *) exit 0 ;;
+esac

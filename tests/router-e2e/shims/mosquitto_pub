@@ -1,0 +1,65 @@
+#!/usr/bin/env node
+// =============================================================================
+// router-e2e · mosquitto_pub 参数兼容 shim（真实 MQTT：mqtt.js → aedes）
+//
+// 覆盖 agent.sh 实际使用的参数：-h -p -u -P -i -t -m -q -r -V --cafile --tls-version
+// 发布完成后正常 DISCONNECT 退出；CONNACK 4/5 与 mosquitto_pub 一致作为退出码。
+// =============================================================================
+import process from 'node:process'
+import { parseArgs, usage, connectClient, errorExitCode } from './lib.mjs'
+
+let opts
+try {
+  opts = parseArgs(process.argv.slice(2), 'mosquitto_pub')
+} catch (e) {
+  console.error('mosquitto_pub: ' + e.message)
+  process.exit(1)
+}
+if (opts.help) {
+  console.log(usage('mosquitto_pub'))
+  process.exit(0)
+}
+if (!opts.topic) {
+  console.error('mosquitto_pub: no topic specified')
+  process.exit(1)
+}
+if (opts.message === undefined) {
+  console.error('mosquitto_pub: no message specified')
+  process.exit(1)
+}
+
+const client = connectClient(opts)
+let finished = false
+function done(code) {
+  if (finished) return
+  finished = true
+  try {
+    client.end(false, {}, () => process.exit(code))
+  } catch {
+    process.exit(code)
+  }
+  setTimeout(() => process.exit(code), 1500).unref()
+}
+const guard = setTimeout(() => {
+  console.error('mosquitto_pub shim: publish timeout')
+  done(1)
+}, 8000)
+
+client.on('connect', () => {
+  client.publish(opts.topic, opts.message, { qos: opts.qos, retain: opts.retain }, (err) => {
+    clearTimeout(guard)
+    if (err) {
+      console.error('mosquitto_pub shim publish error:', err.message)
+      done(1)
+      return
+    }
+    done(0)
+  })
+})
+
+client.on('error', (err) => {
+  if (finished) return
+  clearTimeout(guard)
+  console.error('mosquitto_pub shim error:', err.message)
+  done(errorExitCode(err))
+})

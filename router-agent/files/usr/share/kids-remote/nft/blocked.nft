@@ -1,0 +1,32 @@
+# =============================================================================
+# kids-remote nftables 规则模板（blocked）：锁定/答题态
+#
+# 本文件由 state.sh 渲染后，用「单次 nft -f」提交为一个 netlink 事务：
+#   * 任一语句失败 → 整批回滚，内核里的旧规则保持不变（不会出现“先删后加”的
+#     fail-open 窗口）；成功后才把候选文件替换为 active.nft。
+#   * `add table` 对已存在的 table 不报错（nft(8)：add 与 create 的唯一区别）。
+#   * `flush table` 清空该 table 的 chains/rules；本插件不使用 named set，
+#     白名单以规则内 anonymous set 表达，随规则一起被清空重建。
+#
+# 只放行白名单目的地（答题/学习站点 IP/CIDR），其余 forward 一律 drop。
+# 注：MVP 对整个 forward 链生效（单家庭路由器，所有 LAN 终端一视同仁）；
+#     按终端组/多网段放行属 V2（需要设备分组，docs/06 §2.1）。
+#
+# @WHITELIST4@ / @WHITELIST6@ 由 state.sh 用已校验的 IP/CIDR 渲染；
+# 白名单为空时整行删除（不生成空 anonymous set）。
+# 本文件只作为模板被读取，不会被 shell 解释。
+# =============================================================================
+add table inet kids_remote
+flush table inet kids_remote
+add chain inet kids_remote forward { type filter hook forward priority filter; policy accept; }
+add rule inet kids_remote forward ip daddr { @WHITELIST4@ } accept
+add rule inet kids_remote forward ip6 daddr { @WHITELIST6@ } accept
+add rule inet kids_remote forward counter
+add rule inet kids_remote forward drop
+# @CAPTIVE_BEGIN@
+# ---- 可选 captive redirect（默认关；仅 locked/answering 态；由 state.sh 按 UCI 渲染） ----
+# 说明：nat prerouting 对「从 LAN 进入、去往非本机地址」的 tcp/80 做受控 redirect 到答题页；
+#       fib daddr type != local 避免劫持访问路由器自身管理页（如 LuCI）；DNS 劫持属 V2。
+add chain inet kids_remote captive { type nat hook prerouting priority dstnat; policy accept; }
+add rule inet kids_remote captive iifname "@CAPTIVE_IF@" tcp dport 80 fib daddr type != local redirect to :@CAPTIVE_PORT@
+# @CAPTIVE_END@

@@ -1,0 +1,14 @@
+{
+  "name": "kids-router-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Real-broker (aedes + mqtt.js) end-to-end harness for router-agent (docs/06 §3, 契约 A19/A20 端侧部分)",
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "dependencies": {
+    "aedes": "1.0.2",
+    "mqtt": "5.14.1"
+  }
+}

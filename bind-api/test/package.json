@@ -1,0 +1,6 @@
+{
+  "name": "kids-bind-api-tests",
+  "private": true,
+  "type": "module",
+  "main": "../unit-test-entry.js"
+}

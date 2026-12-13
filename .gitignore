@@ -1,0 +1,59 @@
+# 密钥与环境
+.env
+.env.*
+!.env.example
+
+# 证书与私钥
+certs/*
+!certs/.gitkeep
+*.pem
+*.key
+*.crt
+*.p12
+*.bks
+*.jks
+!certs/client-ca.crt.example
+
+# 备份
+backups/
+*.sql.gz
+*.dump
+
+# 依赖与构建产物
+node_modules/
+**/node_modules/
+bind-api/node_modules/
+dist/
+build/
+*.tgz
+
+# 日志与临时文件
+*.log
+logs/
+tmp/
+.DS_Store
+Thumbs.db
+
+# IDE
+.idea/
+.vscode/
+*.swp
+
+# 测试与覆盖率
+coverage/
+test-results/
+*.snap
+
+# OpenWrt / Android 构建产物（后续）
+router-agent/bin/
+router-agent/build_dir/
+android-app/.gradle/
+android-app/build/
+android-app/local.properties
+android-app/*.iml
+
+# 交付物（APK/ipk/固件，不随仓库分发）
+deliverables/
+
+# Android 构建缓存（Gradle/Kotlin sessions）
+android-app/.kotlin/

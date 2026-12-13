@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# tests/staging-mock/bin/crontab
+# crontab shim：预检用 `crontab -l | grep backup-postgres.sh` 判断备份 cron 是否配置。
+# 返回一条 mock 备份 cron，使预检 OPS-03 走 PASS 分支；不触碰真实 crontab。
+set -u
+case "${1:-}" in
+  -l)
+    printf '# mock crontab (tests/staging-mock)\n'
+    printf '15 3 * * * cd /repo && ./scripts/backup-postgres.sh >> backups/cron.log 2>&1\n'
+    printf '30 3 * * * cd /repo && ./scripts/cleanup-retention.sh >> backups/retention.log 2>&1\n'
+    exit 0 ;;
+  -e|-r) printf '[mock-crontab] 拒绝执行 %s（测试只读）\n' "$1" >&2; exit 1 ;;
+  *) exit 0 ;;
+esac

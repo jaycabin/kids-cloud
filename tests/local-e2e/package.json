@@ -1,0 +1,15 @@
+{
+  "name": "kids-local-e2e",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Local MQTT end-to-end harness (aedes + mqtt + PGlite) for bind-api contract §4/§5/A1–A14",
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "dependencies": {
+    "@electric-sql/pglite": "0.6.3",
+    "aedes": "1.0.2",
+    "mqtt": "5.14.1"
+  }
+}

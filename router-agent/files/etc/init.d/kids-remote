@@ -1,0 +1,115 @@
+#!/bin/sh /etc/rc.common
+# =============================================================================
+# kids-remote · procd 服务（OpenWrt 23.05）
+#
+# 实例：
+#   agent    MQTT 主循环（连接/订阅/校验/执行/回执/退避重连）
+#   watchdog 本地策略守护（unlock 到期自动回 locked；agent 心跳陈旧告警）
+#   portal   本地答题页 uhttpd 实例（仅 UCI quiz_portal_enabled=1 时启动；
+#            独立 uhttpd 进程/端口，不改系统 uhttpd 配置）
+#
+# enable/disable 由 procd 默认实现；start/stop/restart/reload 见下。
+# reload（ubus call service ... 或 /etc/init.d/kids-remote reload）会重启实例，
+# 使 UCI 变更生效；procd 也监听 /etc/config/kids-remote 的 file 依赖。
+# =============================================================================
+
+START=95
+STOP=10
+USE_PROCD=1
+
+PROG=/usr/lib/kids-remote/agent.sh
+WATCHDOG=/usr/lib/kids-remote/watchdog.sh
+
+start_service() {
+	local enabled
+	config_load kids-remote
+	config_get_bool enabled main enabled 1
+	[ "$enabled" = 1 ] || {
+		logger -t kids-remote "service disabled by UCI (option enabled=0); not starting"
+		return 0
+	}
+
+	procd_open_instance agent
+	procd_set_param command "$PROG"
+	# procd respawn <threshold秒> <timeout秒> <retry次>：1 小时内最多 5 次重启，
+	# 每次等待 5s；超过阈值后 procd 不再自动拉起（避免崩溃循环打爆 CPU/日志）。
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param file /etc/config/kids-remote
+	procd_set_param env KIDS_LOG_TAG=kids-remote
+	procd_close_instance
+
+	procd_open_instance watchdog
+	procd_set_param command "$WATCHDOG" --interval 30
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param file /etc/config/kids-remote
+	procd_set_param env KIDS_LOG_TAG=kids-remote
+	procd_close_instance
+
+	# 本地答题页：独立 uhttpd 实例（仅 portal_enabled=1 时启动；不动系统 uhttpd 配置）。
+	# docroot 内 cgi-bin/quiz 是固定 exec 到 /usr/share/kids-remote/cgi-bin/quiz 的包装脚本。
+	# 监听地址来自 UCI quiz_portal_bind（默认 0.0.0.0）；生成独立 uhttpd 配置
+	# /var/run/kids-remote/uhttpd.conf（-c），从而不影响系统 /etc/config/uhttpd。
+	local portal_enabled portal_port portal_bind listen_addr portal_conf
+	config_get_bool portal_enabled main quiz_portal_enabled 0
+	if [ "$portal_enabled" = 1 ]; then
+		config_get portal_port main quiz_portal_port 8080
+		case "$portal_port" in
+			'' | *[!0-9]*) portal_port=8080 ;;
+		esac
+		{ [ "$portal_port" -ge 1024 ] && [ "$portal_port" -le 65535 ]; } 2>/dev/null || portal_port=8080
+		config_get portal_bind main quiz_portal_bind '0.0.0.0'
+		case "$portal_bind" in
+			'' | *[!0-9A-Fa-f:.]*)
+				logger -t kids-remote "quiz portal: invalid quiz_portal_bind, fallback 0.0.0.0"
+				portal_bind='0.0.0.0'
+				;;
+		esac
+		# IPv6 监听地址在 uhttpd 配置里需加方括号
+		case "$portal_bind" in
+			*:*) listen_addr="[$portal_bind]:$portal_port" ;;
+			*) listen_addr="$portal_bind:$portal_port" ;;
+		esac
+		mkdir -p /var/run/kids-remote 2>/dev/null
+		portal_conf=/var/run/kids-remote/uhttpd.conf
+		cat >"$portal_conf" <<EOF
+config uhttpd 'kids_remote_portal'
+	listen_http '$listen_addr'
+	list cgi_prefix '/cgi-bin'
+	option home '/usr/share/kids-remote/www'
+	option no_symlinks '1'
+	option script_timeout '30'
+	option network_timeout '30'
+	option max_connections '32'
+EOF
+		chmod 600 "$portal_conf" 2>/dev/null
+		# 提示：默认 0.0.0.0 会监听所有接口；建议改 LAN IP 或仅放行 LAN→设备端口
+		logger -t kids-remote "quiz portal bind=$listen_addr docroot=/usr/share/kids-remote/www"
+		procd_open_instance portal
+		procd_set_param command /usr/sbin/uhttpd -f -c "$portal_conf"
+		procd_set_param respawn 3600 5 5
+		procd_set_param stdout 1
+		procd_set_param stderr 1
+		procd_set_param file /etc/config/kids-remote
+		procd_close_instance
+		logger -t kids-remote "quiz portal enabled on $listen_addr (standalone uhttpd)"
+	else
+		logger -t kids-remote "quiz portal disabled by UCI (quiz_portal_enabled=$portal_enabled)"
+	fi
+}
+
+reload_service() {
+	# UCI 修改后重启（先停后起；agent 的 LWT 会在断开时发 offline，重启后发 online）
+	stop
+	start
+}
+
+service_triggers() {
+	procd_add_reload_trigger "kids-remote"
+	# 网络/接口配置变化（WAN 重拨、切网、换 DNS）后重启实例，让 MQTT 立刻重连；
+	# 启动顺序上 START=95 晚于 network/firewall，保证首次启动时网络栈已就绪。
+	procd_add_reload_trigger "network"
+}

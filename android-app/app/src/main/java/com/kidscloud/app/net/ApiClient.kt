@@ -1,0 +1,431 @@
+package com.kidscloud.app.net
+
+import com.kidscloud.app.BuildConfig
+import com.kidscloud.app.util.Logx
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.IOException
+import java.io.InterruptedIOException
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+import java.net.UnknownHostException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
+import java.security.cert.CertificateExpiredException
+import java.security.cert.CertificateNotYetValidException
+import java.util.GregorianCalendar
+import java.util.TimeZone
+import java.util.concurrent.TimeUnit
+import javax.net.ssl.SSLHandshakeException
+import javax.net.ssl.SSLPeerUnverifiedException
+
+/** 登录成功后落库的信息（契约 §6.2 P1：200 {token, token_expires_at, user_id}）。 */
+data class SessionToken(
+    val token: String,
+    val userId: String,
+    val expiresAtEpochMs: Long,
+)
+
+/** 设备列表项（契约 §6.2 P4：{device_id, display_name, bound_at, role}）。 */
+data class DeviceInfo(
+    val deviceId: String,
+    val displayName: String?,
+    val boundAtIso: String?,
+    val role: String,
+)
+
+/** 绑定结果（契约 §6.2 P5：200 {ok:true, device_id, bound_at}）。 */
+data class BindResult(
+    val deviceId: String,
+    val boundAtIso: String?,
+)
+
+/**
+ * 错误分类：用于 UI 决定提示/跳转（401 → 重新登录；429 → 倒计时；403/409 → 刷新列表）。
+ */
+enum class ApiErrorKind {
+    BAD_REQUEST,        // 400
+    UNAUTHORIZED,       // 401（含 token 过期）
+    FORBIDDEN,          // 403
+    CONFLICT,           // 409
+    RATE_LIMITED,       // 429
+    SERVER_ERROR,       // 5xx
+    BAD_RESPONSE,       // 响应解析失败
+    TIMEOUT,            // 连接/读取超时
+    TLS,                // 证书/握手失败
+    NETWORK,            // 网络不可达/DNS
+    UNKNOWN,
+}
+
+/**
+ * 统一 API 异常：userMessage 可直接展示给家长；serverCode/requestId 用于排障（不含凭据）。
+ */
+class ApiException(
+    val kind: ApiErrorKind,
+    val httpStatus: Int = 0,
+    val serverCode: String? = null,
+    userMessage: String,
+    val retryAfterSeconds: Long? = null,
+    val requestId: String? = null,
+    cause: Throwable? = null,
+) : Exception(userMessage, cause) {
+
+    val userMessage: String
+        get() = message.orEmpty()
+
+    override fun toString(): String =
+        "ApiException(kind=$kind, httpStatus=$httpStatus, serverCode=$serverCode, requestId=$requestId)"
+}
+
+/**
+ * bind-api HTTP 客户端（契约 §6）：
+ *   P1 POST /api/auth/login（无鉴权）
+ *   P4 GET  /api/devices（Bearer JWT）
+ *   P5 POST /api/bind（Bearer JWT）
+ *   P6 POST /api/unbind（Bearer JWT）
+ *
+ * 安全约束：
+ *  - 只允许 https://（BuildConfig.API_BASE_URL 由 API_HOST 生成；仓库不写死真实域名）；
+ *  - Authorization 头不写日志（不添加 OkHttp 的请求日志拦截器，避免 JWT 泄漏）；
+ *  - 错误响应按契约 §6.1 的 {error,message,request_id} 解析，429 读取 Retry-After。
+ */
+class ApiClient(
+    private val tokenProvider: () -> String?,
+    /** API 基址提供器：正式版可由「服务器设置」运行时覆盖（默认 BuildConfig.API_BASE_URL）。 */
+    private val baseUrlProvider: () -> String = { BuildConfig.API_BASE_URL },
+    private val httpClient: OkHttpClient = defaultHttpClient(),
+) {
+
+    // ---------------- 公开 API ----------------
+
+    suspend fun login(userId: String, password: String): SessionToken = io {
+        val body = JSONObject()
+            .put("user_id", userId)
+            .put("password", password)
+        val result = callAndRead(newJsonRequest("POST", "/api/auth/login", body, authenticated = false))
+        if (!result.isSuccessful) throw toHttpException(result)
+
+        val json = parseJsonObject(result.body)
+        val token = json.optString("token")
+        if (token.isBlank()) {
+            throw ApiException(
+                ApiErrorKind.BAD_RESPONSE,
+                result.code,
+                null,
+                "服务器响应缺少 token，请确认 API_HOST 指向正确的 bind-api",
+                requestId = result.requestIdHeader,
+            )
+        }
+        SessionToken(
+            token = token,
+            userId = json.optString("user_id").ifBlank { userId },
+            expiresAtEpochMs = parseIso8601EpochMs(json.optString("token_expires_at")),
+        )
+    }
+
+    suspend fun devices(): List<DeviceInfo> = io {
+        val result = callAndRead(newJsonRequest("GET", "/api/devices", null, authenticated = true))
+        if (!result.isSuccessful) throw toHttpException(result)
+
+        val json = parseJsonObject(result.body)
+        val array: JSONArray = json.optJSONArray("devices") ?: JSONArray()
+        val devices = ArrayList<DeviceInfo>(array.length())
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val deviceId = item.optString("device_id")
+            if (deviceId.isBlank()) continue
+            devices.add(
+                DeviceInfo(
+                    deviceId = deviceId,
+                    displayName = item.optString("display_name").ifBlank { null },
+                    boundAtIso = item.optString("bound_at").ifBlank { null },
+                    role = item.optString("role").ifBlank { "owner" },
+                ),
+            )
+        }
+        devices
+    }
+
+    suspend fun bind(deviceId: String, bindCode: String): BindResult = io {
+        val body = JSONObject()
+            .put("device_id", deviceId)
+            .put("bind_code", bindCode)
+        val result = callAndRead(newJsonRequest("POST", "/api/bind", body, authenticated = true))
+        if (!result.isSuccessful) throw toHttpException(result)
+
+        val json = parseJsonObject(result.body)
+        BindResult(
+            deviceId = json.optString("device_id").ifBlank { deviceId },
+            boundAtIso = json.optString("bound_at").ifBlank { null },
+        )
+    }
+
+    suspend fun unbind(deviceId: String): Unit = io {
+        val body = JSONObject().put("device_id", deviceId)
+        val result = callAndRead(newJsonRequest("POST", "/api/unbind", body, authenticated = true))
+        // 契约 P6：成功为 204；兼容代理层把 204 转 200 的情况。
+        if (!result.isSuccessful) throw toHttpException(result)
+        Logx.i("unbind 成功（device=${Logx.maskId(deviceId)}，HTTP ${result.code}）")
+        Unit
+    }
+
+    // ---------------- 请求构造 ----------------
+
+    private fun newJsonRequest(
+        method: String,
+        path: String,
+        body: JSONObject?,
+        authenticated: Boolean,
+    ): Request {
+        val builder = Request.Builder()
+            .url(baseUrlProvider().trimEnd('/') + path)
+            .header("Accept", "application/json")
+
+        if (authenticated) {
+            builder.header("Authorization", "Bearer ${requireToken()}")
+        }
+        val requestBody: RequestBody? = body?.toString()?.toRequestBody(JSON_MEDIA_TYPE)
+        builder.method(method, requestBody)
+        return builder.build()
+    }
+
+    private fun requireToken(): String {
+        val token = tokenProvider()?.takeIf { it.isNotBlank() }
+            ?: throw ApiException(
+                ApiErrorKind.UNAUTHORIZED,
+                0,
+                "invalid_token",
+                "登录状态已失效，请重新登录",
+            )
+        return token
+    }
+
+    private fun callAndRead(request: Request): HttpResult {
+        val response = try {
+            httpClient.newCall(request).execute()
+        } catch (e: Exception) {
+            throw toNetworkException(e)
+        }
+        return response.use {
+            val body = runCatching { it.body?.string() }.getOrNull()
+            HttpResult(
+                code = it.code,
+                body = body,
+                retryAfterHeader = it.header("Retry-After"),
+                requestIdHeader = it.header("x-request-id"),
+            )
+        }
+    }
+
+    // ---------------- 错误映射 ----------------
+
+    /**
+     * HTTP 错误 → 人话（契约 §6.2；错误码语义见 docs/06 §4.6）。
+     * 401 invalid_credentials / 401 过期 / 403 forbidden / 409 already_bound / 429 locked / 400 invalid_bind_code。
+     */
+    private fun toHttpException(result: HttpResult): ApiException {
+        val retryAfter = result.retryAfterHeader?.trim()?.toLongOrNull()
+        val envelope = parseErrorEnvelope(result.body)
+        val serverCode = envelope.first
+        val serverMessage = envelope.second
+        val requestId = result.requestIdHeader ?: envelope.third
+        val status = result.code
+
+        val kind = when {
+            status == 400 -> ApiErrorKind.BAD_REQUEST
+            status == 401 -> ApiErrorKind.UNAUTHORIZED
+            status == 403 -> ApiErrorKind.FORBIDDEN
+            status == 409 -> ApiErrorKind.CONFLICT
+            status == 429 -> ApiErrorKind.RATE_LIMITED
+            status in 500..599 -> ApiErrorKind.SERVER_ERROR
+            else -> ApiErrorKind.UNKNOWN
+        }
+
+        val message = when {
+            status == 401 && serverCode == "invalid_credentials" -> "账号或密码错误"
+            status == 401 -> "登录状态已过期，请重新登录"
+            status == 429 && serverCode == "locked" -> buildString {
+                append("尝试过于频繁，已被临时锁定")
+                retryAfter?.let { append("（约 ").append(it).append(" 秒后可重试）") }
+            }
+            status == 429 -> buildString {
+                append("尝试过于频繁，已被临时锁定")
+                retryAfter?.let { append("（约 ").append(it).append(" 秒后可重试）") }
+            }
+            status == 400 && serverCode == "invalid_bind_code" ->
+                "绑定码错误或设备不存在（为安全起见服务端不区分，请核对 6 位绑定码）"
+            status == 400 -> "请求参数无效（$serverCode）"
+            status == 403 && serverCode == "forbidden" ->
+                "无权限：设备可能已绑定到其他家长，或你不是该设备所有者"
+            status == 403 -> "无权限：设备可能已绑定到其他家长，或你不是该设备所有者"
+            status == 409 && serverCode == "already_bound" -> "设备已绑定到当前账号"
+            status == 409 -> "操作冲突：设备状态已变化，请刷新后重试"
+            status == 404 -> "接口不存在（请确认 API_HOST 与 bind-api 版本）"
+            status in 500..599 -> "服务器暂时不可用（HTTP $status），请稍后重试"
+            else -> "请求失败（HTTP $status${serverCode?.let { " / $it" } ?: ""}）"
+        }
+
+        // serverMessage 只用于内部日志，不直接展示（避免透出服务端细节/英文文案）。
+        if (!serverMessage.isNullOrBlank()) {
+            Logx.w("API 返回错误：HTTP $status code=$serverCode")
+        }
+        return ApiException(kind, status, serverCode, message, retryAfter, requestId)
+    }
+
+    /** 网络/TLS 异常 → 可区分的提示（docs/06 §4.6：证书问题 / 时间问题 / 网络不可达）。 */
+    private fun toNetworkException(throwable: Throwable): ApiException = when (throwable) {
+        is SSLPeerUnverifiedException -> ApiException(
+            ApiErrorKind.TLS,
+            userMessage = "证书校验失败：服务器域名与证书 SAN 不匹配（检查 MQTT/API 域名与 CA 链）",
+            cause = throwable,
+        )
+        is SSLHandshakeException -> {
+            val cause = throwable.cause
+            val message = when {
+                cause is CertificateExpiredException ->
+                    "证书校验失败：服务器证书已过期（请检查服务器证书与系统时间）"
+                cause is CertificateNotYetValidException ->
+                    "证书校验失败：证书尚未生效（请检查设备时间/NTP）"
+                cause is CertPathValidatorException || cause is CertificateException ->
+                    "证书校验失败：不是受信任的 CA 链（检查 res/raw/kids_ca.pem 是否为根+中间证书）"
+                else -> "TLS 握手失败：请检查系统时间是否准确、网络是否被中间设备拦截"
+            }
+            ApiException(ApiErrorKind.TLS, userMessage = message, cause = throwable)
+        }
+        is SocketTimeoutException -> ApiException(
+            ApiErrorKind.TIMEOUT,
+            userMessage = "请求超时，请检查网络后重试",
+            cause = throwable,
+        )
+        is InterruptedIOException -> ApiException(
+            ApiErrorKind.TIMEOUT,
+            userMessage = "请求被中断/超时，请重试",
+            cause = throwable,
+        )
+        is UnknownHostException -> ApiException(
+            ApiErrorKind.NETWORK,
+            userMessage = "无法解析服务器域名，请检查网络与 DNS",
+            cause = throwable,
+        )
+        is ConnectException -> ApiException(
+            ApiErrorKind.NETWORK,
+            userMessage = "无法连接服务器，请检查网络或稍后重试",
+            cause = throwable,
+        )
+        is IOException -> ApiException(
+            ApiErrorKind.NETWORK,
+            userMessage = "网络不可用，请检查网络连接",
+            cause = throwable,
+        )
+        else -> ApiException(
+            ApiErrorKind.UNKNOWN,
+            userMessage = "请求处理失败，请稍后重试",
+            cause = throwable,
+        )
+    }
+
+    // ---------------- 工具 ----------------
+
+    private fun parseJsonObject(raw: String?): JSONObject {
+        if (raw.isNullOrBlank()) return JSONObject()
+        return try {
+            JSONObject(raw)
+        } catch (e: Exception) {
+            throw ApiException(
+                ApiErrorKind.BAD_RESPONSE,
+                userMessage = "服务器响应格式异常，请确认 API_HOST 指向正确的 bind-api",
+                cause = e,
+            )
+        }
+    }
+
+    /** 解析契约 §6.1 错误响应 {"error","message","request_id"}。 */
+    private fun parseErrorEnvelope(raw: String?): Triple<String?, String?, String?> {
+        if (raw.isNullOrBlank()) return Triple(null, null, null)
+        return try {
+            val json = JSONObject(raw)
+            val error = json.optString("error").ifBlank { null }
+            val message = json.optString("message").ifBlank { null }
+            val requestId = json.optString("request_id").ifBlank { null }
+            Triple(error, message, requestId)
+        } catch (_: Exception) {
+            Triple(null, null, null)
+        }
+    }
+
+    private data class HttpResult(
+        val code: Int,
+        val body: String?,
+        val retryAfterHeader: String?,
+        val requestIdHeader: String?,
+    ) {
+        val isSuccessful: Boolean = code in 200..299
+    }
+
+    /** 统一切 IO 线程并把异常收敛为 ApiException（不吞 CancellationException）。 */
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) {
+        try {
+            block()
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw toNetworkException(e)
+        } catch (e: Exception) {
+            throw ApiException(
+                ApiErrorKind.UNKNOWN,
+                userMessage = "请求失败（${e.javaClass.simpleName}），请稍后重试",
+                cause = e,
+            )
+        }
+    }
+
+    companion object {
+        private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
+
+        /**
+         * 解析 bind-api 返回的 ISO8601（如 2026-12-19T12:00:00.000Z）。
+         * 用 GregorianCalendar(UTC) 解析，避免 API 24/25 上 java.time 需 desugar 的问题。
+         */
+        internal fun parseIso8601EpochMs(iso: String?): Long {
+            if (iso.isNullOrBlank()) return 0L
+            val match = Regex("(\\d{4})-(\\d{2})-(\\d{2})[T ](\\d{2}):(\\d{2}):(\\d{2})").find(iso.trim())
+                ?: return 0L
+            return try {
+                val (year, month, day, hour, minute, second) = match.destructured
+                val calendar = GregorianCalendar(TimeZone.getTimeZone("UTC"))
+                calendar.clear()
+                calendar.set(
+                    year.toInt(),
+                    month.toInt() - 1,
+                    day.toInt(),
+                    hour.toInt(),
+                    minute.toInt(),
+                    second.toInt(),
+                )
+                calendar.timeInMillis
+            } catch (_: Exception) {
+                0L
+            }
+        }
+    }
+}
+
+/**
+ * 默认 OkHttp 客户端（不添加任何请求日志拦截器：Authorization 头/JWT 禁止进日志）。
+ * 放在 companion 之外，避免构造器默认参数引用 companion 私有成员引发的兼容性问题。
+ */
+private fun defaultHttpClient(): OkHttpClient = OkHttpClient.Builder()
+    .connectTimeout(10, TimeUnit.SECONDS)
+    .readTimeout(20, TimeUnit.SECONDS)
+    .writeTimeout(20, TimeUnit.SECONDS)
+    .callTimeout(30, TimeUnit.SECONDS)
+    .retryOnConnectionFailure(true)
+    .build()
+

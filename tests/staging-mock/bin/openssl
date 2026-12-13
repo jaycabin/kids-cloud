@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+# tests/staging-mock/bin/openssl
+# openssl shim：
+#   - `openssl rand -hex N`：固定 mock 串（确定性，便于断言日志不泄露）
+#   - `openssl s_client ...`：成功握手 / 旧 TLS(-tls1/-tls1_1) 拒绝 / fail_tls=1 时证书校验失败
+#   - 其余子命令（x509/pkey 等）：委托给真实 openssl（预检证书检查用），不可用时非零退出
+# 场景开关：fail_tls=1 → s_client 输出 "Verify return code: 10"（构造冒烟失败）
+set -u
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/_common.sh"
+
+fail_tls="$(mock_scenario fail_tls 0)"
+
+case "${1:-}" in
+  rand)
+    hexlen=24
+    if [[ "${2:-}" == "-hex" ]]; then hexlen=$(( ${3:-12} * 2 )); fi
+    const="0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    printf '%s\n' "${const:0:hexlen}"
+    exit 0 ;;
+  s_client)
+    for a in "$@"; do
+      case "$a" in
+        -tls1|-tls1_1)
+          printf '[mock-openssl] legacy TLS (%s) rejected: protocol disabled\n' "$a" >&2
+          exit 1 ;;
+      esac
+    done
+    mock_record "openssl s_client"
+    if [[ "$fail_tls" == "1" ]]; then
+      printf 'CONNECTED(00000003)\nProtocol  : TLSv1.3\nCipher    : TLS_AES_256_GCM_SHA384\nVerify return code: 10 (certificate has expired)\n'
+    else
+      printf 'CONNECTED(00000003)\nProtocol  : TLSv1.3\nCipher    : TLS_AES_256_GCM_SHA384\nVerify return code: 0 (ok)\n'
+    fi
+    exit 0 ;;
+  *)
+    if [[ -n "${MOCK_REAL_OPENSSL:-}" && -x "${MOCK_REAL_OPENSSL}" ]]; then
+      exec "${MOCK_REAL_OPENSSL}" "$@"
+    fi
+    printf '[mock-openssl] 未实现的子命令（且 MOCK_REAL_OPENSSL 不可用）：%s\n' "${1:-}" >&2
+    exit 1 ;;
+esac

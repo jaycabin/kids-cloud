@@ -1,0 +1,7 @@
+# bind-api 本地忽略项（根 .gitignore 由 Lead 维护，本文件只覆盖本子目录）
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+.tmp*

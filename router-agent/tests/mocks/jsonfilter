@@ -1,0 +1,159 @@
+#!/usr/bin/env node
+// =============================================================================
+// TEST MOCK · jsonfilter（OpenWrt jsonfilter 的最小兼容实现，测试专用）
+//
+// 支持 kids-remote 用到的表达式子集：
+//   -s <json> | -i <file>   输入 JSON
+//   -e <expr>               表达式：@、@.field、@.arr[*].field、@.arr[N].field、
+//                           @.arr[*]、@.arr[N].options[M]
+// 输出：标量（字符串去引号/数字原样）每行一个；对象/数组输出 JSON 文本。
+// 无效 JSON → stderr + exit 4（与真实 jsonfilter 的解析失败对齐）。
+//
+// 真实设备以 OpenWrt jsonfilter 为准；本 mock 只服务本仓库测试（README 未验证项）。
+// 注：仓库根 package.json 为 "type":"module"，故本 mock 使用 ESM 语法。
+// =============================================================================
+import fs from 'node:fs'
+
+// 测试用：记录 argv（用于断言题库内容/答案不经 jsonfilter argv 泄露）
+if (process.env.MOCK_JSONFILTER_LOG) {
+  try {
+    fs.appendFileSync(process.env.MOCK_JSONFILTER_LOG, process.argv.slice(2).join(' ') + '\n')
+  } catch {
+    /* ignore */
+  }
+}
+
+let jsonText = null
+let expr = ''
+let source = 'stdin'
+const args = process.argv.slice(2)
+for (let i = 0; i < args.length; i++) {
+  const a = args[i]
+  switch (a) {
+    case '-s':
+    case '--string':
+      jsonText = args[++i]
+      source = 'string'
+      break
+    case '-i':
+    case '--input':
+      source = args[++i]
+      break
+    case '-e':
+    case '--expression':
+      expr = args[++i]
+      break
+    case '-t':
+    case '--type':
+    case '-l':
+      i++ // 忽略不支持的选项及其值
+      break
+    default:
+      // 其余未知选项忽略（jsonfilter 也允许一些输出格式选项）
+      break
+  }
+}
+
+if (jsonText === null) {
+  if (source === 'stdin') {
+    try {
+      jsonText = fs.readFileSync(0, 'utf8')
+    } catch {
+      jsonText = ''
+    }
+  } else {
+    try {
+      jsonText = fs.readFileSync(source, 'utf8')
+    } catch {
+      console.error('mock-jsonfilter: cannot read input file')
+      process.exit(4)
+    }
+  }
+}
+
+let root
+try {
+  root = JSON.parse(jsonText)
+} catch {
+  console.error('mock-jsonfilter: cannot parse json')
+  process.exit(4)
+}
+
+function isPlainObject(v) {
+  return v !== null && typeof v === 'object' && !Array.isArray(v)
+}
+
+/** 拆分 '@.a[0].b[*].c' 为 ['a[0]','b[*]','c'] */
+function tokensOf(path) {
+  const raw = path.replace(/^@\.?/, '')
+  if (raw === '') return []
+  return raw.split('.').filter((t) => t.length > 0)
+}
+
+/**
+ * 计算一个 token 作用于一组值的展开结果。
+ * token 形式：name | name[N] | name[*] | [N] | [*]
+ */
+function applyToken(values, token, out) {
+  const m = token.match(/^([A-Za-z_][A-Za-z0-9_]*)?(\[(\*|\d+)\])?$/)
+  if (!m) throw new Error('unsupported expression token: ' + token)
+  const name = m[1]
+  const hasIndex = m[2] !== undefined
+  const index = m[3]
+
+  for (const value of values) {
+    if (name !== undefined) {
+      if (!isPlainObject(value) || !Object.prototype.hasOwnProperty.call(value, name)) continue
+      const child = value[name]
+      if (!hasIndex) {
+        out.push(child)
+      } else if (Array.isArray(child)) {
+        if (index === '*') child.forEach((item) => out.push(item))
+        else {
+          const n = Number(index)
+          if (n < child.length) out.push(child[n])
+        }
+      }
+    } else if (hasIndex && Array.isArray(value)) {
+      if (index === '*') value.forEach((item) => out.push(item))
+      else {
+        const n = Number(index)
+        if (n < value.length) out.push(value[n])
+      }
+    }
+  }
+}
+
+function formatValue(v) {
+  if (typeof v === 'string') return v
+  if (typeof v === 'number' || typeof v === 'boolean' || v === null) return String(v)
+  return JSON.stringify(v)
+}
+
+if (expr === '' || expr === '@') {
+  // 与真实 jsonfilter 类似：整体 JSON 序列化输出
+  process.stdout.write(JSON.stringify(root) + '\n')
+  process.exit(0)
+}
+
+if (!expr.startsWith('@')) {
+  console.error('mock-jsonfilter: unsupported expression')
+  process.exit(1)
+}
+
+let values = [root]
+try {
+  for (const token of tokensOf(expr)) {
+    const next = []
+    applyToken(values, token, next)
+    values = next
+  }
+} catch (e) {
+  console.error('mock-jsonfilter: ' + e.message)
+  process.exit(1)
+}
+
+for (const value of values) {
+  process.stdout.write(formatValue(value) + '\n')
+}
+process.exit(0)

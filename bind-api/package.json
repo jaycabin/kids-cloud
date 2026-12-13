@@ -1,0 +1,31 @@
+{
+  "name": "kids-bind-api",
+  "version": "0.1.0",
+  "private": true,
+  "description": "kids-cloud bind-api: parent auth, device binding, MQTT auth/ACL callbacks",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test test/*.test.js",
+    "test:unit": "node --test test/policy.test.js test/lockout.test.js",
+    "test:policy": "node --test test/policy.test.js",
+    "test:lockout": "node --test test/lockout.test.js",
+    "test:schema": "node --test test/schema.test.js",
+    "test:mqtt": "node --test test/mqtt-contract.test.js",
+    "test:bind-api": "node --test test/bind-api.test.js"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "2.2.2",
+    "fastify": "5.12.9",
+    "jsonwebtoken": "9.0.3",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

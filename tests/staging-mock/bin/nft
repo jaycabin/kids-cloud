@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# tests/staging-mock/bin/nft
+# nft shim：仅预检在 root 下读 `nft list ruleset`（grep 8883/80/443 端口规则），返回只读快照。
+set -u
+case "${1:-}" in
+  list)
+    printf 'table inet filter {\n  chain input {\n    tcp dport 8883 accept\n    tcp dport { 80, 443 } accept\n  }\n}\n'
+    exit 0 ;;
+  *) exit 0 ;;
+esac

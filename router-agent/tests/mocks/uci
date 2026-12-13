@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# =============================================================================
+# TEST MOCK · uci（只实现 uci -q get kids-remote.main.<option>）
+#
+# 从 $MOCK_UCI_CONFIG 指定的 UCI 文件读取（格式与 /etc/config/kids-remote 一致）。
+# =============================================================================
+set -u
+
+cfg="${MOCK_UCI_CONFIG:-/etc/config/kids-remote}"
+quiet=0
+args=()
+while [[ $# -gt 0 ]]; do
+	case "$1" in
+		-q | --quiet)
+			quiet=1
+			shift
+			;;
+		*)
+			args+=("$1")
+			shift
+			;;
+	esac
+done
+
+[[ "${args[0]:-}" == "get" ]] || {
+	((quiet)) || printf 'mock-uci: only "get" is implemented\n' >&2
+	exit 1
+}
+
+key="${args[1]:-}"
+config=${key%%.*}
+rest=${key#*.}
+section=${rest%%.*}
+option=${rest#*.}
+if [[ "$config" != "kids-remote" ]]; then
+	((quiet)) || printf 'mock-uci: entry not found\n' >&2
+	exit 1
+fi
+
+val=$(
+	awk -v sec="$section" -v opt="$option" '
+		$1 == "config" {
+			name = $3
+			gsub(/\047/, "", name)
+			insec = (name == sec)
+			next
+		}
+		insec && $1 == "option" && $2 == opt {
+			v = $3
+			for (i = 4; i <= NF; i++) v = v " " $i
+			gsub(/\047/, "", v)
+			print v
+			exit
+		}
+	' "$cfg" 2>/dev/null
+)
+
+if [[ -n "$val" ]]; then
+	printf '%s\n' "$val"
+	exit 0
+fi
+((quiet)) || printf 'mock-uci: entry not found\n' >&2
+exit 1

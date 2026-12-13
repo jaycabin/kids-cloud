@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  demo 变体专用 Manifest 覆盖（仅 src/demo 源集参与 demo 构建）：
+  - demo 变体跳过登录：移除登录页（MainActivity 作为唯一 launcher 直接进入示例数据，
+    launcher 声明在 main Manifest）；旧登录/设备列表/控制页代码仍在，非 demo 变体行为不变；
+  - 新 UI 二级页（设备详情/应用详情/答题看板/答题记录/网络与访客）。
+  - 说明：MainActivity/二级页已在 main Manifest 声明，这里仅做 demo 差异（移除登录页）。
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <application>
+        <activity
+            android:name=".v2.DeviceDetailActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2" />
+        <activity
+            android:name=".v2.AppDetailActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2" />
+        <activity
+            android:name=".v2.QuizDashboardActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2" />
+        <activity
+            android:name=".v2.QuizRecordActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2" />
+        <activity
+            android:name=".v2.GuestActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2" />
+
+        <!-- demo 下移除登录入口：应用启动即进入新 UI（跳过登录，使用本地示例数据）。 -->
+        <activity
+            android:name=".v2.LoginActivity"
+            tools:node="remove" />
+        <activity
+            android:name=".ui.LoginActivity"
+            tools:node="remove" />
+    </application>
+</manifest>

@@ -1,0 +1,38 @@
+#!/bin/sh
+# =============================================================================
+# kids-remote · uci-defaults：本地答题页（quiz portal）运行条件幂等补齐
+#
+# 在「首次启动 / sysupgrade 后 / opkg postinst」执行：
+#   * 创建 /etc/kids-remote（700）与运行目录；
+#   * 若 quiz.key 缺失则随机生成 32 字节 hex（600）——HMAC 会话令牌密钥，
+#     绝不入包、绝不进日志；已存在时不覆盖（轮换见 README §15.8）；
+#   * 收紧题库文件权限（600：含答案，只在服务端）。
+# 默认 quiz_portal_enabled=0（升级不改变行为）；开启步骤见 README §15。
+#
+# KIDS_SIM_ROOT：仅用于 tools/simulate-install.mjs 的离线生命周期模拟（写入重定向到
+# 临时 rootfs）；生产环境该变量为空，所有路径与行为保持不变。
+# =============================================================================
+[ -n "$IPKG_INSTROOT" ] && exit 0
+
+_R="${KIDS_SIM_ROOT:-}"
+
+umask 077
+mkdir -p "${_R}/etc/kids-remote" "${_R}/run/kids-remote" 2>/dev/null
+chmod 700 "${_R}/etc/kids-remote" 2>/dev/null
+chmod 755 "${_R}/run/kids-remote" 2>/dev/null
+
+KEY_FILE="${_R}/etc/kids-remote/quiz.key"
+if [ ! -s "$KEY_FILE" ]; then
+	if command -v openssl >/dev/null 2>&1; then
+		openssl rand -hex 32 >"$KEY_FILE" 2>/dev/null || true
+	fi
+	if [ ! -s "$KEY_FILE" ]; then
+		head -c 32 /dev/urandom 2>/dev/null | od -An -tx1 | tr -d ' \n' >"$KEY_FILE" 2>/dev/null || true
+	fi
+fi
+[ -s "$KEY_FILE" ] && chmod 600 "$KEY_FILE" 2>/dev/null
+
+# 题库含答案：只允许 root 读（0600）；升级时 opkg conffiles 保留用户改过的题库
+chmod 600 "${_R}/etc/kids-remote/questions.json" 2>/dev/null || true
+
+exit 0

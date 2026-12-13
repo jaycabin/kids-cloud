@@ -1,0 +1,27 @@
+# Android 构建产物与本地配置（仓库根 .gitignore 已有部分规则，这里补全模块内规则）
+.gradle/
+build/
+local.properties
+*.iml
+.idea/
+captures/
+.cxx/
+*.apk
+*.aab
+*.hprof
+kotlin/errors/
+
+# CA 占位/正式 CA：仓库根 .gitignore 忽略 *.pem，这里把内置 CA 白名单纳入版本库，
+# 否则 app/src/main/res/raw/kids_ca.pem（network_security_config 的 @raw/kids_ca 引用）会丢失。
+!/app/src/main/res/raw/kids_ca.pem
+
+# 不要提交真实 CA/密钥（占位文件只允许上面那一个）
+*.bks
+*.jks
+*.keystore
+
+# 构建产物 APK（本地验证用，不入库；tests/android/build-apk.sh 输出到 dist/）
+dist/
+
+# 本地 release 测试签名 keystore（build-apk.sh 生成，不入库；正式发布用 CI/正式密钥替代）
+.signing/

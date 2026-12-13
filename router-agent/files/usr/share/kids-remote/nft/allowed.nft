@@ -1,0 +1,9 @@
+# =============================================================================
+# kids-remote nftables 规则模板（allowed）：限时放行 / 关闭答题模式
+#
+# 与 blocked.nft 同为「单次 nft -f 原子事务」格式：add table + flush table + 空 forward 链
+# （policy accept，无过滤规则 = 恢复转发）。失败时整批回滚，旧规则不变。
+# =============================================================================
+add table inet kids_remote
+flush table inet kids_remote
+add chain inet kids_remote forward { type filter hook forward priority filter; policy accept; }

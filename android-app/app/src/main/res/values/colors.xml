@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kids_primary">#2E7D32</color>
+    <color name="kids_primary_dark">#1B5E20</color>
+    <color name="kids_primary_light">#A5D6A7</color>
+    <color name="kids_status_online">#2E7D32</color>
+    <color name="kids_status_offline">#C62828</color>
+    <color name="kids_status_unknown">#6D6D6D</color>
+    <color name="kids_text_secondary">#5F6368</color>
+    <color name="kids_error">#C62828</color>
+    <color name="kids_warning">#EF6C00</color>
+    <color name="v2_brand">#1FA971</color>
+    <color name="v2_brand_dark">#15805A</color>
+    <color name="v2_brand_soft">#E6F6EF</color>
+    <color name="v2_bg">#F6F7F9</color>
+    <color name="v2_surface">#FFFFFF</color>
+    <color name="v2_border">#E6E9EE</color>
+    <color name="v2_text_1">#1A1D21</color>
+    <color name="v2_text_2">#5B6470</color>
+    <color name="v2_text_3">#9AA3AF</color>
+    <color name="v2_success">#22C55E</color>
+    <color name="v2_warning">#F59E0B</color>
+    <color name="v2_danger">#EF4444</color>
+    <color name="v2_info">#3B82F6</color>
+    <color name="v2_success_soft">#E8F9EF</color>
+    <color name="v2_warning_soft">#FEF3E2</color>
+    <color name="v2_danger_soft">#FDEBEB</color>
+    <color name="v2_info_soft">#E8F1FE</color>
+    <color name="v2_cat_game">#EF4444</color>
+    <color name="v2_cat_video">#F59E0B</color>
+    <color name="v2_cat_social">#3B82F6</color>
+    <color name="v2_cat_study">#8B5CF6</color>
+    <color name="v2_cat_other">#6B7280</color>
+</resources>

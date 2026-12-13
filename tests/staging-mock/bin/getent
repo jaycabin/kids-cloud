@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# tests/staging-mock/bin/getent
+# getent shim：为假域名提供确定性解析（api 落在 Cloudflare 网段，mqtt 落源站直连 IP）。
+# 仅覆盖 scripts/staging-preflight.sh 使用的 `getent ahostsv4 <host>`（兼容 hosts/ahosts）。
+set -u
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/_common.sh"
+
+op="${1:-}"; host="${2:-}"
+case "$op" in
+  ahostsv4|ahosts|hosts) : ;;
+  *) exit 2 ;;
+esac
+case "$host" in
+  api.kids-mock.test)
+    printf '104.16.1.1      STREAM api.kids-mock.test\n104.16.1.1      DGRAM  \n104.16.1.1      RAW    \n'
+    exit 0 ;;
+  mqtt.kids-mock.test)
+    printf '203.0.113.10    STREAM mqtt.kids-mock.test\n203.0.113.10    DGRAM  \n'
+    exit 0 ;;
+  *)
+    exit 2 ;;
+esac

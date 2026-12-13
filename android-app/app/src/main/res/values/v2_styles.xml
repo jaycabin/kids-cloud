@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 新 UI（docs/12 v1.3）浅色主题：浅灰底 + 青绿主色 + 浅色状态栏；不启用 edge-to-edge。 -->
+<resources>
+    <style name="Theme.KidsCloud.V2" parent="Theme.Material3.Light.NoActionBar">
+        <item name="colorPrimary">@color/v2_brand</item>
+        <item name="colorOnPrimary">@color/v2_surface</item>
+        <item name="android:windowBackground">@color/v2_bg</item>
+        <item name="android:statusBarColor">@color/v2_bg</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:navigationBarColor">@color/v2_surface</item>
+        <item name="android:textColorPrimary">@color/v2_text_1</item>
+        <item name="android:textColorSecondary">@color/v2_text_2</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

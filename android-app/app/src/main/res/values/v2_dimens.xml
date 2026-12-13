@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 新 UI（docs/12 v1.3）尺寸/字号：8pt 栅格、16dp 边距、16dp 圆角、系统字体。 -->
+<resources>
+    <!-- 间距（8pt 栅格：4/8/12/16/24/32） -->
+    <dimen name="v2_gap_4">4dp</dimen>
+    <dimen name="v2_gap_8">8dp</dimen>
+    <dimen name="v2_gap_12">12dp</dimen>
+    <dimen name="v2_gap_16">16dp</dimen>
+    <dimen name="v2_gap_24">24dp</dimen>
+    <dimen name="v2_gap_32">32dp</dimen>
+    <dimen name="v2_page_margin">16dp</dimen>
+
+    <!-- 圆角 -->
+    <dimen name="v2_radius_small">12dp</dimen>
+    <dimen name="v2_radius_card">16dp</dimen>
+    <dimen name="v2_radius_pill">999dp</dimen>
+
+    <!-- 字号（系统 sans；禁用书法/手写体） -->
+    <dimen name="v2_text_h1">22sp</dimen>
+    <dimen name="v2_text_h2">18sp</dimen>
+    <dimen name="v2_text_body">15sp</dimen>
+    <dimen name="v2_text_caption">13sp</dimen>
+    <dimen name="v2_text_number">30sp</dimen>
+
+    <!-- 组件尺寸 -->
+    <dimen name="v2_button_height">48dp</dimen>
+    <dimen name="v2_button_height_small">40dp</dimen>
+    <dimen name="v2_bottom_nav_height">58dp</dimen>
+    <dimen name="v2_app_logo">40dp</dimen>
+</resources>

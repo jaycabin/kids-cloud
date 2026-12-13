@@ -1,0 +1,14 @@
+# 构建上下文裁剪：测试/文档/本地密钥不进镜像（契约 §8：密钥不得进镜像）
+node_modules
+test
+unit-test-entry.js
+Dockerfile
+.dockerignore
+.env
+.env.*
+!.env.example
+*.md
+*.log
+.git
+.gitignore
+.tmp*

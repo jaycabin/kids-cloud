@@ -1,0 +1,27 @@
+{
+  "name": "kids-cloud",
+  "version": "0.1.0",
+  "private": true,
+  "description": "儿童上网管控云侧（nginx/EMQX/bind-api/postgres）+ OpenWrt 答题上网插件 + Android APP",
+  "type": "module",
+  "scripts": {
+    "verify": "npm run verify:static && npm run verify:backend && npm run verify:router && npm run verify:router-e2e && npm run verify:router-pack && npm run verify:android && npm run verify:android-jvm && npm run verify:e2e",
+    "verify:static": "node tests/static/check.mjs",
+    "verify:backend": "cd bind-api && npm test",
+    "verify:router": "bash router-agent/tests/run-tests.sh",
+    "verify:router-e2e": "cd tests/router-e2e && npm test",
+    "verify:router-pack": "node router-agent/tools/build-ipk.mjs && node router-agent/tools/verify-ipk.mjs",
+    "verify:android": "node tests/android/contract-check.mjs",
+    "verify:android-jvm": "bash tests/android/run-jvm-tests.sh",
+    "verify:e2e": "cd tests/local-e2e && npm test",
+    "verify:android-apk": "bash tests/android/build-apk.sh",
+    "verify:full": "npm run verify && npm run verify:router-lifecycle && npm run verify:staging-mock && npm run verify:load && npm run verify:android-apk && npm run verify:android-apk-staging",
+    "verify:android-apk-staging": "bash tests/android/build-apk.sh --variant staging",
+    "verify:router-lifecycle": "node router-agent/tools/simulate-install.mjs && bash router-agent/tests/tool-tests.sh",
+    "verify:load": "cd tests/load && npm test",
+    "verify:staging-mock": "bash tests/staging-mock/run.sh"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}

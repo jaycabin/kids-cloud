@@ -1,0 +1,14 @@
+{
+  "name": "kids-cloud-static-checks",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "无 docker 环境下的静态契约校验：compose/EMQX/nginx/DDL/变量/文档链接",
+  "scripts": {
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "yaml": "2.9.1",
+    "hocon-parser": "1.0.1"
+  }
+}

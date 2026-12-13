@@ -1,0 +1,53 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'">
+  <title>答题上网 · 本地答题</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="card" id="app">
+    <header class="head">
+      <h1>答题上网</h1>
+      <p class="sub">答对即可获得一段上网时间。题目与答案都由家里的路由器本地判定。</p>
+    </header>
+
+    <section id="state-loading" class="state">
+      <p class="hint">正在加载题目…</p>
+    </section>
+
+    <section id="state-error" class="state hidden">
+      <p class="err" id="error-text">加载失败，请稍后重试。</p>
+      <button class="btn ghost" id="btn-refresh" type="button">重新加载</button>
+    </section>
+
+    <form id="quiz-form" class="hidden" autocomplete="off">
+      <p class="meta">
+        <span id="meta-progress">共 0 题</span>
+        <span class="dot">·</span>
+        <span id="meta-required">答对 0 题即可通过</span>
+      </p>
+      <ol class="questions" id="questions"></ol>
+      <button class="btn primary" id="btn-submit" type="submit">提交答案</button>
+      <p class="hint" id="submit-hint">提交后由路由器本地判题，答案不会发到互联网。</p>
+    </form>
+
+    <section id="state-result" class="state hidden" aria-live="polite">
+      <p class="result-title" id="result-title"></p>
+      <p class="hint" id="result-detail"></p>
+      <p class="countdown hidden" id="countdown"></p>
+      <button class="btn primary hidden" id="btn-retry" type="button">再答一轮</button>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <p>本页面由家庭路由器提供，仅限当前局域网访问。</p>
+  </footer>
+
+  <script src="app.js" defer></script>
+</body>
+</html>

@@ -1,0 +1,92 @@
+#!/usr/bin/env node
+// =============================================================================
+// router-e2e · mosquitto_sub 参数兼容 shim（真实 MQTT：mqtt.js → aedes）
+//
+// 覆盖 agent.sh 实际使用的参数：-h -p -u -P -i -t -q -k -V -v -C -W
+//   --cafile --tls-version --will-topic --will-payload --will-qos --will-retain
+// 输出格式与 mosquitto_sub -v 一致："<topic> <payload>"（换行分隔）。
+//
+// 退出码对齐 mosquitto_sub 习惯：CONNACK 4/5 = 认证/授权拒绝；连接丢失 = 7；
+// -W 超时 = 27；-C 计数到 = 0。收到 SIGTERM/SIGINT 时发起正常 DISCONNECT
+// （不触发 LWT）——与 agent 优雅停机的预期一致；SIGKILL 由 harness 打整个进程组，
+// 此时 broker 才会发 LWT。
+// =============================================================================
+import process from 'node:process'
+import { parseArgs, usage, connectClient, errorExitCode, finish, writeStdout } from './lib.mjs'
+
+let opts
+try {
+  opts = parseArgs(process.argv.slice(2), 'mosquitto_sub')
+} catch (e) {
+  console.error('mosquitto_sub: ' + e.message)
+  process.exit(1)
+}
+if (opts.help) {
+  console.log(usage('mosquitto_sub'))
+  process.exit(0)
+}
+if (opts.topics.length === 0) {
+  console.error('mosquitto_sub: no topic specified')
+  process.exit(1)
+}
+
+const will = opts.will && opts.will.topic
+  ? {
+      topic: opts.will.topic,
+      payload: Buffer.from(opts.will.payload ?? '', 'utf8'),
+      qos: opts.will.qos ?? 0,
+      retain: !!opts.will.retain,
+    }
+  : undefined
+
+const client = connectClient(opts, will ? { will } : {})
+
+let received = 0
+let finished = false
+function done(code) {
+  if (finished) return
+  finished = true
+  if (timeoutTimer) clearTimeout(timeoutTimer)
+  finish(client, code)
+}
+const timeoutTimer =
+  opts.timeoutSec > 0
+    ? setTimeout(() => {
+        console.error(`Timed out waiting for message (${opts.timeoutSec}s)`)
+        done(27)
+      }, opts.timeoutSec * 1000)
+    : null
+
+client.on('connect', () => {
+  for (const topic of opts.topics) {
+    client.subscribe(topic, { qos: opts.qos }, (err) => {
+      if (err) {
+        console.error('mosquitto_sub shim subscribe error:', err.message)
+        done(1)
+      }
+    })
+  }
+})
+
+client.on('message', (topic, payload) => {
+  if (finished) return
+  received++
+  const text = payload.toString('utf8')
+  if (opts.verbose) writeStdout(`${topic} ${text}\n`)
+  else writeStdout(text + '\n')
+  if (opts.count > 0 && received >= opts.count) done(0)
+})
+
+client.on('error', (err) => {
+  if (finished) return
+  console.error('mosquitto_sub shim error:', err.message)
+  done(errorExitCode(err))
+})
+
+client.on('close', () => {
+  if (finished) return
+  done(opts.count > 0 && received >= opts.count ? 0 : 7)
+})
+
+process.on('SIGTERM', () => done(0))
+process.on('SIGINT', () => done(0))

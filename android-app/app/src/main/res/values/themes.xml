@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Material 3 日/夜主题，无 ActionBar（各页面使用简单布局，不引入 Toolbar 依赖）。 -->
+    <style name="Theme.KidsCloud" parent="Theme.Material3.DayNight.NoActionBar">
+        <item name="colorPrimary">@color/kids_primary</item>
+        <item name="colorOnPrimary">#FFFFFF</item>
+        <item name="android:statusBarColor">@color/kids_primary_dark</item>
+        <item name="android:windowBackground">@android:color/white</item>
+    </style>
+</resources>

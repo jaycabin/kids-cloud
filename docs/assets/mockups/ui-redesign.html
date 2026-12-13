@@ -1,0 +1,538 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>kids-cloud · 新 UI 示意（6 屏：首页/统计/计划/应用/访客/答题看板）</title>
+<style>
+  :root{
+    --brand:#1FA971; --brand-dark:#15805A; --brand-soft:#E8F7F0;
+    --bg:#F6F7F9; --surface:#FFFFFF; --t1:#1A1D21; --t2:#5B6470; --t3:#9AA3AF;
+    --border:#E6E9EE; --success:#22C55E; --warn:#F59E0B; --danger:#EF4444; --info:#3B82F6;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{background:#DDE3EA;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+  body{display:flex;gap:28px;padding:28px;align-items:flex-start;width:max-content}
+  .phone{width:390px;height:844px;background:var(--bg);border-radius:40px;overflow:hidden;position:relative;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(16,24,40,.22)}
+  .statusbar{height:30px;display:flex;justify-content:space-between;align-items:center;padding:0 20px;font-size:12px;color:#3c4450;font-weight:600}
+  .statusbar .dots{display:flex;gap:4px}
+  .statusbar .dot{width:5px;height:5px;border-radius:50%;background:#3c4450}
+  .page{flex:1;overflow:hidden;padding:0 16px}
+  .h1{font-size:22px;font-weight:800;color:var(--t1);letter-spacing:.2px}
+  .sub{font-size:13px;color:var(--t2);margin-top:4px}
+  .row{display:flex;align-items:center;justify-content:space-between}
+  .card{background:var(--surface);border-radius:16px;padding:14px;box-shadow:0 2px 10px rgba(16,24,40,.06);border:1px solid rgba(230,233,238,.7)}
+  .tag{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;padding:3px 8px;border-radius:999px}
+  .tag.answer{color:var(--brand-dark);background:var(--brand-soft)}
+  .tag.free{color:#0B7A4B;background:#E6F8EE}
+  .tag.off{color:#6B7280;background:#F1F3F5}
+  .btn{height:44px;border-radius:12px;display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;gap:6px;border:none}
+  .btn.primary{background:var(--brand);color:#fff}
+  .btn.ghost{background:#fff;color:var(--t1);border:1px solid var(--border)}
+  .btn.danger{background:#FDECEC;color:var(--danger);border:1px solid #F7C9C9}
+  .nav{height:64px;background:#fff;border-top:1px solid var(--border);display:flex;align-items:center;justify-content:space-around;padding-bottom:8px}
+  .nav .item{display:flex;flex-direction:column;align-items:center;gap:3px;font-size:10px;color:var(--t3)}
+  .nav .item.active{color:var(--brand);font-weight:700}
+  .nav .ico{width:22px;height:22px;border-radius:7px;border:1.8px solid currentColor;display:flex;align-items:center;justify-content:center}
+  .nav .dotp{width:6px;height:6px;border-radius:50%;background:currentColor}
+  .bell{position:relative;width:36px;height:36px;border-radius:12px;background:#fff;border:1px solid var(--border);display:flex;align-items:center;justify-content:center}
+  .bell .red{position:absolute;top:-3px;right:-3px;width:16px;height:16px;border-radius:50%;background:var(--danger);color:#fff;font-size:10px;display:flex;align-items:center;justify-content:center;font-weight:700}
+  .progress{height:8px;border-radius:99px;background:#EDF0F3;overflow:hidden}
+  .progress > i{display:block;height:100%;border-radius:99px;background:var(--brand)}
+  .muted{color:var(--t2);font-size:12px}
+  .big{font-size:30px;font-weight:800;color:var(--t1);font-variant-numeric:tabular-nums}
+  .chip{height:30px;border-radius:999px;background:#fff;border:1px solid var(--border);color:var(--t2);font-size:12px;display:flex;align-items:center;justify-content:center;padding:0 12px}
+  .chip.on{background:var(--brand);color:#fff;border-color:var(--brand);font-weight:700}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .stat{background:#fff;border:1px solid var(--border);border-radius:14px;padding:10px;text-align:center}
+  .stat b{display:block;font-size:18px;color:var(--t1);font-variant-numeric:tabular-nums}
+  .stat span{font-size:11px;color:var(--t3)}
+  .section-title{font-size:13px;font-weight:800;color:var(--t2);letter-spacing:.3px;margin:14px 2px 8px}
+  .appbar{display:flex;align-items:center;justify-content:space-between;padding:6px 0 10px}
+  .seg{display:flex;background:#EDF0F3;border-radius:12px;padding:3px}
+  .seg > div{flex:1;height:32px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:13px;color:var(--t2)}
+  .seg > div.on{background:#fff;color:var(--t1);font-weight:700;box-shadow:0 1px 4px rgba(0,0,0,.06)}
+  .barlist{display:flex;flex-direction:column;gap:10px}
+  .barline{display:grid;grid-template-columns:64px 1fr 54px;gap:8px;align-items:center;font-size:12px;color:var(--t2)}
+  .bartrack{height:10px;border-radius:99px;background:#EDF0F3;overflow:hidden}
+  .bartrack i{display:block;height:100%;border-radius:99px}
+  .heat{display:grid;grid-template-columns:26px repeat(12,1fr);gap:3px;font-size:9px;color:var(--t3)}
+  .heat .cell{height:14px;border-radius:3px;background:#EDF0F3}
+  .daybar{display:grid;grid-template-columns:24px 1fr;gap:8px;align-items:center;margin-bottom:8px}
+  .daybar .day{font-size:11px;color:var(--t3)}
+  .track{height:18px;border-radius:6px;background:#EDF0F3;position:relative;overflow:hidden}
+  .track span{position:absolute;top:0;bottom:0;border-radius:6px}
+  .legend{display:flex;gap:12px;font-size:11px;color:var(--t2);margin-top:8px}
+  .legend i{display:inline-block;width:10px;height:10px;border-radius:3px;margin-right:4px;vertical-align:-1px}
+  .fab{position:absolute;right:16px;bottom:84px;width:52px;height:52px;border-radius:18px;background:var(--brand);color:#fff;display:flex;align-items:center;justify-content:center;font-size:26px;box-shadow:0 10px 24px rgba(31,169,113,.35)}
+
+  .childbar{display:flex;gap:8px;margin:2px 0 10px;overflow:hidden}
+  .child{display:flex;align-items:center;gap:6px;height:34px;padding:0 10px 0 4px;border-radius:999px;background:#fff;border:1px solid var(--border);font-size:12px;color:var(--t2);white-space:nowrap}
+  .child.on{background:var(--brand);border-color:var(--brand);color:#fff;font-weight:700}
+  .child .av{width:26px;height:26px;border-radius:50%;background:var(--brand-soft);color:var(--brand-dark);display:flex;align-items:center;justify-content:center;font-size:11px;font-weight:800}
+  .child.on .av{background:rgba(255,255,255,.22);color:#fff}
+  .child.add{color:var(--brand);border-style:dashed}
+  .guestbar{display:flex;align-items:center;gap:10px;background:#FFF8EC;border:1px solid #FBE7C6;border-radius:16px;padding:12px;margin-top:10px}
+  .guestbar .gicon{width:34px;height:34px;border-radius:12px;background:#FFE9C2;display:flex;align-items:center;justify-content:center;color:#8A5A00;font-weight:800;font-size:14px}
+  .approw{display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--border)}
+  .approw:last-child{border-bottom:none}
+  .logo{width:38px;height:38px;border-radius:11px;display:flex;align-items:center;justify-content:center;color:#fff;font-weight:800;font-size:15px;flex:none}
+  .appmeta{flex:1;min-width:0}
+  .appmeta .nm{font-size:14px;font-weight:700;color:var(--t1)}
+  .appmeta .ds{font-size:11px;color:var(--t3);margin-top:1px}
+  .switch{width:40px;height:24px;border-radius:99px;background:#D7DCE2;position:relative;flex:none}
+  .switch.on{background:var(--brand)}
+  .switch::after{content:"";position:absolute;top:2px;left:2px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.2);transition:.15s}
+  .switch.on::after{left:18px}
+  .cat{font-size:12px;font-weight:800;color:var(--t2);margin:12px 2px 2px}
+  .devrow{display:flex;align-items:center;gap:10px;padding:11px 0;border-bottom:1px solid var(--border)}
+  .devrow:last-child{border-bottom:none}
+  .devico{width:36px;height:36px;border-radius:11px;background:#EEF2F6;display:flex;align-items:center;justify-content:center;color:var(--t2);font-weight:800;font-size:13px;flex:none}
+  .pill{font-size:10px;font-weight:700;padding:2px 7px;border-radius:999px}
+  .pill.fam{background:#E8F7F0;color:#0B7A4B}
+  .pill.gst{background:#EEF4FF;color:#2563EB}
+  .pill.unk{background:#FDECEC;color:#B91C1C}
+  .link{color:var(--brand);font-size:12px;font-weight:700}
+</style>
+</head>
+<body>
+
+<!-- ============ 首页 ============ -->
+<div class="phone" id="home">
+  <div class="statusbar"><span>10:17</span><span class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span></div>
+  <div class="page">
+    <div class="appbar">
+      <div>
+        <div class="h1">早上好，妈妈</div>
+        <div class="sub">今天全家上网 3 小时 20 分</div>
+      </div>
+      <div class="bell" aria-label="消息">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#5B6470" stroke-width="2" stroke-linecap="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg>
+        <span class="red">2</span>
+      </div>
+    </div>
+
+    <div class="childbar">
+      <div class="child on"><span class="av">全</span>全部</div>
+      <div class="child"><span class="av" style="background:#E8F7F0;color:#15805A">明</span>小明</div>
+      <div class="child"><span class="av" style="background:#EEF4FF;color:#2563EB">红</span>小红</div>
+      <div class="child add"><span class="av" style="background:#fff;color:#1FA971;border:1px dashed #1FA971">+</span>添加孩子</div>
+    </div>
+    <div class="section-title">我的孩子</div>
+
+    <div class="card" style="border-left:4px solid var(--brand)">
+      <div class="row">
+        <div class="row" style="gap:8px">
+          <div style="width:36px;height:36px;border-radius:12px;background:var(--brand-soft);display:flex;align-items:center;justify-content:center;color:var(--brand-dark);font-weight:800">明</div>
+          <div>
+            <div style="font-size:16px;font-weight:800;color:var(--t1)">小明手机</div>
+            <div class="muted">在线 · KIDS-DEMO01</div>
+          </div>
+        </div>
+        <span class="tag answer">答题模式</span>
+      </div>
+      <div class="row" style="margin-top:12px;align-items:flex-end">
+        <div>
+          <div class="muted">答题解锁剩余</div>
+          <div class="big">25:00</div>
+        </div>
+        <div style="text-align:right">
+          <div class="muted">今日已用 2h10m / 额度 3h</div>
+          <div class="progress" style="width:150px;margin-top:6px"><i style="width:72%"></i></div>
+        </div>
+      </div>
+      <div class="row" style="gap:8px;margin-top:14px">
+        <button class="btn ghost" style="flex:1">断网</button>
+        <button class="btn primary" style="flex:1.4">放行 30 分钟</button>
+        <button class="btn ghost" style="flex:1">详情</button>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:10px">
+      <div class="row">
+        <div class="row" style="gap:8px">
+          <div style="width:36px;height:36px;border-radius:12px;background:#EEF4FF;display:flex;align-items:center;justify-content:center;color:var(--info);font-weight:800">学</div>
+          <div>
+            <div style="font-size:16px;font-weight:800;color:var(--t1)">学习机</div>
+            <div class="muted">在线 · 自由上网</div>
+          </div>
+        </div>
+        <span class="tag free">自由</span>
+      </div>
+      <div class="muted" style="margin-top:10px">21:00 自动锁定 · 剩余 1:20</div>
+      <div class="progress" style="margin-top:8px"><i style="width:45%;background:var(--warn)"></i></div>
+    </div>
+
+    <div class="section-title">今日概览</div>
+    <div class="grid3">
+      <div class="stat"><b>3h20m</b><span>上网时长</span></div>
+      <div class="stat"><b>2 次</b><span>答题通关</span></div>
+      <div class="stat"><b style="color:var(--warn)">1</b><span>待处理</span></div>
+    </div>
+
+    <div class="card" style="margin-top:10px;background:linear-gradient(135deg,#FFF8EC,#FFFFFF);border-color:#FBE7C6">
+      <div class="row">
+        <div>
+          <div style="font-size:14px;font-weight:800;color:#8A5A00">昨晚 23:40 仍有流量</div>
+          <div class="muted" style="margin-top:2px">已自动提醒 · 查看详情</div>
+        </div>
+        <button class="btn ghost" style="height:34px;padding:0 12px;font-size:12px">查看</button>
+      </div>
+    </div>
+  </div>
+  <div class="nav">
+    <div class="item active"><div class="ico"><div class="dotp"></div></div>首页</div>
+    <div class="item"><div class="ico"></div>统计</div>
+    <div class="item"><div class="ico"></div>计划</div>
+    <div class="item"><div class="ico"></div>我的</div>
+  </div>
+</div>
+
+<!-- ============ 统计 ============ -->
+<div class="phone" id="stats">
+  <div class="statusbar"><span>10:18</span><span class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span></div>
+  <div class="page">
+    <div class="appbar">
+      <div class="h1">统计</div>
+      <div class="chip">全部设备 ▾</div>
+    </div>
+    <div class="seg" style="margin-bottom:12px"><div class="on">日</div><div>周</div><div>月</div></div>
+
+    <div class="card">
+      <div class="muted">今日上网时长</div>
+      <div class="row" style="align-items:flex-end;margin-top:2px">
+        <div class="big" style="font-size:34px">3h20m</div>
+        <div style="font-size:12px;color:var(--success);font-weight:700">▲ 比昨天 +40m</div>
+      </div>
+      <svg viewBox="0 0 330 120" style="width:100%;height:120px;margin-top:6px">
+        <defs><linearGradient id="g1" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1FA971" stop-opacity=".25"/><stop offset="1" stop-color="#1FA971" stop-opacity="0"/></linearGradient></defs>
+        <path d="M0,96 C30,88 45,70 66,74 S100,40 132,48 S168,66 198,52 S240,20 264,30 S300,16 330,22 L330,120 L0,120 Z" fill="url(#g1)"/>
+        <path d="M0,96 C30,88 45,70 66,74 S100,40 132,48 S168,66 198,52 S240,20 264,30 S300,16 330,22" fill="none" stroke="#1FA971" stroke-width="3" stroke-linecap="round"/>
+        <circle cx="264" cy="30" r="4.5" fill="#fff" stroke="#1FA971" stroke-width="3"/>
+      </svg>
+      <div class="row" style="font-size:10px;color:var(--t3);margin-top:2px"><span>0</span><span>6</span><span>9</span><span>12</span><span>15</span><span>18</span><span>21</span><span>24</span></div>
+    </div>
+
+    <div class="section-title">分应用 TOP</div>
+    <div class="card">
+      <div class="barlist">
+        <div class="barline"><span>抖音</span><div class="bartrack"><i style="width:78%;background:var(--brand)"></i></div><span>1h10m</span></div>
+        <div class="barline"><span>王者荣耀</span><div class="bartrack"><i style="width:44%;background:var(--info)"></i></div><span>40m</span></div>
+        <div class="barline"><span>微信</span><div class="bartrack"><i style="width:18%;background:#A78BFA"></i></div><span>15m</span></div>
+        <div class="barline"><span>其他</span><div class="bartrack"><i style="width:30%;background:#CBD5E1"></i></div><span>27m</span></div>
+      </div>
+      <div class="muted" style="margin-top:10px;font-size:11px">识别精度：域名级 · 统计口径：网络使用时长</div>
+    </div>
+
+    <div class="section-title">时段分布（本周）</div>
+    <div class="card">
+      <div class="heat">
+        <span></span><span>6</span><span>8</span><span>10</span><span>12</span><span>14</span><span>16</span><span>18</span><span>20</span><span>22</span><span>0</span><span>2</span><span>4</span>
+        <span>一</span><i class="cell"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#E8F7F0"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i>
+        <span>二</span><i class="cell"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#E8F7F0"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i>
+        <span>三</span><i class="cell"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#E8F7F0"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i>
+        <span>四</span><i class="cell"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#E8F7F0"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i>
+        <span>五</span><i class="cell"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#E8F7F0"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i>
+        <span>六</span><i class="cell"></i><i class="cell" style="background:#E8F7F0"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i>
+        <span>日</span><i class="cell"></i><i class="cell" style="background:#E8F7F0"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#1FA971"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#5CC79A"></i><i class="cell" style="background:#B7E8D3"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i><i class="cell"></i>
+      </div>
+      <div class="row" style="margin-top:8px;font-size:11px;color:var(--t2)"><span>本周合计 18h40m</span><span style="color:var(--brand);font-weight:700">查看周报 ›</span></div>
+    </div>
+  </div>
+  <div class="nav">
+    <div class="item"><div class="ico"></div>首页</div>
+    <div class="item active"><div class="ico"><div class="dotp"></div></div>统计</div>
+    <div class="item"><div class="ico"></div>计划</div>
+    <div class="item"><div class="ico"></div>我的</div>
+  </div>
+</div>
+
+<!-- ============ 计划 ============ -->
+<div class="phone" id="plan">
+  <div class="statusbar"><span>10:19</span><span class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span></div>
+  <div class="page">
+    <div class="appbar">
+      <div class="h1">计划</div>
+      <div class="chip">小明手机 ▾</div>
+    </div>
+
+    <div class="card" style="background:linear-gradient(135deg,#E8F7F0,#FFFFFF);border-color:#CFEEDF">
+      <div class="row">
+        <div>
+          <div style="font-size:13px;font-weight:800;color:#0B7A4B">当前生效：上学日</div>
+          <div class="muted" style="margin-top:3px">21:00 自动锁定 · 剩余 1:20</div>
+        </div>
+        <button class="btn primary" style="height:36px;padding:0 14px;font-size:13px">临时调整</button>
+      </div>
+    </div>
+
+    <div class="section-title">本周时间表</div>
+    <div class="card">
+      <div class="daybar"><span class="day">一</span><div class="track">
+        <span style="left:29.2%;width:10.4%;background:#5CC79A"></span>
+        <span style="left:64.6%;width:10.4%;background:#5CC79A"></span>
+        <span style="left:87.5%;width:12.5%;background:#E5E9EE"></span>
+      </div></div>
+      <div class="daybar"><span class="day">二</span><div class="track">
+        <span style="left:29.2%;width:10.4%;background:#5CC79A"></span>
+        <span style="left:64.6%;width:10.4%;background:#5CC79A"></span>
+        <span style="left:87.5%;width:12.5%;background:#E5E9EE"></span>
+      </div></div>
+      <div class="daybar"><span class="day">三</span><div class="track">
+        <span style="left:29.2%;width:10.4%;background:#5CC79A"></span>
+        <span style="left:64.6%;width:10.4%;background:#5CC79A"></span>
+        <span style="left:87.5%;width:12.5%;background:#E5E9EE"></span>
+      </div></div>
+      <div class="daybar"><span class="day">四</span><div class="track">
+        <span style="left:29.2%;width:10.4%;background:#5CC79A"></span>
+        <span style="left:64.6%;width:10.4%;background:#5CC79A"></span>
+        <span style="left:87.5%;width:12.5%;background:#E5E9EE"></span>
+      </div></div>
+      <div class="daybar"><span class="day">五</span><div class="track">
+        <span style="left:29.2%;width:10.4%;background:#5CC79A"></span>
+        <span style="left:64.6%;width:18.75%;background:#F5B95A"></span>
+        <span style="left:87.5%;width:12.5%;background:#E5E9EE"></span>
+      </div></div>
+      <div class="daybar"><span class="day">六</span><div class="track">
+        <span style="left:29.2%;width:18.75%;background:#5CC79A"></span>
+        <span style="left:52.1%;width:22.9%;background:#F5B95A"></span>
+        <span style="left:83.3%;width:16.7%;background:#E5E9EE"></span>
+      </div></div>
+      <div class="daybar"><span class="day">日</span><div class="track">
+        <span style="left:29.2%;width:18.75%;background:#5CC79A"></span>
+        <span style="left:52.1%;width:18.75%;background:#F5B95A"></span>
+        <span style="left:79.2%;width:20.8%;background:#E5E9EE"></span>
+      </div></div>
+      <div class="legend"><span><i style="background:#5CC79A"></i>自由上网</span><span><i style="background:#F5B95A"></i>作业/学习</span><span><i style="background:#E5E9EE"></i>锁定</span></div>
+    </div>
+
+    <div class="section-title">时段规则</div>
+    <div class="card" style="padding:0">
+      <div class="row" style="padding:14px;border-bottom:1px solid var(--border)">
+        <div><div style="font-weight:700;font-size:14px">15:30–18:00 作业时段</div><div class="muted">仅学习类应用 · 可在计划中修改</div></div>
+        <span class="tag answer">学习中</span>
+      </div>
+      <div class="row" style="padding:14px;border-bottom:1px solid var(--border)">
+        <div><div style="font-weight:700;font-size:14px">18:00–21:00 自由活动</div><div class="muted">游戏 0 分钟 · 短视频 30 分钟</div></div>
+        <span class="tag free">生效中</span>
+      </div>
+      <div class="row" style="padding:14px">
+        <div><div style="font-weight:700;font-size:14px">21:00–07:00 夜间锁定</div><div class="muted">紧急放行需家长确认</div></div>
+        <span class="tag off">待生效</span>
+      </div>
+    </div>
+
+    <div class="section-title">计划模板</div>
+    <div class="row" style="gap:8px">
+      <div class="card" style="flex:1;text-align:center;padding:12px"><div style="font-weight:800;font-size:13px">上学日</div><div class="muted" style="margin-top:2px">使用中</div></div>
+      <div class="card" style="flex:1;text-align:center;padding:12px"><div style="font-weight:800;font-size:13px">周末</div><div class="muted" style="margin-top:2px">一键应用</div></div>
+      <div class="card" style="flex:1;text-align:center;padding:12px"><div style="font-weight:800;font-size:13px">假期</div><div class="muted" style="margin-top:2px">一键应用</div></div>
+    </div>
+  </div>
+  <div class="nav">
+    <div class="item"><div class="ico"></div>首页</div>
+    <div class="item"><div class="ico"></div>统计</div>
+    <div class="item active"><div class="ico"><div class="dotp"></div></div>计划</div>
+    <div class="item"><div class="ico"></div>我的</div>
+  </div>
+</div>
+
+
+<!-- ============ 应用管控 ============ -->
+<div class="phone" id="apps">
+  <div class="statusbar"><span>10:20</span><span class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span></div>
+  <div class="page">
+    <div class="appbar">
+      <div><div class="h1">应用管控</div><div class="sub">小明 · 按孩子生效（可设备覆盖）</div></div>
+      <div class="chip">全部品类 ▾</div>
+    </div>
+    <div class="card" style="padding:10px 14px">
+      <div class="approw">
+        <div class="logo" style="background:linear-gradient(135deg,#34D399,#0B7A4B)">王</div>
+        <div class="appmeta"><div class="nm">王者荣耀</div><div class="ds">游戏 · 今日 1h20m · 域名级识别</div></div>
+        <div class="switch"></div>
+      </div>
+      <div class="approw">
+        <div class="logo" style="background:linear-gradient(135deg,#60A5FA,#2563EB)">抖</div>
+        <div class="appmeta"><div class="nm">抖音</div><div class="ds">短视频 · 今日 0h50m</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="approw">
+        <div class="logo" style="background:linear-gradient(135deg,#F59E0B,#B45309)">快</div>
+        <div class="appmeta"><div class="nm">快手</div><div class="ds">短视频 · 今日 0h10m</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="approw">
+        <div class="logo" style="background:linear-gradient(135deg,#22C55E,#15803D)">微</div>
+        <div class="appmeta"><div class="nm">微信</div><div class="ds">社交 · 白名单常驻允许</div></div>
+        <div class="switch on"></div>
+      </div>
+      <div class="approw">
+        <div class="logo" style="background:#EEF2F6;color:#5B6470">?</div>
+        <div class="appmeta"><div class="nm">未知应用</div><div class="ds">未识别 · 今日 0h05m</div></div>
+        <div class="switch"></div>
+      </div>
+    </div>
+    <div class="cat">游戏</div>
+    <div class="card" style="padding:10px 14px">
+      <div class="approw">
+        <div class="logo" style="background:linear-gradient(135deg,#A78BFA,#6D28D9)">蛋</div>
+        <div class="appmeta"><div class="nm">蛋仔派对</div><div class="ds">游戏 · 今日 0h35m</div></div>
+        <div class="switch"></div>
+      </div>
+      <div class="approw">
+        <div class="logo" style="background:linear-gradient(135deg,#F87171,#B91C1C)">和</div>
+        <div class="appmeta"><div class="nm">和平精英</div><div class="ds">游戏 · 今日 0h12m</div></div>
+        <div class="switch"></div>
+      </div>
+    </div>
+    <div class="muted" style="margin-top:10px;font-size:11px">图标由内置应用图标包提供，缺失时以首字/分类色兜底 · 仅用于识别用途</div>
+  </div>
+  <div class="nav">
+    <div class="item"><div class="ico"></div>首页</div>
+    <div class="item"><div class="ico"></div>统计</div>
+    <div class="item"><div class="ico"></div>计划</div>
+    <div class="item"><div class="ico"><div class="dotp"></div></div>我的</div>
+  </div>
+</div>
+
+<!-- ============ 网络与访客 ============ -->
+<div class="phone" id="guests">
+  <div class="statusbar"><span>10:21</span><span class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span></div>
+  <div class="page">
+    <div class="appbar">
+      <div><div class="h1">网络与访客</div><div class="sub">家庭 WiFi · 已连接 8 台</div></div>
+      <div class="chip">安全良好 ›</div>
+    </div>
+    <div class="card">
+      <div class="row">
+        <div>
+          <div style="font-size:15px;font-weight:800;color:var(--t1)">小明家 WiFi</div>
+          <div class="muted" style="margin-top:2px">家庭 5 · 访客 2 · 陌生 1</div>
+        </div>
+        <div style="text-align:right">
+          <div style="font-size:12px;font-weight:800;color:var(--brand-dark)">访客 WiFi</div>
+          <div class="muted" style="font-size:11px">扫码连接</div>
+        </div>
+      </div>
+      <div class="row" style="margin-top:10px;gap:8px">
+        <button class="btn ghost" style="flex:1;height:38px;font-size:12px">访客二维码</button>
+        <button class="btn ghost" style="flex:1;height:38px;font-size:12px">网络安全检查</button>
+      </div>
+    </div>
+
+    <div class="cat">陌生设备 <span class="pill unk">1 台 · 已限制上网</span></div>
+    <div class="card" style="border-left:4px solid var(--danger)">
+      <div class="devrow" style="border-bottom:none">
+        <div class="devico" style="background:#FDECEC;color:#B91C1C">?</div>
+        <div style="flex:1">
+          <div style="font-size:14px;font-weight:800;color:var(--t1)">Xiaomi-13</div>
+          <div class="muted">192.168.1.23 · 10:02 首次出现</div>
+        </div>
+      </div>
+      <div class="row" style="gap:8px;margin-top:8px">
+        <button class="btn ghost" style="flex:1;height:34px;font-size:12px">允许为家庭</button>
+        <button class="btn primary" style="flex:1;height:34px;font-size:12px">答题放行</button>
+        <button class="btn danger" style="flex:1;height:34px;font-size:12px">拉黑</button>
+      </div>
+    </div>
+
+    <div class="cat">访客（答题放行中）</div>
+    <div class="card" style="padding:10px 14px">
+      <div class="devrow">
+        <div class="devico" style="background:#EEF4FF;color:#2563EB">张</div>
+        <div style="flex:1"><div style="font-size:14px;font-weight:800">张三的手机</div><div class="muted">剩余 12:30 · 限速 10Mbps</div></div>
+        <span class="link">延长</span>
+      </div>
+      <div class="devrow" style="border-bottom:none">
+        <div class="devico" style="background:#EEF4FF;color:#2563EB">i</div>
+        <div style="flex:1"><div style="font-size:14px;font-weight:800">iPad</div><div class="muted">剩余 28:00 · 限速 10Mbps</div></div>
+        <span class="link">断开</span>
+      </div>
+    </div>
+
+    <div class="card" style="margin-top:10px;background:linear-gradient(135deg,#E8F7F0,#FFFFFF);border-color:#CFEEDF">
+      <div style="font-size:13px;font-weight:800;color:#0B7A4B">安全建议</div>
+      <div class="muted" style="margin-top:4px;line-height:1.7">✓ 访客网络已隔离 · 新设备默认限制<br>⚠ WPS 未关闭 · 建议在路由器关闭<br>⚠ WiFi 密码强度一般 · 建议更换</div>
+    </div>
+  </div>
+  <div class="nav">
+    <div class="item"><div class="ico"></div>首页</div>
+    <div class="item"><div class="ico"></div>统计</div>
+    <div class="item"><div class="ico"></div>计划</div>
+    <div class="item active"><div class="ico"><div class="dotp"></div></div>我的</div>
+  </div>
+</div>
+
+
+<!-- ============ 答题看板 ============ -->
+<div class="phone" id="quiz">
+  <div class="statusbar"><span>10:22</span><span class="dots"><span class="dot"></span><span class="dot"></span><span class="dot"></span></span></div>
+  <div class="page">
+    <div class="appbar">
+      <div><div class="h1">答题看板</div><div class="sub">小明 · 路由器本地判题记录</div></div>
+      <div class="chip">本周 ▾</div>
+    </div>
+    <div class="grid3">
+      <div class="stat"><b style="color:var(--brand-dark)">82%</b><span>正确率</span></div>
+      <div class="stat"><b>84</b><span>平均分（百分制）</span></div>
+      <div class="stat"><b>45m</b><span>累计解锁</span></div>
+    </div>
+
+    <div class="section-title">正确率 / 平均分趋势（近 7 天）</div>
+    <div class="card">
+      <svg viewBox="0 0 330 120" style="width:100%;height:120px">
+        <defs><linearGradient id="g2" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1FA971" stop-opacity=".18"/><stop offset="1" stop-color="#1FA971" stop-opacity="0"/></linearGradient></defs>
+        <path d="M0,92 C30,90 45,72 66,70 S100,84 132,66 S168,58 198,54 S240,40 264,42 S300,30 330,26 L330,120 L0,120 Z" fill="url(#g2)"/>
+        <path d="M0,92 C30,90 45,72 66,70 S100,84 132,66 S168,58 198,54 S240,40 264,42 S300,30 330,26" fill="none" stroke="#1FA971" stroke-width="3" stroke-linecap="round"/>
+        <path d="M0,84 C30,78 45,64 66,62 S100,74 132,60 S168,52 198,48 S240,36 264,38 S300,26 330,22" fill="none" stroke="#3B82F6" stroke-width="2.5" stroke-dasharray="5 4" stroke-linecap="round"/>
+        <circle cx="264" cy="42" r="4" fill="#fff" stroke="#1FA971" stroke-width="3"/>
+      </svg>
+      <div class="row" style="font-size:10px;color:var(--t3)"><span>12-07</span><span>12-09</span><span>12-11</span><span>12-13</span></div>
+      <div class="legend"><span><i style="background:#1FA971"></i>正确率</span><span><i style="background:#3B82F6"></i>平均分</span><span style="margin-left:auto;color:var(--t3)">近 7 天</span></div>
+    </div>
+
+    <div class="section-title">分知识点正确率</div>
+    <div class="card">
+      <div class="barlist">
+        <div class="barline"><span>四则运算</span><div class="bartrack"><i style="width:90%;background:var(--brand)"></i></div><span>90%</span></div>
+        <div class="barline"><span>英语单词</span><div class="bartrack"><i style="width:75%;background:var(--info)"></i></div><span>75%</span></div>
+        <div class="barline"><span>生活常识</span><div class="bartrack"><i style="width:80%;background:#A78BFA"></i></div><span>80%</span></div>
+      </div>
+    </div>
+
+    <div class="section-title">最近答题记录</div>
+    <div class="card" style="padding:0">
+      <div class="row" style="padding:12px 14px;border-bottom:1px solid var(--border)">
+        <div>
+          <div style="font-size:13px;font-weight:800">今天 18:20 · 5 题</div>
+          <div class="muted">5 对 · 100 分 · 45 秒</div>
+        </div>
+        <span class="pill fam">通关 +15m</span>
+      </div>
+      <div class="row" style="padding:12px 14px;border-bottom:1px solid var(--border)">
+        <div>
+          <div style="font-size:13px;font-weight:800">昨天 19:05 · 5 题</div>
+          <div class="muted">3 对 · 60 分 · 62 秒</div>
+        </div>
+        <span class="pill unk">未通关</span>
+      </div>
+      <div class="row" style="padding:12px 14px">
+        <div>
+          <div style="font-size:13px;font-weight:800">12-11 19:20 · 5 题</div>
+          <div class="muted">4 对 · 80 分 · 55 秒</div>
+        </div>
+        <span class="pill unk">未通关</span>
+      </div>
+    </div>
+    <div class="row" style="margin-top:6px"><span class="muted" style="font-size:11px">数据来源：路由器本地判题，离线缓存后上传</span><span class="link">全部记录 ›</span></div>
+  </div>
+  <div class="nav">
+    <div class="item"><div class="ico"></div>首页</div>
+    <div class="item active"><div class="ico"><div class="dotp"></div></div>统计</div>
+    <div class="item"><div class="ico"></div>计划</div>
+    <div class="item"><div class="ico"></div>我的</div>
+  </div>
+</div>
+
+</body>
+</html>

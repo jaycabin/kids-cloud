@@ -1,0 +1,355 @@
+# =============================================================================
+# kids-cloud 生产级单机编排（唯一事实源：docs/02-contracts.md §1/§8）
+#
+# 拓扑（契约 §1）：
+#   Internet ──80/443──▶ nginx ──edge(172.28.0.0/24)──▶ bind-api:3000
+#   Internet ──8883────▶ emqx  ──mqtt_cb(172.29.0.0/24)──HTTP 认证/ACL──▶ bind-api
+#                         └────────data(172.30.0.0/24)──▶ postgres
+#
+# 端口发布（契约 §1 只允许这些）：
+#   80/443 公网；8883 公网（MQTT 必须走 mqtt.{MQTT_HOST} 灰云直连）；
+#   127.0.0.1:18083 EMQX Dashboard（SSH 隧道）；127.0.0.1:3000 bind-api（排障）
+#
+# Cloudflare：HTTP(S) 走 api.${API_HOST} 橙云；MQTT 走 mqtt.${MQTT_HOST} DNS-only。
+# 2C2G 小机：内存上限按小规格档（nginx 64M / bind-api 192M / postgres 384M /
+# EMQX 512M），合计约 1.1G，给宿主 + 2G swap 留余量（详见 docs/03）。
+#
+# 要求：Docker Engine ≥ 24 + Compose v2.24（mem_limit/cpus 在非 swarm 模式生效）。
+# 密钥一律在 .env（chmod 600），本文件只做变量引用，不含任何明文密钥。
+# =============================================================================
+
+# 统一日志驱动：json-file + 轮转（避免 2C2G 小盘被日志写满）
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  # ---------------------------------------------------------------------------
+  # nginx：公网 HTTP(S) 入口 / TLS 终端 / 限流 / ACME webroot
+  # ---------------------------------------------------------------------------
+  nginx:
+    # 契约 §1 v1.1 固定 1.30.9（安全评审 C1 后由 1.27 升级）；
+    # 依据 nginx.org/en/download.html：Mainline 1.31.11 / Stable 1.30.9（2026-12 核对）。
+    # 不用 latest，升级必须显式改 tag（见 docs/03 升级/回滚）。
+    image: nginx:1.30.9-alpine
+    container_name: kids-nginx
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    # master 以 root 启动（官方镜像默认），worker 降权到 nginx 用户；
+    # 只需要 setuid/setgid 与低端口绑定能力，其余 capability 全部丢弃。
+    cap_drop:
+      - ALL
+    cap_add:
+      - SETUID
+      - SETGID
+      - NET_BIND_SERVICE
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # 官方镜像 /docker-entrypoint.d/20-envsubst-on-templates.sh 用 API_HOST
+      # 渲染模板里的 ${API_HOST}（nginx 自身不会读环境变量）
+      API_HOST: ${API_HOST:?未设置 API_HOST（api.{DOMAIN}，见 .env.example）}
+    volumes:
+      # 以「模板」形式挂载，渲染产物写入 /etc/nginx/conf.d/kids.conf
+      - ./nginx/conf.d/kids.conf:/etc/nginx/templates/kids.conf.template:ro
+      # api.{DOMAIN} 证书（DNS-01 通配符 *.{DOMAIN}，与 EMQX 共用同一份）
+      - ./certs:/etc/nginx/certs:ro
+      # HTTP-01 备选方案的 ACME webroot（与宿主机 certbot -w 指向同一目录）
+      - ./certbot/www:/var/www/certbot:ro
+    depends_on:
+      bind-api:
+        condition: service_healthy
+    healthcheck:
+      # 仅判 nginx 自身存活（80 端口 loopback 静态 _healthz）；
+      # 端到端健康（含 API+DB）用 https://${API_HOST}/healthz 人工/外部探针
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/_healthz"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    mem_limit: 64m
+    cpus: 0.20
+    pids_limit: 100
+    ulimits:
+      nofile:
+        soft: 4096
+        hard: 8192
+    logging: *default-logging
+    networks:
+      - edge
+
+  # ---------------------------------------------------------------------------
+  # EMQX：MQTT broker（TLS 8883 终端 + HTTP 认证/ACL 回调）
+  # ---------------------------------------------------------------------------
+  emqx:
+    # 契约 §1 v1.1 固定 5.8.9（原始草案 5.8.0「以实际核对版本为准」）；5.8 线最后补丁版，
+    # 配置项已逐项对照 v5.8.9 源码 schema 与本机 Docker Hub tag 核对。
+    image: emqx/emqx:5.8.9
+    container_name: kids-emqx
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    ports:
+      # 8883 公网直连（mqtt.{MQTT_HOST} DNS-only 灰云；CF 免费版不代理 8883）
+      - "8883:8883"
+      # Dashboard/REST API 仅 loopback，SSH 隧道访问；禁止公网
+      - "127.0.0.1:18083:18083"
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # 敏感配置只走环境变量（EMQX 优先级：环境变量 > emqx.conf，
+      # 见 docs/03 §EMQX 配置优先级），绝不复写在 emqx.conf 里
+      EMQX_NODE__COOKIE: ${EMQX_NODE_COOKIE:?未设置 EMQX_NODE_COOKIE（openssl rand -hex 32）}
+      # 只影响首次初始化 admin 用户的密码；之后改名/改密需走 Dashboard/CLI
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD_PASSWORD:?未设置 EMQX_DASHBOARD_PASSWORD}
+    volumes:
+      # 非敏感配置唯一事实源（listeners / 认证 / ACL / 日志 / flapping）
+      - ./emqx/emqx.conf:/opt/emqx/etc/emqx.conf:ro
+      # 8883 证书：fullchain.pem + privkey.pem（SAN 含 mqtt.{MQTT_HOST}）
+      # 文件属主需为容器内 emqx 用户（uid/gid 1000），见 docs/03
+      - ./certs:/opt/emqx/etc/certs:ro
+      # 运行时数据（cluster.hocon、mnesia 等）与日志（json/text + 轮转）
+      - emqx_data:/opt/emqx/data
+      - emqx_log:/opt/emqx/log
+    # 刻意不写 depends_on bind-api：EMQX 与 bind-api 若互相 depends_on healthy 会形成
+    # 依赖环（compose 直接拒绝启动）。二者解耦是安全的：EMQX 启动后每次连接都回调
+    # bind-api，回调未就绪时返回 503 → EMQX 视为 ignore → 拒绝连接（fail-closed）；
+    # bind-api healthy 后无需重启 EMQX 即自动恢复。
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/emqx/bin/emqx ctl status"]
+      interval: 15s
+      timeout: 10s
+      retries: 6
+      # 2C2G 首启 Erlang VM + 建库较慢，给足 90s
+      start_period: 90s
+    mem_limit: 512m
+    cpus: 0.70
+    pids_limit: 2048
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    stop_grace_period: 60s
+    logging: *default-logging
+    networks:
+      - mqtt_cb
+
+  # ---------------------------------------------------------------------------
+  # bind-api：业务 API + EMQX HTTP 认证/ACL 回调（本地 build，非 root 只读运行）
+  # ---------------------------------------------------------------------------
+  bind-api:
+    build:
+      context: ./bind-api
+      dockerfile: Dockerfile
+    # 本地构建镜像也固定 tag，便于升级/回滚（见 docs/03）
+    image: kids-cloud/bind-api:0.1.0
+    container_name: kids-bind-api
+    restart: unless-stopped
+    init: true
+    # 契约 §8：/mqtt/* 仅信任 mqtt_cb 网段；/internal/* 只认 op token。
+    # 非 root：已核对 bind-api/Dockerfile 为 node:22-alpine + USER node（UID 1000），
+    # 两者一致；若后端改基础镜像需同步此处 UID。
+    user: "1000:1000"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    tmpfs:
+      # 只读根文件系统下唯一可写点；HOME 指向 /tmp 供 node 运行时使用
+      - /tmp:rw,noexec,nosuid,size=64m,mode=1777
+    ports:
+      # 仅 loopback，供 provision/排障；公网流量必须经 nginx
+      - "127.0.0.1:3000:3000"
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-Asia/Shanghai}
+      PORT: "3000"
+      HOST: 0.0.0.0
+      # 只读根文件系统下唯一可写点；node 的 HOME 指向 /tmp（见 tmpfs）
+      HOME: /tmp
+      # 供 /healthz 返回版本号（契约 P7）
+      SERVICE_VERSION: ${SERVICE_VERSION:-0.1.0}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      # 只信任 edge 网段 nginx 注入的代理头（bind-api 默认值即此，显式写出）
+      TRUST_PROXY: ${TRUST_PROXY:-172.28.0.0/24}
+      # ---- 数据库（与 bind-api/.env.example 变量名一致；最小权限角色 kids_app）----
+      PG_HOST: postgres
+      PG_PORT: "5432"
+      PG_DATABASE: ${POSTGRES_DB:-kids}
+      PG_APP_USER: ${DB_APP_USER:-kids_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?未设置 DB_APP_PASSWORD（openssl rand -hex 24）}
+      DB_POOL_MAX: ${DB_POOL_MAX:-10}
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-3000}
+      # ---- 应用密钥（契约 §8）----
+      API_TOKEN_SECRET: ${API_TOKEN_SECRET:?未设置 API_TOKEN_SECRET（openssl rand -hex 32）}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?未设置 INTERNAL_TOKEN（openssl rand -hex 32）}
+      TOKEN_TTL_HOURS: ${TOKEN_TTL_HOURS:-168}
+      STRICT_DEVICE_CLIENTID: ${STRICT_DEVICE_CLIENTID:-false}
+      # ---- 锁定阈值（契约 §4/§6；默认值即契约值，.env 可调）----
+      LOGIN_WINDOW_MINUTES: ${LOGIN_WINDOW_MINUTES:-15}
+      LOGIN_MAX_FAILS: ${LOGIN_MAX_FAILS:-5}
+      LOGIN_LOCK_MINUTES: ${LOGIN_LOCK_MINUTES:-15}
+      BIND_DEVICE_WINDOW_MINUTES: ${BIND_DEVICE_WINDOW_MINUTES:-10}
+      BIND_DEVICE_MAX_FAILS: ${BIND_DEVICE_MAX_FAILS:-5}
+      BIND_DEVICE_LOCK_MINUTES: ${BIND_DEVICE_LOCK_MINUTES:-30}
+      BIND_USER_WINDOW_MINUTES: ${BIND_USER_WINDOW_MINUTES:-60}
+      BIND_USER_MAX_FAILS: ${BIND_USER_MAX_FAILS:-10}
+      BIND_USER_LOCK_MINUTES: ${BIND_USER_LOCK_MINUTES:-60}
+      MQTT_AUTH_WINDOW_MINUTES: ${MQTT_AUTH_WINDOW_MINUTES:-5}
+      MQTT_AUTH_MAX_FAILS: ${MQTT_AUTH_MAX_FAILS:-10}
+      MQTT_AUTH_LOCK_MINUTES: ${MQTT_AUTH_LOCK_MINUTES:-15}
+      # ---- EMQX 回调白名单 / 管理接口 ----
+      # EMQX REST 三件套必须"同时配置或同时留空"（bind-api 启动期强校验）：
+      # 首次部署留空可正常启动（踢会话降级为告警）；创建 API Key 后填 .env 再重启。
+      MQTT_CALLBACK_ALLOW_CIDR: ${MQTT_CALLBACK_ALLOW_CIDR:-172.29.0.0/24}
+      EMQX_API_URL: ${EMQX_API_URL:-}
+      EMQX_API_KEY: ${EMQX_API_KEY:-}
+      EMQX_API_SECRET: ${EMQX_API_SECRET:-}
+      EMQX_TIMEOUT_MS: ${EMQX_TIMEOUT_MS:-2000}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      emqx:
+        condition: service_healthy
+    healthcheck:
+      # 用 node 自带 fetch，不依赖镜像里是否有 curl/wget
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/healthz').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 45s
+    mem_limit: 192m
+    cpus: 0.40
+    pids_limit: 256
+    stop_grace_period: 15s
+    logging: *default-logging
+    networks:
+      # 三网络成员（契约 §1）：公网入口、MQTT 回调、数据库各走独立网段
+      - edge
+      - mqtt_cb
+      - data
+
+  # ---------------------------------------------------------------------------
+  # postgres：唯一数据存储；不发布任何端口
+  # ---------------------------------------------------------------------------
+  postgres:
+    # 契约 §1 v1.1 固定 16.16-alpine（安全评审 C1 后由 16.4 升级；只升 patch）。
+    # 只升 patch 不跨大版本，避免需要 pg_upgrade/数据卷迁移。
+    image: postgres:16.16-alpine
+    container_name: kids-postgres
+    restart: unless-stopped
+    init: true
+    security_opt:
+      - no-new-privileges:true
+    # 官方镜像 entrypoint 以 root 初始化后 gosu 到 postgres(70)；只保留必需 capability
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      POSTGRES_DB: ${POSTGRES_DB:-kids}
+      POSTGRES_USER: ${POSTGRES_USER:-kids}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:?未设置 PG_PASSWORD（openssl rand -hex 24）}
+      # 供 init 脚本 001_roles.sh 创建最小权限角色 kids_app
+      DB_APP_USER: ${DB_APP_USER:-kids_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?未设置 DB_APP_PASSWORD（openssl rand -hex 24）}
+      # 数据校验和 + 独立 PGDATA 子目录（避免卷根目录权限问题）
+      POSTGRES_INITDB_ARGS: "--data-checksums"
+      PGDATA: /var/lib/postgresql/data/pgdata
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      # 契约 §7：只对空数据卷执行一次；上线后改 schema 必须走迁移，禁止重建卷
+      - ./postgres/init:/docker-entrypoint-initdb.d:ro
+    # 2C2G 小规格调参：shared_buffers 96M + 每连接 work_mem 2M，约 300M 内可控
+    command:
+      - postgres
+      - -c
+      - shared_buffers=96MB
+      - -c
+      - effective_cache_size=192MB
+      - -c
+      - work_mem=2MB
+      - -c
+      - maintenance_work_mem=32MB
+      - -c
+      - max_connections=40
+      - -c
+      - wal_compression=on
+      - -c
+      - log_min_duration_statement=500
+      - -c
+      - timezone=${TZ:-Asia/Shanghai}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      # 空卷首次 initdb + 执行 001/002 需要时间
+      start_period: 60s
+    mem_limit: 384m
+    cpus: 0.50
+    pids_limit: 256
+    # postgres 并行查询使用 /dev/shm；计入容器内存上限，故只给 64M
+    shm_size: 64mb
+    ulimits:
+      nofile:
+        soft: 65536
+        hard: 65536
+    stop_grace_period: 60s
+    logging: *default-logging
+    networks:
+      - data
+
+# -----------------------------------------------------------------------------
+# 三条固定子网 bridge 网络（契约 §1：固定 CIDR 便于回调白名单/防火墙）
+# 安全推论：nginx 不在 mqtt_cb，故 /mqtt/* 只可能来自 bind-api 所在网段的 EMQX；
+#           postgres 不在 edge，公网不可达。
+# -----------------------------------------------------------------------------
+networks:
+  edge:
+    name: kids_edge
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.28.0.0/24
+  mqtt_cb:
+    name: kids_mqtt_cb
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.29.0.0/24
+  data:
+    name: kids_data
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+
+# -----------------------------------------------------------------------------
+# 命名数据卷（2C2G 单机；升级/回滚不删除这些卷）
+# -----------------------------------------------------------------------------
+volumes:
+  pg_data:
+    name: kids_pg_data
+  emqx_data:
+    name: kids_emqx_data
+  emqx_log:
+    name: kids_emqx_log

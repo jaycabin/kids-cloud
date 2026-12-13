@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# tests/staging-mock/bin/ufw
+# ufw shim：仅预检在 root 下读 `ufw status`（非 root 会 skip），返回只读快照。
+set -u
+case "${1:-}" in
+  status)
+    printf 'Status: active\n\nTo                         Action      From\n--                         ------      ----\n22/tcp                     LIMIT       Anywhere\n80,443/tcp                 ALLOW       Cloudflare ranges\n8883/tcp                   ALLOW       Anywhere\n'
+    exit 0 ;;
+  *) exit 0 ;;
+esac

@@ -1,0 +1,34 @@
+#!/bin/sh
+# =============================================================================
+# kids-remote · 本地答题页 CGI 入口（uhttpd CGI，POSIX sh）
+#
+# 运行方式（由 init.d 的 portal 实例拉起，默认关闭）：
+#   uhttpd -f -p 8080 -h /usr/share/kids-remote/www -x /cgi-bin
+# 该入口由 /usr/share/kids-remote/www/cgi-bin/quiz（docroot 内包装脚本）固定 exec。
+#
+# 安全：
+#   * CGI 以 root 运行（uhttpd 位于 LAN，独立端口，默认不开）；所有输入按白名单解析，
+#     无 eval / 无命令拼接 / 不引用用户可控路径；
+#   * umask 077：/run 下的限速/一次性 nonce 文件默认 600；
+#   * 业务逻辑与密钥校验都在 quiz.sh，错误只回固定 code，不泄露内部路径/题号/答案。
+# =============================================================================
+umask 077
+PATH=${PATH:-/usr/sbin:/usr/bin:/sbin:/bin}
+export PATH
+LC_ALL=C
+export LC_ALL
+
+KIDS_LIB_DIR=${KIDS_LIB_DIR:-/usr/lib/kids-remote}
+export KIDS_LIB_DIR
+
+if [ ! -r "$KIDS_LIB_DIR/quiz.sh" ]; then
+	# 最后兜底：仍然按 CGI 规范返回 JSON（不输出内部路径）
+	printf 'Status: 503 Service Unavailable\r\n'
+	printf 'Content-Type: application/json; charset=utf-8\r\n'
+	printf 'Cache-Control: no-store\r\n\r\n'
+	printf '{"ok":false,"code":"config_invalid"}\n'
+	exit 0
+fi
+
+. "$KIDS_LIB_DIR/quiz.sh"
+quiz_main

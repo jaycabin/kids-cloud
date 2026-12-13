@@ -1,0 +1,12 @@
+#!/bin/sh
+# =============================================================================
+# uhttpd CGI 入口（docroot 内）
+#
+# uhttpd 只能执行 docroot 下的 CGI（-h /usr/share/kids-remote/www -x /cgi-bin），
+# 因此这里只做一件事：以固定绝对路径 exec 到真实 CGI
+# /usr/share/kids-remote/cgi-bin/quiz（业务逻辑与 quiz.sh 一起放在 docroot 之外，
+# 避免被静态文件处理器误当普通文件读取源码）。
+#
+# 本脚本不接受任何参数；路径固定，无 eval / 无拼接。
+# =============================================================================
+exec /usr/share/kids-remote/cgi-bin/quiz

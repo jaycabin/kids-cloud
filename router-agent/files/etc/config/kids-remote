@@ -1,0 +1,102 @@
+# =============================================================================
+# kids-remote · UCI 配置（OpenWrt 「答题上网」插件）
+#
+# 安全约定：
+#   * 本文件权限 600（包 postinst 收紧；provision 工装写入时再次 chmod 600）。
+#   * secret 只存本机，禁止提交进 git / 打进镜像 / 写进日志。
+#   * mqtt_host 用 docs/02 §9 的 {MQTT_HOST}（DNS-only 灰云子域）。
+#   * tls_version 只允许 tlsv1.2 / tlsv1.3（契约 A15）。
+#   * keepalive 允许 30–60s（契约 §2.1）；CA 必须是 CA 链（根+中间），不是叶子证书。
+#
+# 字段语义见 router-agent/README.md「UCI 配置」与 docs/02 §9、docs/06 §3.3。
+# =============================================================================
+
+config agent 'main'
+	option enabled '1'
+	option log_tag 'kids-remote'
+
+	# --- MQTT / TLS（契约 §9 / docs/06 §3.3-3.4） ---
+	option mqtt_host 'mqtt.example.com'
+	option mqtt_port '8883'
+	option tls_version 'tlsv1.2'
+	option ca_file '/etc/kids-remote/client-ca.crt'
+	option device_id 'KIDS-TEST01'
+	option clientid 'dev:KIDS-TEST01'
+	option username 'dev:KIDS-TEST01'
+	# 一次性发布连接（cmd/result、status）的独立 clientid，必须与上面长连接 clientid 不同，
+	# 否则每次 result 发布都会触发 MQTT 3.1.1 §3.1.4 会话接管，把订阅连接踢掉
+	# （LWT offline 抖动 + 重连窗口丢指令）。空 = 用裸 device_id（契约 §2.1 兼容旧端形式：
+	# bind-api 记 legacy_clientid audit 并放行，STRICT_DEVICE_CLIENTID=true 时也按 legacy 放行）。
+	# 不要改成 dev:{id}:pub，除非 bind-api 的 classifyDeviceClientId 同步支持该约定
+	# （否则 STRICT 下会被拒绝）。
+	option pub_clientid ''
+	# provision 工装写入（64 hex，一次有效）；本仓库/固件内不得有真实值。
+	option secret ''
+	option keepalive '45'
+
+	# --- 重连退避（docs/06 §3.5） ---
+	# delay = min(backoff_max, backoff_min * 2^attempt) * (0.5 + jitter/2)
+	option backoff_min '1'
+	option backoff_max '60'
+	# 认证失败用更长退避（避免 10 次/5min 触发 EMQX 锁定，docs/06 §3.9）
+	option auth_backoff_min '30'
+	option auth_backoff_max '300'
+
+	# --- 「答题上网」本地策略（docs/06 §2.1 / D12） ---
+	# quiz_enabled 由 quiz.enable / quiz.disable 动作持久化，运行时会写 state.json；
+	# 这里只是开机初值（0=未开启答题模式，1=开机即进入答题受限态）。
+	option quiz_enabled '0'
+	option quiz_unlock_minutes '15'
+	option max_unlock_minutes '240'
+	# 锁定态仍放行的目的地（答题/学习站点 IP/CIDR；nftables 只能匹配 IP，
+	# 不能匹配域名。IPv4 与 IPv6 用空格分隔）。示例使用文档保留网段。
+	option quiz_whitelist '203.0.113.0/24 2001:db8::/32'
+
+	# --- 本地答题页 / 题库（M4b；默认关闭，升级不改变行为） ---
+	# 开启后 init.d 用独立 uhttpd 实例在 LAN 侧提供答题页（不动系统 uhttpd 配置），
+	# 通过后由本地 CGI 调用受控动作 quiz.unlock 放行。详见 README §15。
+	option quiz_portal_enabled '0'
+	option quiz_portal_port '8080'
+	# 独立 uhttpd 监听地址（默认 0.0.0.0）；建议改为路由器 LAN IP 或配合防火墙
+	# 仅放行 LAN→设备 8080，避免答题页暴露到 WAN（见 README §15.2）。
+	option quiz_portal_bind '0.0.0.0'
+	option quiz_portal_questions_file '/etc/kids-remote/questions.json'
+	option quiz_key_file '/etc/kids-remote/quiz.key'
+	# P1-1 安全：默认题库随包公开（任何人可解包看答案），必须替换题库才允许放行。
+	# quiz_bank_customized=1 表示管理员确认已用 quiz-bank-import 导入自建题库；
+	# 运行时会同时要求「题库 sha256 != 随包默认」，避免只改开关不换题库的绕过。
+	option quiz_bank_customized '0'
+	option quiz_default_questions_file '/usr/share/kids-remote/questions.default.json'
+	# 仅演示环境可临时置 1：允许使用随包默认题库（正式部署必须为 0）
+	option quiz_allow_default_bank '0'
+	option quiz_questions_per_round '5'
+	# 通过阈值：默认 5（8 题题库随机抽 5 题、需全对才放行，降低猜中率）
+	option quiz_questions_required '5'
+	option quiz_token_ttl '300'
+	# 失败限速（每 IP/失败桶）：窗口内失败达到阈值 → 429 Retry-After
+	option quiz_rate_max_fails '10'
+	option quiz_rate_window '300'
+	# GET 出题软限速（防刷题池探测）
+	option quiz_get_max_requests '60'
+	option quiz_get_window '60'
+	# 全局失败桶（防换 IP 分布式刷题）：窗口内全局失败达到阈值 → 全局 429
+	option quiz_global_max_fails '30'
+	option quiz_global_window '600'
+	# 连续失败锁定：窗口内失败达到阈值 → 锁定 N 分钟（期间 GET/POST 均 429，不解锁）
+	option quiz_lock_fails '10'
+	option quiz_lock_window '600'
+	option quiz_lock_minutes '30'
+	# 可选 captive redirect：默认关；开启后仅 locked/answering 态对 LAN→WAN 的
+	# tcp/80 做受控 redirect 到答题页。风险与限制见 README §15.6（DNS 劫持属 V2）。
+	option quiz_captive_redirect '0'
+	option quiz_captive_if 'br-lan'
+	# 可选：NTP 未同步时 agent 用 `ntpd -q -p <server>` 做一次 best-effort 校时；
+	# 留空则用系统默认 NTP 配置（chrony/busybox ntpd 均可）。
+	option ntp_server ''
+
+	# --- 动作白名单（本地二次授权，云端只透传 action 字符串） ---
+	# 语法 ^[a-z][a-z0-9._-]*$，<=32；不在列表的动作回 result code 1006。
+	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend net.block net.allow net.whitelist.set'
+
+	# --- MQTT 发布参数 ---
+	option result_qos '1'

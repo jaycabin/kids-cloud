@@ -1,0 +1,13 @@
+{
+  "name": "kids-bind-api-load",
+  "private": true,
+  "version": "0.1.0",
+  "description": "bind-api concurrency / lockout-race / fail-closed drills (PGlite + real HTTP listen, no docker)",
+  "type": "module",
+  "scripts": {
+    "test": "node run.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

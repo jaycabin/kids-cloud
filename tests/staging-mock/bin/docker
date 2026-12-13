@@ -1,0 +1,95 @@
+#!/usr/bin/env bash
+# tests/staging-mock/bin/docker
+# docker shim：按 scripts/staging-preflight.sh 与 scripts/staging-deploy.sh 的**实际调用面**实现：
+#   docker --version / info / volume ls -q / inspect --format <tpl> <cid>
+#   docker compose [--env-file F] version [--short] | config [-q] | up -d [...] | ps [-q SVC|--format TPL|]
+#                | logs --tail N SVC
+# 场景开关（scenario.env）：
+#   inspect_status   docker inspect 返回的健康状态（默认 healthy；healthy-timeout 用例设为 starting）
+#   fail_compose_config  1 = docker compose config 失败（用于制造"预检 FAIL"）
+#   fail_docker_info     1 = docker info 失败
+set -u
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/_common.sh"
+
+state="$(mock_state)"
+inspect_status="$(mock_scenario inspect_status healthy)"
+fail_config="$(mock_scenario fail_compose_config 0)"
+fail_info="$(mock_scenario fail_docker_info 0)"
+
+compose_ps_format() { # 兼容两种 --format 模板：'{{.Service}}={{.State}}' 与 '{{.Service}}|{{.State}}'
+  local tpl="$1"
+  if [[ "$tpl" == *"|"* ]]; then
+    printf 'postgres|running\nemqx|running\nbind-api|running\nnginx|running\n'
+  else
+    printf 'postgres=running\nemqx=running\nbind-api=running\nnginx=running\n'
+  fi
+}
+
+case "${1:-}" in
+  --version)
+    printf 'Docker version 27.0.0-mock, build staging-mock\n'
+    exit 0 ;;
+  info)
+    if [[ "$fail_info" == "1" ]]; then
+      printf 'Cannot connect to the Docker daemon (mock)\n' >&2
+      exit 1
+    fi
+    exit 0 ;;
+  inspect)
+    # docker inspect --format <tpl> <cid>（脚本只取 .State.Health.Status / .State.Status）
+    mock_record "docker inspect"
+    printf '%s\n' "$inspect_status"
+    exit 0 ;;
+  volume)
+    # 只应出现 `docker volume ls -q`；输出空 = 首次部署（OPS-02 PASS）
+    [[ "${2:-}" == "ls" ]] && mock_record "docker volume ls"
+    exit 0 ;;
+  compose)
+    shift || true
+    # 跳过 compose 级全局选项（脚本只用 --env-file F）
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --env-file|-f|--profile) shift 2 || true ;;
+        --) shift; break ;;
+        --*) shift ;;
+        *) break ;;
+      esac
+    done
+    sub="${1:-}"; shift || true
+    case "$sub" in
+      version)
+        if [[ "${1:-}" == "--short" ]]; then printf '2.29.0-mock\n'; else printf 'Docker Compose version v2.29.0-mock\n'; fi
+        exit 0 ;;
+      config)
+        mock_record "docker compose config"
+        if [[ "$fail_config" == "1" ]]; then
+          printf '[mock] compose config: invalid variable substitution (scenario fail_compose_config=1)\n' >&2
+          exit 1
+        fi
+        exit 0 ;;
+      up)
+        mock_record "docker compose up"
+        printf '[mock] docker compose up %s\n' "$*"
+        exit 0 ;;
+      ps)
+        mock_record "docker compose ps"
+        if [[ "${1:-}" == "-q" ]]; then
+          printf 'mock-cid-%s\n' "${2:-svc}"
+          exit 0
+        fi
+        if [[ "${1:-}" == "--format" ]]; then
+          compose_ps_format "${2:-}"
+          exit 0
+        fi
+        printf 'NAME                SERVICE    STATUS\nkids-mock-postgres  postgres   running\n'
+        exit 0 ;;
+      logs)
+        mock_record "docker compose logs"
+        printf '[mock] docker compose logs %s\n' "$*"
+        exit 0 ;;
+      *)
+        exit 0 ;;
+    esac ;;
+  *)
+    exit 0 ;;
+esac

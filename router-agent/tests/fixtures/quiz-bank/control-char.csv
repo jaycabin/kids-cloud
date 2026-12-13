@@ -1,0 +1,3 @@
+question,optionA,optionB,optionC,optionD,answer,id
+"含控制字符题目",甲,乙,丙,丁,A,q1
+"badctrl",甲,乙,丙,丁,B,q2

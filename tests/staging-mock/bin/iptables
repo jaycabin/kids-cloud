@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# tests/staging-mock/bin/iptables
+# iptables shim：仅预检在 root 下读 `iptables -S DOCKER-USER`，返回只读规则快照。
+set -u
+case "${1:-}" in
+  -S)
+    if [[ "${2:-}" == "DOCKER-USER" ]]; then
+      printf -- '-N DOCKER-USER\n-A DOCKER-USER -j RETURN\n'
+    fi
+    exit 0 ;;
+  *) exit 0 ;;
+esac

@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+# =============================================================================
+# TEST MOCK · nft
+#
+# 只接受 `nft -f <file>`（插件唯一的写路径：单次 nft -f 原子事务）。
+# 任何 delete/add/flush 等独立调用都记录为 nft-unexpected 并以 rc=2 退出，
+# 测试据此断言“不再有 delete-then-add 的 fail-open 路径”。
+# -f 时把规则文件内容一并记录（用于检查参数没有拼进 nft 表达式、旧文件未被替换）。
+# MOCK_NFT_RC != 0 时模拟 nft -f 执行失败（事务回滚场景）。
+# =============================================================================
+set -u
+
+log="${MOCK_NFT_LOG:-/dev/null}"
+{
+	printf 'nft-argv:'
+	for a in "$@"; do printf ' [%s]' "$a"; done
+	printf '\n'
+} >>"$log" 2>/dev/null || true
+
+if [[ "${1:-}" == "-f" && $# -eq 2 ]]; then
+	file="${2:-}"
+	printf 'nft-f %s\n' "$file" >>"$log" 2>/dev/null || true
+	if [[ -f "$file" ]]; then
+		{
+			printf -- '--- begin %s\n' "$file"
+			cat "$file"
+			printf -- '--- end %s\n' "$file"
+		} >>"$log" 2>/dev/null || true
+	fi
+	exit "${MOCK_NFT_RC:-0}"
+fi
+
+printf 'nft-unexpected:' >>"$log" 2>/dev/null || true
+for a in "$@"; do printf ' [%s]' "$a" >>"$log" 2>/dev/null || true; done
+printf '\n' >>"$log" 2>/dev/null || true
+exit 2

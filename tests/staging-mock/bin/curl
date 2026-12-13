@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# tests/staging-mock/bin/curl
+# curl shim：覆盖 scripts/staging-preflight.sh 与 scripts/staging-deploy.sh 的实际调用面：
+#   1) 普通参数模式：-sS/-I/-D -/-o FILE/-w '%{http_code}'/--max-time/-X/-d/-H/-u/-f
+#   2) 配置文件模式：--config/--config -K（deploy 用 600 临时 curl 配置文件传递凭据）
+# 场景开关：health_code（默认 200；用于构造冒烟失败等场景）
+# 只模拟 HTTP 语义，不联网、不校验 TLS。
+set -u
+. "$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/_common.sh"
+
+CFG=""; OUT=""; FMT=""; METHOD="GET"; DATA=""; URL=""; HEADERS_OUT=0; HEAD_ONLY=0
+args=("$@")
+i=0
+while [[ $i -lt ${#args[@]} ]]; do
+  a="${args[$i]}"
+  case "$a" in
+    --config|-K) CFG="${args[$((i + 1))]:-}"; i=$((i + 2)); continue ;;
+    -o) OUT="${args[$((i + 1))]:-}"; i=$((i + 2)); continue ;;
+    -w) FMT="${args[$((i + 1))]:-}"; i=$((i + 2)); continue ;;
+    -X) METHOD="${args[$((i + 1))]:-}"; i=$((i + 2)); continue ;;
+    -d|--data|--data-binary|--data-raw) DATA="${args[$((i + 1))]:-}"; i=$((i + 2)); continue ;;
+    -H|-u|--max-time|--connect-timeout) i=$((i + 2)); continue ;;
+    -D) HEADERS_OUT=1; i=$((i + 2)); continue ;;
+    -I) HEAD_ONLY=1; i=$((i + 1)); continue ;;
+    -*) i=$((i + 1)); continue ;;
+    *) URL="$a"; i=$((i + 1)) ;;
+  esac
+done
+
+if [[ -n "$CFG" ]]; then
+  [[ -r "$CFG" ]] || { printf '[mock-curl] 配置文件不存在：%s\n' "$CFG" >&2; exit 2; }
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      url\ =\ *)      URL="$(mock_cfg_value "${line#url = }")" ;;
+      request\ =\ *)  METHOD="$(mock_cfg_value "${line#request = }")" ;;
+      output\ =\ *)   OUT="$(mock_cfg_value "${line#output = }")" ;;
+      write-out\ =\ *) FMT="$(mock_cfg_value "${line#write-out = }")" ;;
+      data\ =\ *)     DATA="$(mock_cfg_value "${line#data = }")" ;;
+      *) : ;;
+    esac
+  done < "$CFG"
+fi
+
+[[ -n "$URL" ]] || { printf '[mock-curl] 无 URL\n' >&2; exit 2; }
+path="${URL#*://}"; path="/${path#*/}"
+case "$path" in
+  *"/healthz"*) path="/healthz" ;;
+  *"/internal/parents/"*"/reset-password") path="/internal/parents/__/reset-password" ;;
+  *"/internal/devices/"*"/rotate-secret") path="/internal/devices/__/rotate-secret" ;;
+  *"/internal/devices/"*"/rotate-bind-code") path="/internal/devices/__/rotate-bind-code" ;;
+  *"/api/v5/status"*) path="/api/v5/status" ;;
+esac
+
+health_code="$(mock_scenario health_code 200)"
+code=200
+case "$path" in
+  /healthz) code="$health_code" ;;
+  /internal/parents) code=201 ;;
+  /internal/parents/__/reset-password) code=204 ;;
+  /internal/devices) code=201 ;;
+  /internal/devices/__/rotate-secret|/internal/devices/__/rotate-bind-code) code=200 ;;
+  /api/auth/login|/api/bind) code=200 ;;
+  /api/devices) code=200 ;;
+  /api/unbind) code=204 ;;
+  /api/v5/status) code=200 ;;
+  *) code=200 ;;
+esac
+
+body() {
+  local p="$1" did
+  case "$p" in
+    /healthz)
+      if [[ "$code" == "200" ]]; then printf '{"status":"ok","db":"ok","version":"0.1.0"}'; else printf '{"status":"error"}'; fi ;;
+    /internal/parents) printf '{"user_id":"mock-parent"}' ;;
+    /internal/parents/__/reset-password) : ;;
+    /internal/devices)
+      did="$(printf '%s' "$DATA" | sed -n 's/.*"device_id":"\([^"]*\)".*/\1/p' | head -n1)"
+      [[ -n "$did" ]] || did="unknown"
+      printf '{"device_id":"%s","mqtt_username":"dev:%s","mqtt_password":"mock-device-secret-%s-0123456789abcdef","bind_code":"246810","bind_code_version":1}' "$did" "$did" "$did" ;;
+    /internal/devices/__/rotate-secret)
+      printf '{"mqtt_password":"mock-rotated-secret-0123456789abcdef"}' ;;
+    /internal/devices/__/rotate-bind-code) printf '{"bind_code":"654321","bind_code_version":2}' ;;
+    /api/auth/login) printf '{"token":"mock.jwt.token","token_expires_at":"2030-01-01T00:00:00Z","user_id":"mock-parent"}' ;;
+    /api/bind) printf '{"ok":true,"device_id":"mock-device"}' ;;
+    /api/devices) printf '{"devices":[]}' ;;
+    /api/unbind) : ;;
+    /api/v5/status) printf '{"status":"ok"}' ;;
+    *) printf '{}' ;;
+  esac
+}
+
+emit_headers() {
+  local status_line="$1"
+  if [[ "$code" == "200" ]]; then status_line="HTTP/2 200"; else status_line="HTTP/1.1 ${code}"; fi
+  printf '%s\r\nserver: cloudflare\r\ncf-ray: mock-cf-ray-0000-LOCAL\r\ndate: %s\r\ncontent-type: application/json\r\n\r\n' \
+    "$status_line" "$(mock_http_date)"
+}
+
+if [[ "$HEAD_ONLY" -eq 1 || "$HEADERS_OUT" -eq 1 ]]; then emit_headers "HTTP/2 200"; fi
+if [[ "$HEAD_ONLY" -eq 1 ]]; then
+  [[ -n "$FMT" ]] && printf '%s\n' "$code"
+  exit 0
+fi
+if [[ -n "$OUT" && "$OUT" != "/dev/null" ]]; then body "$path" > "$OUT"; fi
+if [[ -n "$FMT" ]]; then printf '%s\n' "$code"; fi
+exit 0

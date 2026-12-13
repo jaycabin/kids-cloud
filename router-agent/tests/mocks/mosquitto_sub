@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# =============================================================================
+# TEST MOCK · mosquitto_sub
+#
+# 行为：
+#   * 记录 argv（-P 之后的密码替换为 ***，绝不落盘 secret）到 $MOCK_ARGV_LOG
+#   * MOCK_EXPECT_SECRET 设置时校验 -P 值，不一致按认证失败 rc=5 退出
+#   * MOCK_SUB_RC != 0 时直接退出该 code（模拟 CONNACK 拒绝/断链）
+#   * MOCK_SUB_STDERR 内容输出到 stderr（模拟 "Connection Refused: not authorised"）
+#   * MOCK_SUB_MESSAGES 文件中每行 "topic payload" 依次输出后退出
+#   * --help 时输出（含 --will-topic，模拟 mosquitto >= 2.0）
+# =============================================================================
+set -u
+
+if [[ "${1:-}" == "--help" ]]; then
+	if [[ "${MOCK_SUB_WILL_SUPPORT:-1}" == "1" ]]; then
+		printf 'Usage: mosquitto_sub ...\n  --will-topic topic\n  --will-payload payload\n'
+	else
+		printf 'Usage: mosquitto_sub ...\n'
+	fi
+	exit 0
+fi
+
+log="${MOCK_ARGV_LOG:-/dev/null}"
+args=("$@")
+shown=()
+redact_next=0
+secret=''
+for ((i = 0; i < ${#args[@]}; i++)); do
+	a="${args[i]}"
+	if ((redact_next)); then
+		secret="$a"
+		shown+=("***")
+		redact_next=0
+		continue
+	fi
+	if [[ "$a" == "-P" || "$a" == "--pw" ]]; then
+		shown+=("$a")
+		redact_next=1
+		continue
+	fi
+	shown+=("$a")
+done
+printf 'mosquitto_sub %s\n' "${shown[*]}" >>"$log" 2>/dev/null || true
+
+if [[ -n "${MOCK_EXPECT_SECRET:-}" && "$secret" != "$MOCK_EXPECT_SECRET" ]]; then
+	printf 'Connection Refused: not authorised.\n' >&2
+	exit 5
+fi
+
+if [[ -n "${MOCK_SUB_STDERR:-}" ]]; then
+	printf '%s\n' "$MOCK_SUB_STDERR" >&2
+fi
+
+rc="${MOCK_SUB_RC:-0}"
+if [[ "$rc" != "0" ]]; then
+	exit "$rc"
+fi
+
+if [[ -n "${MOCK_SUB_MESSAGES:-}" && -f "${MOCK_SUB_MESSAGES}" ]]; then
+	while IFS= read -r line || [[ -n "$line" ]]; do
+		printf '%s\n' "$line"
+	done <"$MOCK_SUB_MESSAGES"
+fi
+
+if [[ "${MOCK_SUB_HOLD:-0}" == "1" ]]; then
+	/bin/sleep 3600
+fi
+
+exit "$rc"
