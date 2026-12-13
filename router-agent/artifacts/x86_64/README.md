@@ -13,6 +13,7 @@
 
 - OpenWrt 24.10.5（内核 6.6，opkg）
 - **自研管理台**（80 端口）：概览、网络、Wi-Fi、答题、年级、云端、日志、系统
+- **高级设置（LuCI 全量页面）**：`/cgi-bin/luci`，Material 主题、中文；防火墙/路由/DHCP/软件包/备份刷机等都在这里
 - **JSON API**（管理台 / APP / 云端共用）：`/cgi-bin/api`
 - kids-remote：agent（MQTT）、答题门户（8080）、nftables 放行/阻断、watchdog
 - 分年级题库：`/etc/kids-remote/banks/questions.gN.json`
@@ -30,6 +31,8 @@
 1. 打开 `http://10.10.10.1/`，页面会要求设置管理密码（至少 6 位），也可以点
    **“暂不设置，直接进入”**（局域网开放态，设置密码后空密码失效）。
 2. 设置密码后用同一密码登录，拿会话 token。
+3. 要用「高级设置（LuCI）」或 SSH：先到管理台「系统」页设置 **root 密码**，然后
+   `http://10.10.10.1/cgi-bin/luci/` 用 `root` + 该密码登录。
 3. token 同时用于管理台 API、手机 APP 本地直连。
 
 真机带无线时，也可以直接用 Wi-Fi 密码配对（`op=pair`），效果相同。

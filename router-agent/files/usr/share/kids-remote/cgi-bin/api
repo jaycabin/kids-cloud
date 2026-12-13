@@ -354,6 +354,17 @@ case "$op" in
 		[ "$_rc" = 0 ] || err_json apply_failed 500
 		ok_json ',"applied":true'
 		;;
+	root.pass.set)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_pw=$(jget '@.password')
+		[ "${#_pw}" -ge 6 ] && [ "${#_pw}" -le 64 ] || err_json weak_password
+		_hash=$(openssl passwd -6 "$_pw" 2>/dev/null)
+		[ -n "$_hash" ] || err_json crypto_unavailable 500
+		awk -v h="$_hash" 'BEGIN{FS=OFS=":"} $1=="root"{$2=h} {print}' /etc/shadow >/tmp/.shadow.$$ 2>/dev/null || err_json write_failed 500
+		mv /tmp/.shadow.$$ /etc/shadow 2>/dev/null || err_json write_failed 500
+		chmod 600 /etc/shadow 2>/dev/null
+		ok_json ',"applied":true'
+		;;
 	cloud.set)
 		[ "$method" = POST ] || err_json invalid_method 405
 		_host=$(jget '@.host'); _port=$(jget '@.port'); _did=$(jget '@.device_id'); _sec=$(jget '@.secret')

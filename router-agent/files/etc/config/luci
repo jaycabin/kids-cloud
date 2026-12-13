@@ -1,0 +1,4 @@
+config core 'main'
+	option lang 'zh_cn'
+	option mediaurlbase '/luci-static/material'
+	option resourcebase '/luci-static/resources'

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # =============================================================================
-# OpenWrt 定制镜像构建（在 Linux 构建机上执行；仓库版）
+# OpenWrt 定制镜像构建（在 Linux 构建机上执行）
 #
 # 用法：
 #   ./build.sh
@@ -71,7 +71,7 @@ if [ "$CLEAN" = 1 ]; then
 fi
 
 # --- 包清单 -----------------------------------------------------------------
-PKGS="$(grep -vE '^[[:space:]]*(#|$)' "$HERE/packages-common.txt" | paste -sd' ' -)"
+PKGS="$(grep -vE '^[[:space:]]*(#|$)' "$HERE/packages/common.txt" | paste -sd' ' -)"
 [ -n "$PKG_EXTRA" ] && PKGS="$PKGS $PKG_EXTRA"
 log "packages: $PKGS"
 
@@ -81,11 +81,11 @@ trap 'rm -rf "$STAGE"' EXIT
 cp -a "$HERE/files/." "$STAGE/"
 mkdir -p "$STAGE/etc/kids-remote"
 
-BANKS_DIR="$HERE/quiz-bank/banks"
+BANKS_DIR="$HERE/bank/banks"
 if compgen -G "$BANKS_DIR/questions.*.json" >/dev/null 2>&1; then
 	log "校验年级题库"
 	for b in "$BANKS_DIR"/questions.*.json; do
-		python3 "$HERE/tools/validate_bank.py" "$b" >/dev/null || die "题库校验失败: $b"
+		python3 "$REPO/tools/validate_bank.py" "$b" >/dev/null || die "题库校验失败: $b"
 	done
 	mkdir -p "$STAGE/etc/kids-remote/banks"
 	cp "$BANKS_DIR"/questions.*.json "$STAGE/etc/kids-remote/banks/"
@@ -93,7 +93,7 @@ if compgen -G "$BANKS_DIR/questions.*.json" >/dev/null 2>&1; then
 	printf 'production\n' >"$STAGE/etc/kids-remote/bank-mode"
 	log "年级题库: $(ls "$STAGE/etc/kids-remote/banks" | wc -l) 个"
 else
-	log "未提供 router-agent/quiz-bank/banks/questions.*.json，使用示例题库（demo 模式）"
+	log "未提供 firmware/bank/banks/questions.*.json，使用示例题库（demo 模式）"
 	printf 'demo\n' >"$STAGE/etc/kids-remote/bank-mode"
 fi
 chmod 600 "$STAGE/etc/kids-remote/questions.json" 2>/dev/null || true
@@ -130,7 +130,8 @@ if [ -n "$ROOT_PASSWORD" ]; then
 	cat >"$STAGE/etc/uci-defaults/97-root-password" <<EOF
 #!/bin/sh
 [ -n "\$IPKG_INSTROOT" ] && exit 0
-printf '%s\n' 'root:${HASH}' | chpasswd -e
+awk -v h='${HASH}' 'BEGIN{FS=OFS=":"} \$1=="root"{\$2=h} {print}' /etc/shadow >/tmp/.shadow.pw 2>/dev/null && mv /tmp/.shadow.pw /etc/shadow
+chmod 600 /etc/shadow 2>/dev/null
 exit 0
 EOF
 	chmod 755 "$STAGE/etc/uci-defaults/97-root-password"

@@ -19,3 +19,10 @@ uclient-fetch
 # DNS 劫持与租约需要 full 版
 -dnsmasq
 dnsmasq-full
+
+# 高级设置：LuCI 全量 OpenWrt 页面（入口 /cgi-bin/luci，Material 主题，中文）
+luci
+luci-app-firewall
+luci-theme-material
+luci-i18n-base-zh-cn
+luci-i18n-firewall-zh-cn
