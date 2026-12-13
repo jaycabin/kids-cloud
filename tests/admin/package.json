@@ -1,0 +1,11 @@
+{
+  "name": "kids-admin-static-check",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "商家后台静态契约检查（admin-api + admin-web 一致性；无依赖/无网络）",
+  "scripts": {
+    "test": "node contract-check.mjs",
+    "check": "node contract-check.mjs"
+  }
+}

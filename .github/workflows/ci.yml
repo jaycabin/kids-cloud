@@ -105,6 +105,24 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  admin:
+    name: merchant admin (API tests + static contract)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: admin-api/package-lock.json
+      - name: Install admin-api deps
+        run: cd admin-api && npm ci
+      - name: API tests (PGlite real schema)
+        run: cd admin-api && npm test
+      - name: Static contract (admin-api + admin-web)
+        run: node tests/admin/contract-check.mjs
+
   ipk:
     name: openwrt ipk (arch all)
     runs-on: ubuntu-latest

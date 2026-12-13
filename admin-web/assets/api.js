@@ -1,0 +1,330 @@
+/**
+ * admin-web · API 客户端（原生 ES module，无依赖）
+ *
+ * 契约：docs/14-商家后台接口与页面契约.md §5
+ * - 同源部署：由 admin-api 托管本目录，所有请求走 /api/admin/*（fetch credentials: same-origin）。
+ * - 会话：HttpOnly Cookie（JWT），前端不可读、不落 localStorage / sessionStorage。
+ * - CSRF：登录响应 body.csrf 仅保存在内存（模块变量），写请求带 `x-admin-csrf`。
+ * - 统一响应：成功 {ok:true,...}；错误 {ok:false,error:{code,message?},request_id}；
+ *   分页 {items,total,page,page_size}。
+ *
+ * 端点（契约 §5，全部为实际请求路径）：
+ *   POST   /api/admin/auth/login
+ *   POST   /api/admin/auth/logout
+ *   GET    /api/admin/auth/me
+ *   GET    /api/admin/dashboard
+ *   GET    /api/admin/devices
+ *   GET    /api/admin/devices/{device_id}
+ *   POST   /api/admin/devices/{device_id}/actions
+ *   GET    /api/admin/families
+ *   GET    /api/admin/families/{user_id}
+ *   POST   /api/admin/families/{user_id}/renew
+ *   GET    /api/admin/service/expiring
+ *   GET    /api/admin/orders
+ *   POST   /api/admin/orders
+ *   PATCH  /api/admin/orders/{id}
+ *   GET    /api/admin/activation-codes
+ *   POST   /api/admin/activation-codes/batch
+ *   POST   /api/admin/activation-codes/{code}/revoke
+ *   GET    /api/admin/activation-codes/export   (text/csv, 走 blob 下载)
+ *   GET    /api/admin/alerts
+ *   POST   /api/admin/alerts/{id}/ack
+ *   GET    /api/admin/audit
+ *   GET    /api/admin/operators
+ *   POST   /api/admin/operators
+ *   PATCH  /api/admin/operators/{id}
+ */
+
+const WRITE_METHODS = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
+
+const STATUS_MESSAGES = {
+  400: '请求参数有误',
+  401: '登录状态已失效',
+  403: '没有权限执行该操作',
+  404: '资源不存在',
+  409: '数据冲突，请刷新后重试',
+  429: '操作过于频繁，请稍后再试',
+  500: '服务器内部错误',
+  502: '网关错误',
+  503: '服务暂不可用，请稍后再试',
+};
+
+/** 统一的 API 错误：code 来自后端 error.code，可直接展示给运营人员。 */
+export class ApiError extends Error {
+  constructor({ code, message, status = 0, requestId = null, payload = null } = {}) {
+    super(message || code || '请求失败');
+    this.name = 'ApiError';
+    this.code = code || 'unknown_error';
+    this.status = status;
+    this.requestId = requestId || null;
+    this.payload = payload || null;
+  }
+}
+
+// ---- 会话态（仅内存）----
+let csrfToken = null;
+let unauthorizedHandler = null;
+let csrfMissingHandler = null;
+
+export function setCsrf(token) {
+  csrfToken = typeof token === 'string' && token.length > 0 ? token : null;
+}
+export function clearCsrf() {
+  csrfToken = null;
+}
+export function hasCsrf() {
+  return csrfToken !== null;
+}
+/** 全局 401 处理（登录态过期）；由 app.js 注册。 */
+export function onUnauthorized(handler) {
+  unauthorizedHandler = typeof handler === 'function' ? handler : null;
+}
+/** CSRF 缺失（页面刷新后内存令牌丢失）处理；由 app.js 注册。 */
+export function onCsrfMissing(handler) {
+  csrfMissingHandler = typeof handler === 'function' ? handler : null;
+}
+
+function buildQuery(query) {
+  if (!query || typeof query !== 'object') return '';
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value === undefined || value === null || value === '') continue;
+    params.set(key, String(value));
+  }
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
+async function readBody(response) {
+  if (response.status === 204) return null;
+  const contentType = response.headers.get('content-type') || '';
+  if (contentType.includes('application/json')) {
+    try {
+      return await response.json();
+    } catch {
+      return null;
+    }
+  }
+  const text = await response.text();
+  return text.length > 0 ? text : null;
+}
+
+function toApiError(response, data) {
+  const errorPart = data && typeof data === 'object' && data.error && typeof data.error === 'object' ? data.error : {};
+  return new ApiError({
+    code: errorPart.code || (typeof data?.error === 'string' ? data.error : `http_${response.status}`),
+    message: errorPart.message || STATUS_MESSAGES[response.status] || `请求失败（HTTP ${response.status}）`,
+    status: response.status,
+    requestId: (data && data.request_id) || response.headers.get('x-request-id'),
+    payload: data,
+  });
+}
+
+/**
+ * 发起请求。
+ * @param {'GET'|'POST'|'PATCH'|'DELETE'|'PUT'} method
+ * @param {string} path 完整路径，如 '/api/admin/devices'
+ * @param {{query?:object, body?:unknown, signal?:AbortSignal, csrfOptional?:boolean,
+ *          skipUnauthorizedHandler?:boolean}} [options]
+ */
+export async function request(method, path, options = {}) {
+  const upper = String(method || 'GET').toUpperCase();
+  const { query, body, signal, csrfOptional = false, skipUnauthorizedHandler = false } = options;
+  const headers = { Accept: 'application/json' };
+  const isWrite = WRITE_METHODS.has(upper);
+  let payload;
+
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json';
+    payload = JSON.stringify(body);
+  }
+  if (isWrite) {
+    if (!csrfToken && !csrfOptional) {
+      if (csrfMissingHandler) csrfMissingHandler();
+      throw new ApiError({
+        code: 'csrf_missing',
+        message: '页面已刷新，CSRF 令牌仅保存在内存中；请重新登录后再执行写操作。',
+      });
+    }
+    if (csrfToken) headers['x-admin-csrf'] = csrfToken;
+  }
+
+  let response;
+  try {
+    response = await fetch(`${path}${buildQuery(query)}`, {
+      method: upper,
+      headers,
+      body: payload,
+      credentials: 'same-origin',
+      cache: 'no-store',
+      signal,
+    });
+  } catch (error) {
+    if (error && error.name === 'AbortError') throw error;
+    throw new ApiError({ code: 'network_error', message: '网络连接失败，请检查网络后重试' });
+  }
+
+  const data = await readBody(response);
+  if (!response.ok) {
+    const apiError = toApiError(response, data);
+    if (response.status === 401 && !skipUnauthorizedHandler && unauthorizedHandler) {
+      unauthorizedHandler(apiError);
+    }
+    throw apiError;
+  }
+  if (data && typeof data === 'object' && data.ok === false) {
+    // 兼容后端以 200 + ok:false 返回错误的实现
+    const apiError = toApiError(response, data);
+    throw apiError;
+  }
+  return data ?? { ok: true };
+}
+
+function filenameFromDisposition(header) {
+  if (!header) return null;
+  const utf8 = /filename\*=UTF-8''([^;]+)/i.exec(header);
+  if (utf8) {
+    try {
+      return decodeURIComponent(utf8[1]);
+    } catch {
+      return utf8[1];
+    }
+  }
+  const plain = /filename="?([^";]+)"?/i.exec(header);
+  return plain ? plain[1] : null;
+}
+
+/**
+ * 下载二进制/CSV（用于激活码导出）。失败时解析 JSON 错误并抛 ApiError。
+ * @param {string} path 完整路径
+ * @param {{query?:object, filename?:string}} [options]
+ */
+export async function downloadFile(path, options = {}) {
+  const { query, filename } = options;
+  let response;
+  try {
+    response = await fetch(`${path}${buildQuery(query)}`, {
+      method: 'GET',
+      headers: { Accept: 'text/csv,application/json' },
+      credentials: 'same-origin',
+      cache: 'no-store',
+    });
+  } catch {
+    throw new ApiError({ code: 'network_error', message: '网络连接失败，导出失败' });
+  }
+  if (!response.ok) {
+    const data = await readBody(response);
+    throw toApiError(response, data);
+  }
+  const blob = await response.blob();
+  const downloadName = filename || filenameFromDisposition(response.headers.get('content-disposition')) || 'export.csv';
+  const objectUrl = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = objectUrl;
+  anchor.download = downloadName;
+  anchor.rel = 'noopener';
+  anchor.style.display = 'none';
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  window.setTimeout(() => URL.revokeObjectURL(objectUrl), 4000);
+  return { filename: downloadName, size: blob.size };
+}
+
+const enc = encodeURIComponent;
+
+/** API 方法集（路径与契约 §5 一一对应）。 */
+export const api = {
+  // ---- 5.1 认证 ----
+  login(payload) {
+    return request('POST', '/api/admin/auth/login', {
+      body: payload,
+      csrfOptional: true,
+      skipUnauthorizedHandler: true,
+    });
+  },
+  logout() {
+    return request('POST', '/api/admin/auth/logout', { csrfOptional: true, skipUnauthorizedHandler: true });
+  },
+  me(options = {}) {
+    return request('GET', '/api/admin/auth/me', options);
+  },
+
+  // ---- 5.2 仪表盘 ----
+  dashboard() {
+    return request('GET', '/api/admin/dashboard');
+  },
+
+  // ---- 5.3 设备 ----
+  devices(params = {}) {
+    return request('GET', '/api/admin/devices', { query: params });
+  },
+  device(deviceId) {
+    return request('GET', `/api/admin/devices/${enc(deviceId)}`);
+  },
+  deviceAction(deviceId, payload) {
+    return request('POST', `/api/admin/devices/${enc(deviceId)}/actions`, { body: payload });
+  },
+
+  // ---- 5.4 家庭 / 服务 / 续费 ----
+  families(params = {}) {
+    return request('GET', '/api/admin/families', { query: params });
+  },
+  family(userId) {
+    return request('GET', `/api/admin/families/${enc(userId)}`);
+  },
+  renewFamily(userId, payload) {
+    return request('POST', `/api/admin/families/${enc(userId)}/renew`, { body: payload });
+  },
+  serviceExpiring(days = 30, params = {}) {
+    return request('GET', '/api/admin/service/expiring', { query: { days, ...params } });
+  },
+
+  // ---- 5.5 订单 / 激活码 ----
+  orders(params = {}) {
+    return request('GET', '/api/admin/orders', { query: params });
+  },
+  createOrder(payload) {
+    return request('POST', '/api/admin/orders', { body: payload });
+  },
+  patchOrder(id, payload) {
+    return request('PATCH', `/api/admin/orders/${enc(id)}`, { body: payload });
+  },
+  activationCodes(params = {}) {
+    return request('GET', '/api/admin/activation-codes', { query: params });
+  },
+  createActivationCodesBatch(payload) {
+    return request('POST', '/api/admin/activation-codes/batch', { body: payload });
+  },
+  revokeActivationCode(code) {
+    return request('POST', `/api/admin/activation-codes/${enc(code)}/revoke`, { body: undefined });
+  },
+  exportActivationCodes(batch) {
+    return downloadFile('/api/admin/activation-codes/export', {
+      query: batch ? { batch } : {},
+      filename: batch ? `activation-codes-${batch}.csv` : 'activation-codes.csv',
+    });
+  },
+
+  // ---- 5.6 告警 / 审计 / 操作员 ----
+  alerts(params = {}) {
+    return request('GET', '/api/admin/alerts', { query: params });
+  },
+  ackAlert(id) {
+    return request('POST', `/api/admin/alerts/${enc(id)}/ack`, { body: undefined });
+  },
+  audit(params = {}) {
+    return request('GET', '/api/admin/audit', { query: params });
+  },
+  operators(params = {}) {
+    return request('GET', '/api/admin/operators', { query: params });
+  },
+  createOperator(payload) {
+    return request('POST', '/api/admin/operators', { body: payload });
+  },
+  patchOperator(id, payload) {
+    return request('PATCH', `/api/admin/operators/${enc(id)}`, { body: payload });
+  },
+};
+
+export default api;

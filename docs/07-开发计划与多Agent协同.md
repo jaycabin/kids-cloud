@@ -134,7 +134,7 @@
 | T12 实现评审（qa-reviewer） | ✅ | `docs/100`：本地可验证项 Go；发现 1 P0（clientid 接管）+3 P1+10 P2 |
 | T13 路由器热修（router-dev） | ✅ | P0 独立发布 clientid（含 aedes 真 broker 冒烟 5/5）、nft 原子事务回滚、quiz.disable 放行语义、respawn/LWT；router **54/54** |
 
-**一条命令全量回归**：`npm run verify` → static 95 / backend 143 / router 90 / router-e2e 36 / router-pack 89 / android 287 / android-jvm 41 / e2e 23，全部 PASS（exit 0）。APK 构建单独 `npm run verify:android-apk`（debug）与 `npm run verify:android-apk-staging`（R8），缓存 1.8G。
+**一条命令全量回归**：`npm run verify` → static 97 / backend 143 / router 90 / router-e2e 36 / router-pack 89 / android 287 / android-jvm 41 / e2e 23，全部 PASS（exit 0）。APK 构建单独 `npm run verify:android-apk`（debug）与 `npm run verify:android-apk-staging`（R8），缓存 1.8G。
 
 **本轮明确未验证（需 staging / 真机）**：真实 EMQX 5.8 TLS/占位符注入/REST kick+清缓存、nginx+Cloudflare 真 IP/TLS、真实 postgres 并发/连接池/语句超时、OpenWrt `.ipk` SDK 构建与真机 nft/LWT、Android APK 构建与真机 A20。已在 `docs/04/06/100` 与各 README 的"未验证项"列明，不得对外声称"已验收"。
 
@@ -178,7 +178,7 @@
 ### 5.7 交付收口（目标完成，2026-12-12）
 
 - **里程碑**：M0–M6 本地可验证部分全部完成，逐项对照见 [`docs/10-交付与验收总结.md`](10-交付与验收总结.md)。
-- **最终证据（全部实跑，exit 0）**：`npm run verify` → static **95** / backend **143** / router **90** / router-e2e **36** / router-pack **89** / android **335** / android-jvm **41** / e2e **23**；`verify:router-lifecycle` **62/62**；`verify:staging-mock` **5 用例/65 断言**；`verify:load` **7/7**；debug APK **PASS**（7.3MiB）；staging R8 APK **PASS**（2.1MiB，−71%）。
+- **最终证据（全部实跑，exit 0）**：`npm run verify` → static **97** / backend **143** / router **90** / router-e2e **36** / router-pack **89** / android **335** / android-jvm **41** / e2e **23**；`verify:router-lifecycle` **62/62**；`verify:staging-mock` **5 用例/65 断言**；`verify:load` **7/7**；debug APK **PASS**（7.3MiB）；staging R8 APK **PASS**（2.1MiB，−71%）。
 - **QA/安全**：6 份评审（`docs/99`–`docs/105`），累计 P0×1、P1×6 全部修复并复验；负向测试证明门禁非"永远绿"。
 - **未验证项**：真实 staging（docker/EMQX/nginx/CF/ACME）、OpenWrt/Android 真机、release 正式签名 —— 已在 docs/10 §4、docs/09、各 README 显式标注。
 

@@ -19,7 +19,10 @@
     "verify:android-apk-staging": "bash tests/android/build-apk.sh --variant staging",
     "verify:router-lifecycle": "node router-agent/tools/simulate-install.mjs && bash router-agent/tests/tool-tests.sh",
     "verify:load": "cd tests/load && npm test",
-    "verify:staging-mock": "bash tests/staging-mock/run.sh"
+    "verify:staging-mock": "bash tests/staging-mock/run.sh",
+    "admin:dev": "cd admin-api && npm run dev",
+    "admin:seed": "cd admin-api && npm run seed",
+    "verify:admin": "cd admin-api && npm test && node ../tests/admin/contract-check.mjs"
   },
   "engines": {
     "node": ">=20"

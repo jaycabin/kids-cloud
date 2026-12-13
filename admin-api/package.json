@@ -1,0 +1,29 @@
+{
+  "name": "kids-admin-api",
+  "private": true,
+  "version": "0.1.0",
+  "description": "kids-cloud admin API: merchant/admin console backend (auth/RBAC/devices/families/orders/codes/renewals/alerts/audit)",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node src/index.js",
+    "dev": "node scripts/dev.mjs",
+    "dev:pg": "ADMIN_DB_DRIVER=pg node src/index.js",
+    "seed": "node scripts/seed.mjs",
+    "seed:local": "SEED_DRIVER=pglite node scripts/seed.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "dependencies": {
+    "@node-rs/argon2": "2.2.2",
+    "fastify": "5.12.9",
+    "jsonwebtoken": "9.0.3",
+    "pg": "8.23.1",
+    "pino": "10.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.6.3"
+  }
+}

@@ -77,7 +77,7 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 
 | 套件 | 命令 | 覆盖 |
 |---|---|---|
-| 静态契约 | `npm run verify:static` | compose 拓扑/端口/网络、EMQX fail-closed、nginx、DDL 一致、变量/链接/密钥基线（96 项断言） |
+| 静态契约 | `npm run verify:static` | compose 拓扑/端口/网络、EMQX fail-closed、nginx、DDL 一致、变量/链接/密钥基线（97 项断言） |
 | 后端集成 | `npm run verify:backend` | bind-api 143 用例：PGlite 真 Postgres 执行 DDL + 认证/ACL/绑定/锁定/踢会话（~70s） |
 | 路由器插件 | `npm run verify:router` | OpenWrt 插件 90 个 bash 用例（答题页安全加固：默认题库门禁/断网权威/并发限速/HMAC/防重放/答案不下发） |
 | 路由器真 broker | `npm run verify:router-e2e` | aedes + mqtt 参数 shim，真实运行 agent.sh：上线/指令闭环/LWT/kill-9→重启恢复/P0 clientid 回归（36 断言；同进程自动重连未覆盖） |
@@ -89,6 +89,7 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 | Android 单测 | `npm run verify:android-jvm` | 便携 JDK17+Kotlin 编译运行纯逻辑单测（41 个 @Test，证据非伪造） |
 | Android APK | `npm run verify:android-apk` | 便携 SDK 真实构建 debug APK + aapt2 badging 校验（7.3MiB；`verify:android-apk-staging` 为 R8 staging 构建 2.1MiB/−71%） |
 | 本地 MQTT E2E | `npm run verify:e2e` | aedes + 真 mqtt 客户端 + PGlite：A1–A14、retained、fail-closed（16 用例）+ TLS/证书 7 用例（近似 A15/A4） |
+| 商家后台 | `npm run verify:admin` | admin-api 64 个 API 测试（PGlite 真 schema）+ 147 项 admin-web/API 静态契约 |
 | 全量 | `npm run verify` | 8 套件（static/backend/router/router-e2e/router-pack/android/android-jvm/e2e）；`npm run verify:full` 追加生命周期/并发/staging-mock/APK |
 
 首次运行需分别安装依赖：`cd bind-api && npm ci`、`cd tests/static && npm i`、`cd tests/router-e2e && npm i`、`cd tests/local-e2e && npm i`；Android JVM 单测首次会下载便携 JDK/Kotlin 到仓库外缓存（约 680MB，可 `KIDS_JVM_CACHE` 覆盖）；Android APK 构建需再缓存 SDK/Gradle（约 1.8G，可 `KIDS_APK_CACHE` 覆盖）。
@@ -106,6 +107,20 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 | `ipk` | 通用 OpenWrt `.ipk` 构建 + 89 项结构校验 | ~5 秒 | `openwrt-ipk` artifact（14 天） |
 
 手动触发：仓库 **Actions → ci → Run workflow**。CI 不读取任何 GitHub/业务密钥；release 包仅供测试，正式发布需替换正式签名。
+
+## 商家后台（admin-api + admin-web）
+
+面向闲鱼卖成品后的统一运营后台（详见 [docs/13](docs/13-云端总控后台策划.md)、[docs/14](docs/14-商家后台接口与页面契约.md)）。
+
+```bash
+cd admin-api && npm ci
+npm run admin:dev      # 根目录执行：PGlite 内存库 + 自动建表 + seed + 127.0.0.1:3001 + 托管 admin-web
+# 浏览器打开 http://127.0.0.1:3001 ，本地账号 admin / 123456（仅本地！生产必须 ADMIN_SEED_PASSWORD）
+```
+
+- 页面：登录、仪表盘、设备（动作/停用）、家庭/服务期/续费（¥20/年/家庭、闲鱼订单号）、订单、激活码（批量/CSV）、服务到期、告警、审计、操作员；
+- 生产：`ADMIN_DB_DRIVER=pg` + `ADMIN_JWT_SECRET`（≥32 字节）+ `ADMIN_COOKIE_SECURE=true`，先执行 `postgres/init/002_schema.sql` 与 `admin-api/sql/001_admin.sql`；
+- 测试：`npm run verify:admin`（64 个 API 测试 + 147 项静态契约检查）。
 
 ## 文档索引
 
@@ -129,6 +144,7 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 | [11 固件与 APK 交付说明](docs/11-固件与APK交付说明.md) | APK/通用插件 ipk/x86-64 通用固件交付、sha256、刷写与安装步骤 |
 | [12 APP 产品策划](docs/12-APP产品策划.md) | 家长端重做方案：IA/页面/视觉规范/统计与时段/后端需求/迭代计划（v1.1 已定选型） |
 | [13 云端总控后台策划](docs/13-云端总控后台策划.md) | 卖成品/多客户统一管理：授权激活、订单、设备、OTA、内容、告警、工单、合规与 MVP |
+| [14 商家后台接口与页面契约](docs/14-商家后台接口与页面契约.md) | admin-api/admin-web 的认证/权限/表结构/API/页面路由契约（v1.0 冻结） |
 | [10 交付与验收总结](docs/10-交付与验收总结.md) | M0–M6 里程碑对照、最终验证证据、待线上项、上线路径 |
 
 ## 安全提醒
