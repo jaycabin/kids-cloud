@@ -228,6 +228,7 @@
     $('login-key').placeholder = setupMode ? '新管理密码' : '管理密码'
     $('login-key2').classList.toggle('hidden', !setupMode)
     $('login-btn').textContent = setupMode ? '设置并登录' : '登录'
+    $('btn-skip').classList.toggle('hidden', !setupMode)
   }
 
   async function doPair(key) {
@@ -287,6 +288,21 @@
   })
 
   $('logout').addEventListener('click', () => logout())
+
+  $('btn-skip').addEventListener('click', async () => {
+    try {
+      const data = await doPair('')
+      if (!data || !data.ok) {
+        $('login-error').textContent = '进入失败（' + ((data && data.code) || 'network') + '）'
+        return
+      }
+      token = data.token
+      sessionStorage.setItem(TOKEN_KEY, token)
+      enter()
+    } catch {
+      $('login-error').textContent = '网络错误，请重试'
+    }
+  })
 
   $('wifi-form').addEventListener('submit', async (e) => {
     e.preventDefault()

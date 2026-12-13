@@ -66,6 +66,17 @@ body {
 }
 .login-card input:focus { outline: none; border-color: var(--brand); }
 .err { color: var(--bad); min-height: 20px; margin: 10px 0 0; font-size: 13px; }
+.link {
+  display: inline-block;
+  margin-top: 4px;
+  border: 0;
+  background: transparent;
+  color: var(--brand);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  text-decoration: underline;
+}
 .tiny { color: var(--muted); font-size: 12px; margin: 14px 0 0; }
 
 /* 布局 */

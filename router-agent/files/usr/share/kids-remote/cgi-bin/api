@@ -107,20 +107,24 @@ fi
 if [ "$op" = 'pair' ]; then
 	[ "$method" = POST ] || err_json invalid_method 405
 	key=$(jget '@.key')
-	[ -n "$key" ] || err_json invalid_payload
 	match=0
-	if admin_configured; then
-		_saved=$(tr -d ' \r\n' <"$ADMIN_PASS" 2>/dev/null)
-		[ -n "$_saved" ] && [ "$(hash_pw "$key")" = "$_saved" ] && match=1
-	fi
-	manual=$(uci -q get kids-remote.main.pair_key 2>/dev/null)
-	[ "$match" = 0 ] && [ -n "$manual" ] && [ "$manual" = "$key" ] && match=1
-	if [ "$match" = 0 ]; then
-		for i in 0 1 2 3 4 5; do
-			_k=$(uci -q get "wireless.@wifi-iface[$i].key" 2>/dev/null)
-			[ -n "$_k" ] || continue
-			[ "$_k" = "$key" ] && { match=1; break; }
-		done
+	if [ -z "$key" ]; then
+		# 未设置管理密码时允许空密码直接进入（仅局域网；设置密码后空密码失效）
+		admin_configured || match=1
+	else
+		if admin_configured; then
+			_saved=$(tr -d ' \r\n' <"$ADMIN_PASS" 2>/dev/null)
+			[ -n "$_saved" ] && [ "$(hash_pw "$key")" = "$_saved" ] && match=1
+		fi
+		manual=$(uci -q get kids-remote.main.pair_key 2>/dev/null)
+		[ "$match" = 0 ] && [ -n "$manual" ] && [ "$manual" = "$key" ] && match=1
+		if [ "$match" = 0 ]; then
+			for i in 0 1 2 3 4 5; do
+				_k=$(uci -q get "wireless.@wifi-iface[$i].key" 2>/dev/null)
+				[ -n "$_k" ] || continue
+				[ "$_k" = "$key" ] && { match=1; break; }
+			done
+		fi
 	fi
 	[ "$match" = 1 ] || err_json pair_denied 403
 	tok=$(read_token)
