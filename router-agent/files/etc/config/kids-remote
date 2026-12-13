@@ -16,7 +16,8 @@ config agent 'main'
 	option log_tag 'kids-remote'
 
 	# --- MQTT / TLS（契约 §9 / docs/06 §3.3-3.4） ---
-	option mqtt_host 'mqtt.example.com'
+	# 出厂为空：未开通时不建连（fail-closed）；构建期 MQTT_HOST=... 或云端 provision 写入
+	option mqtt_host ''
 	option mqtt_port '8883'
 	option tls_version 'tlsv1.2'
 	option ca_file '/etc/kids-remote/client-ca.crt'
@@ -45,23 +46,29 @@ config agent 'main'
 	# --- 「答题上网」本地策略（docs/06 §2.1 / D12） ---
 	# quiz_enabled 由 quiz.enable / quiz.disable 动作持久化，运行时会写 state.json；
 	# 这里只是开机初值（0=未开启答题模式，1=开机即进入答题受限态）。
-	option quiz_enabled '0'
-	option quiz_unlock_minutes '15'
+	option quiz_enabled '1'
+	option quiz_unlock_minutes '30'
 	option max_unlock_minutes '240'
 	# 锁定态仍放行的目的地（答题/学习站点 IP/CIDR；nftables 只能匹配 IP，
 	# 不能匹配域名。IPv4 与 IPv6 用空格分隔）。示例使用文档保留网段。
-	option quiz_whitelist '203.0.113.0/24 2001:db8::/32'
+	option quiz_whitelist ''
 
 	# --- 本地答题页 / 题库（M4b；默认关闭，升级不改变行为） ---
 	# 开启后 init.d 用独立 uhttpd 实例在 LAN 侧提供答题页（不动系统 uhttpd 配置），
 	# 通过后由本地 CGI 调用受控动作 quiz.unlock 放行。详见 README §15。
-	option quiz_portal_enabled '0'
+	option quiz_portal_enabled '1'
 	option quiz_portal_port '8080'
 	# 独立 uhttpd 监听地址（默认 0.0.0.0）；建议改为路由器 LAN IP 或配合防火墙
 	# 仅放行 LAN→设备 8080，避免答题页暴露到 WAN（见 README §15.2）。
 	option quiz_portal_bind '0.0.0.0'
 	option quiz_portal_questions_file '/etc/kids-remote/questions.json'
 	option quiz_key_file '/etc/kids-remote/quiz.key'
+	# --- 年级题库（云端按家长设置下发，见 docs/grade-sync-v1.md） ---
+	# 云端 quiz.grade.set 写 grades.map：第一行 `default <grade>`，每台设备一行 `<mac> <grade>`。
+	# portal 按客户端 MAC 取年级；未绑定用默认年级；banks 目录缺失时回退全局题库。
+	option quiz_default_grade 'g5'
+	option quiz_grades_map '/etc/kids-remote/grades.map'
+	option quiz_banks_dir '/etc/kids-remote/banks'
 	# P1-1 安全：默认题库随包公开（任何人可解包看答案），必须替换题库才允许放行。
 	# quiz_bank_customized=1 表示管理员确认已用 quiz-bank-import 导入自建题库；
 	# 运行时会同时要求「题库 sha256 != 随包默认」，避免只改开关不换题库的绕过。
@@ -88,7 +95,7 @@ config agent 'main'
 	option quiz_lock_minutes '30'
 	# 可选 captive redirect：默认关；开启后仅 locked/answering 态对 LAN→WAN 的
 	# tcp/80 做受控 redirect 到答题页。风险与限制见 README §15.6（DNS 劫持属 V2）。
-	option quiz_captive_redirect '0'
+	option quiz_captive_redirect '1'
 	option quiz_captive_if 'br-lan'
 	# 可选：NTP 未同步时 agent 用 `ntpd -q -p <server>` 做一次 best-effort 校时；
 	# 留空则用系统默认 NTP 配置（chrony/busybox ntpd 均可）。
@@ -96,7 +103,7 @@ config agent 'main'
 
 	# --- 动作白名单（本地二次授权，云端只透传 action 字符串） ---
 	# 语法 ^[a-z][a-z0-9._-]*$，<=32；不在列表的动作回 result code 1006。
-	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend net.block net.allow net.whitelist.set'
+	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set'
 
 	# --- MQTT 发布参数 ---
 	option result_qos '1'

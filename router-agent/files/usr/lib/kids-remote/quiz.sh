@@ -41,6 +41,7 @@ QUIZ_MAX_RATE_WINDOW=3600
 QUIZ_PORTAL_ENABLED=0
 QUIZ_PORTAL_PORT=8080
 QUIZ_BANK_FILE=/etc/kids-remote/questions.json
+QUIZ_BANK_MODE='global'
 QUIZ_KEY_FILE=/etc/kids-remote/quiz.key
 # P1-1（docs/104）：默认题库随包公开，必须替换并显式确认后才允许答题放行。
 QUIZ_BANK_CUSTOMIZED=0
@@ -152,6 +153,33 @@ quiz_uci_get() { # option default
 	if [ -n "$_val" ]; then printf '%s' "$_val"; else printf '%s' "$_def"; fi
 }
 
+# 客户端 MAC：portal 看到的是 REMOTE_ADDR，反查 ARP/邻居表；取不到返回空。
+quiz_client_mac() {
+	[ -n "${QUIZ_IP:-}" ] || return 1
+	case "$QUIZ_IP" in
+		unknown | '') return 1 ;;
+	esac
+	_mac=$(awk -v ip="$QUIZ_IP" '$1==ip && $4!="00:00:00:00:00:00" {print $4; exit}' /proc/net/arp 2>/dev/null)
+	[ -n "$_mac" ] || _mac=$(ip neigh show "$QUIZ_IP" 2>/dev/null | awk '/lladdr/ {print $5; exit}')
+	valid_mac "$_mac" || return 1
+	printf '%s' "$_mac" | tr 'A-F' 'a-f'
+}
+
+# 年级解析：grades.map 的 `<mac> <grade>` 优先，其次 `default <grade>`，最后 UCI 默认。
+quiz_resolve_grade() { # mac(可空)
+	_g=''
+	if [ -f "$QUIZ_GRADES_MAP" ] && [ -r "$QUIZ_GRADES_MAP" ]; then
+		if [ -n "${1:-}" ]; then
+			_g=$(awk -v mac="$1" '$1==mac {print $2; exit}' "$QUIZ_GRADES_MAP" 2>/dev/null)
+		fi
+		[ -n "$_g" ] || _g=$(awk '$1=="default" && NF>=2 {print $2; exit}' "$QUIZ_GRADES_MAP" 2>/dev/null)
+	fi
+	[ -n "$_g" ] || _g="$QUIZ_GRADE_DEFAULT"
+	valid_grade "$_g" || _g="$QUIZ_GRADE_DEFAULT"
+	valid_grade "$_g" || _g='g5'
+	printf '%s' "$_g"
+}
+
 quiz_config() {
 	QUIZ_PORTAL_ENABLED=$(quiz_uci_get quiz_portal_enabled '0')
 	case "$QUIZ_PORTAL_ENABLED" in
@@ -178,6 +206,13 @@ quiz_config() {
 	esac
 	QUIZ_DEFAULT_BANK_FILE=$(quiz_uci_get quiz_default_questions_file '/usr/share/kids-remote/questions.default.json')
 	case "$QUIZ_DEFAULT_BANK_FILE" in /*) : ;; *) return 2 ;; esac
+
+	QUIZ_GRADE_DEFAULT=$(quiz_uci_get quiz_default_grade 'g5')
+	valid_grade "$QUIZ_GRADE_DEFAULT" || QUIZ_GRADE_DEFAULT='g5'
+	QUIZ_GRADES_MAP=$(quiz_uci_get quiz_grades_map '/etc/kids-remote/grades.map')
+	case "$QUIZ_GRADES_MAP" in /*) : ;; *) QUIZ_GRADES_MAP='/etc/kids-remote/grades.map' ;; esac
+	QUIZ_BANKS_DIR=$(quiz_uci_get quiz_banks_dir '/etc/kids-remote/banks')
+	case "$QUIZ_BANKS_DIR" in /*) : ;; *) QUIZ_BANKS_DIR='/etc/kids-remote/banks' ;; esac
 
 	QUIZ_MAX_UNLOCK_MINUTES=$(quiz_uci_get max_unlock_minutes '240')
 	valid_uint_range "$QUIZ_MAX_UNLOCK_MINUTES" 1 1440 || QUIZ_MAX_UNLOCK_MINUTES=240
@@ -221,6 +256,15 @@ quiz_config() {
 	esac
 	[ "${#QUIZ_IP}" -le 45 ] || QUIZ_IP='unknown'
 	quiz_ip_bucket
+
+	# 年级题库：云端 quiz.grade.set 写 grades.map，按 MAC 绑定；无绑定用默认年级。
+	# 对应年级库存在则用它，否则回退全局题库（quiz_portal_questions_file）。
+	QUIZ_CLIENT_MAC=$(quiz_client_mac 2>/dev/null || true)
+	QUIZ_GRADE=$(quiz_resolve_grade "$QUIZ_CLIENT_MAC")
+	if [ -f "$QUIZ_BANKS_DIR/questions.$QUIZ_GRADE.json" ]; then
+		QUIZ_BANK_FILE="$QUIZ_BANKS_DIR/questions.$QUIZ_GRADE.json"
+		QUIZ_BANK_MODE='grade'
+	fi
 	return 0
 }
 
@@ -560,6 +604,8 @@ quiz_bank_gate() {
 		return 1
 	}
 	[ "$QUIZ_BANK_CUSTOMIZED" = 1 ] || return 1
+	# 分级库：构建时已通过 validate_bank.py 并随镜像发布，不与随包默认题库做字节比对。
+	[ "$QUIZ_BANK_MODE" = 'grade' ] && return 0
 	[ -f "$QUIZ_DEFAULT_BANK_FILE" ] && [ -r "$QUIZ_DEFAULT_BANK_FILE" ] || {
 		QUIZ_BANK_ERR='bank_unavailable'
 		return 1

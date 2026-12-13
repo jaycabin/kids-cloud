@@ -1,0 +1,170 @@
+#!/bin/sh
+# =============================================================================
+# 本地控制 API（手机 APP 在局域网直连路由器时使用）
+#
+# 与云端 MQTT 共用同一套指令信封与动作集：
+#   POST /cgi-bin/api            {"v":1,"id":"...","ts":...,"ttl":30,
+#                                 "action":"quiz.unlock","params":{"minutes":30}}
+#   POST /cgi-bin/api?op=pair    {"key":"<Wi-Fi 密码>"}   -> {"ok":true,"token":"..."}
+#   GET  /cgi-bin/api?op=status  （需 X-Pair-Token）      -> 在线状态/年级
+#
+# 鉴权：配对得到的 token 同时用于 HTTP 头 X-Pair-Token 和 MQTT（云端）场景。
+# 配对密钥取路由器 Wi-Fi 密码（家长/孩子本来就知道），不额外记密码。
+#
+# 安全：token 文件 0600；正文 <=4KB；动作经 validate.sh 白名单与参数 schema 校验；
+#       动作以固定 argv 调用 actions.d，不 eval、不拼 shell。
+# =============================================================================
+KIDS_LIB_DIR=${KIDS_LIB_DIR:-/usr/lib/kids-remote}
+export KIDS_LIB_DIR
+. "$KIDS_LIB_DIR/lib.sh"
+. "$KIDS_LIB_DIR/validate.sh"
+. "$KIDS_LIB_DIR/state.sh"
+
+config_load
+
+TOKEN_FILE=/etc/kids-remote/pair.token
+
+json_header() {
+	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1"
+	printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n%s\n' "$2"
+}
+reply() { json_header "$1" "$2"; exit 0; }
+
+code_msg() {
+	case "${1:-}" in
+		0) printf 'ok' ;;
+		1001) printf 'invalid_payload' ;;
+		1002) printf 'unsupported_action' ;;
+		1003) printf 'expired' ;;
+		1004) printf 'busy' ;;
+		1006) printf 'permission_denied' ;;
+		*) printf 'internal_error' ;;
+	esac
+}
+
+result_json() { # id code
+	printf '{"v":%s,"id":"%s","device_id":"%s","code":%s,"msg":"%s","ts":%s,"data":{}}' \
+		"$KIDS_PROTO_VERSION" "$(json_escape "${1:-}")" "$(json_escape "${DEVICE_ID:-}")" \
+		"${2:-1005}" "$(code_msg "${2:-1005}")" "$(now_epoch)"
+}
+
+read_token() {
+	[ -r "$TOKEN_FILE" ] || return 1
+	tr -d ' \r\n' <"$TOKEN_FILE" 2>/dev/null
+}
+
+method=${REQUEST_METHOD:-GET}
+query=${QUERY_STRING:-}
+op=''
+case "$query" in
+	op=*)
+		op=${query#op=}
+		op=${op%%&*}
+		;;
+esac
+
+body=''
+if [ "$method" = POST ]; then
+	len=${CONTENT_LENGTH:-0}
+	case "$len" in
+		'' | *[!0-9]*) len=0 ;;
+	esac
+	[ "$len" -le 4096 ] || reply 413 '{"ok":false,"code":"body_too_large"}'
+	if [ "$len" -gt 0 ]; then
+		body=$(head -c "$len" 2>/dev/null)
+	fi
+fi
+
+# --- 配对：用 Wi-Fi 密码换 token ---------------------------------------------
+if [ "$op" = 'pair' ]; then
+	[ "$method" = POST ] || reply 405 '{"ok":false,"code":"invalid_method"}'
+	key=$(printf '%s' "$body" | jsonfilter -e '@.key' 2>/dev/null | head -n1)
+	[ -n "$key" ] || reply 400 '{"ok":false,"code":"invalid_payload"}'
+
+	match=0
+	manual=$(uci -q get kids-remote.main.pair_key 2>/dev/null)
+	if [ -n "$manual" ] && [ "$manual" = "$key" ]; then
+		match=1
+	fi
+	if [ "$match" = 0 ]; then
+		for i in 0 1 2 3 4 5; do
+			_k=$(uci -q get "wireless.@wifi-iface[$i].key" 2>/dev/null)
+			[ -n "$_k" ] || continue
+			if [ "$_k" = "$key" ]; then
+				match=1
+				break
+			fi
+		done
+	fi
+	[ "$match" = 1 ] || reply 403 '{"ok":false,"code":"pair_denied"}'
+
+	tok=$(read_token)
+	if [ -z "$tok" ]; then
+		tok=$(openssl rand -hex 16 2>/dev/null)
+		[ -n "$tok" ] || tok=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+		[ -n "$tok" ] || reply 503 '{"ok":false,"code":"pair_unavailable"}'
+		printf '%s\n' "$tok" >"$TOKEN_FILE" 2>/dev/null
+		chmod 600 "$TOKEN_FILE" 2>/dev/null
+	fi
+	reply 200 "{\"ok\":true,\"token\":\"$(json_escape "$tok")\",\"device_id\":\"$(json_escape "${DEVICE_ID:-}")\"}"
+fi
+
+# --- 其余接口都要 token ------------------------------------------------------
+tok=$(read_token)
+[ -n "$tok" ] || reply 503 '{"ok":false,"code":"pair_unavailable"}'
+[ "${HTTP_X_PAIR_TOKEN:-}" = "$tok" ] || reply 401 '{"ok":false,"code":"unauthorized"}'
+
+if [ "$op" = 'status' ]; then
+	[ "$method" = GET ] || reply 405 '{"ok":false,"code":"invalid_method"}'
+	state_init >/dev/null 2>&1
+	state_load 2>/dev/null
+	grade=$(uci -q get kids-remote.main.quiz_default_grade 2>/dev/null)
+	[ -n "$grade" ] || grade=g5
+	reply 200 "{\"ok\":true,\"device_id\":\"$(json_escape "${DEVICE_ID:-}")\",\"state\":$(state_summary_json),\"grade_default\":\"$(json_escape "$grade")\",\"fw\":\"$KIDS_VERSION\"}"
+fi
+
+[ "$op" = 'cmd' ] || reply 400 '{"ok":false,"code":"invalid_op"}'
+[ "$method" = POST ] || reply 405 '{"ok":false,"code":"invalid_method"}'
+[ -n "$body" ] || reply 400 '{"ok":false,"code":"invalid_payload"}'
+
+validate_payload "$body"
+if [ "$V_CODE" != 0 ]; then
+	reply 400 "$(result_json "${V_ID:-}" "$V_CODE")"
+fi
+
+D=$KIDS_ACTION_DIR
+_rc=0
+case "$V_ACTION" in
+	quiz.enable | quiz.disable)
+		"$D/$V_ACTION.sh"
+		;;
+	quiz.unlock | quiz.extend)
+		"$D/$V_ACTION.sh" --minutes "$V_MINUTES"
+		;;
+	quiz.grade.set)
+		if [ -n "$V_MAC" ]; then
+			"$D/quiz.grade.set.sh" --grade "$V_GRADE" --mac "$V_MAC"
+		else
+			"$D/quiz.grade.set.sh" --grade "$V_GRADE"
+		fi
+		;;
+	net.block)
+		"$D/net.block.sh"
+		;;
+	net.allow)
+		if [ -n "$V_MINUTES" ] && [ "$V_MINUTES" != 0 ]; then
+			"$D/net.allow.sh" --minutes "$V_MINUTES"
+		else
+			"$D/net.allow.sh"
+		fi
+		;;
+	net.whitelist.set)
+		"$D/net.whitelist.set.sh" --cidr "$V_CIDR"
+		;;
+	*)
+		reply 200 "$(result_json "$V_ID" 1002)"
+		;;
+esac
+_rc=$?
+code=$(exit_status_code "$_rc")
+reply 200 "$(result_json "$V_ID" "$code")"

@@ -1,0 +1,8 @@
+{"grade":"g2","subject":"math","difficulty":1,"text":"小明有 3 个苹果，妈妈又给了他 2 个，现在一共有几个？","options":["3 个","4 个","5 个","6 个"],"answer":"C","explain":"3 + 2 = 5。","tags":["加法"]}
+{"grade":"g3","subject":"life","difficulty":1,"text":"下列哪个是中国的首都？","options":["上海","北京","广州","深圳"],"answer":"B","explain":"北京是中华人民共和国首都。","tags":["常识"]}
+{"grade":"g2","subject":"life","difficulty":1,"text":"一天有多少个小时？","options":["12 小时","20 小时","24 小时","30 小时"],"answer":"C","explain":"一天 24 小时。","tags":["常识"]}
+{"grade":"g6","subject":"science","difficulty":1,"text":"水在标准大气压下的沸点是多少摄氏度？","options":["0 摄氏度","50 摄氏度","100 摄氏度","212 摄氏度"],"answer":"C","explain":"标准大气压下水的沸点是 100 摄氏度。","tags":["物理"]}
+{"grade":"g6","subject":"science","difficulty":2,"text":"下列哪种动物是哺乳动物？","options":["鲨鱼","海豚","章鱼","金鱼"],"answer":"B","explain":"海豚用肺呼吸、胎生哺乳，属于哺乳动物。","tags":["生物"]}
+{"grade":"g1","subject":"life","difficulty":1,"text":"一年中有几个季节？","options":["2 个","3 个","4 个","5 个"],"answer":"C","explain":"春夏秋冬四个季节。","tags":["常识"]}
+{"grade":"g4","subject":"chinese","difficulty":1,"text":"「一寸光阴一寸金」的下一句是？","options":["寸金难买寸光阴","光阴似箭","日月如梭","惜时如金"],"answer":"A","explain":"出自《增广贤文》：一寸光阴一寸金，寸金难买寸光阴。","tags":["诗词"]}
+{"grade":"g2","subject":"math","difficulty":1,"text":"7 × 8 = ?","options":["48","54","56","64"],"answer":"C","explain":"七八五十六。","tags":["乘法"]}

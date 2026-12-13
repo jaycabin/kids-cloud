@@ -32,7 +32,7 @@ KIDS_PROTO_VERSION=1
 : "${KIDS_DRY_RUN:=0}"
 
 # 本地策略用到的已知动作（动作分发只认这一组；config 的 cmd_whitelist 只能收窄）
-KIDS_KNOWN_ACTIONS="quiz.enable quiz.disable quiz.unlock quiz.extend net.block net.allow net.whitelist.set"
+KIDS_KNOWN_ACTIONS="quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set"
 
 # 契约 §3.4：payload <=4096，params <=2048，ttl 默认 30，ts 偏差 >120s 丢弃
 KIDS_MAX_PAYLOAD=4096
@@ -213,6 +213,19 @@ valid_cidr() { # IP 或 CIDR（nftables set 只能写 IP/CIDR，不能写域名�
 			;;
 	esac
 	return 0
+}
+
+# 年级标识：g1..g12（小学 1 年级 → 高三）+ guest（访客/成人常识库）
+valid_grade() {
+	case "${1:-}" in
+		g1 | g2 | g3 | g4 | g5 | g6 | g7 | g8 | g9 | g10 | g11 | g12 | guest) return 0 ;;
+	esac
+	return 1
+}
+
+# 设备 MAC：aa:bb:cc:dd:ee:ff（大小写均可，存储时统一小写）
+valid_mac() {
+	printf '%s' "${1:-}" | grep -Eq '^[0-9a-fA-F]{2}(:[0-9a-fA-F]{2}){5}$'
 }
 
 # shell 退出码只有 8 bit（exit 1001 -> 233）。动作脚本语义化地 exit 1001..1006，

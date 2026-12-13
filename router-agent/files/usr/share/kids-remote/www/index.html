@@ -3,50 +3,62 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="color-scheme" content="light dark">
+  <meta name="theme-color" content="#2f6df6">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'">
-  <title>答题上网 · 本地答题</title>
+  <title>答题上网</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <main class="card" id="app">
-    <header class="head">
+  <main class="app">
+    <header class="brand">
+      <div class="logo" aria-hidden="true">✓</div>
       <h1>答题上网</h1>
-      <p class="sub">答对即可获得一段上网时间。题目与答案都由家里的路由器本地判定。</p>
+      <p class="tagline">答对全部题目，获得上网时间</p>
     </header>
 
-    <section id="state-loading" class="state">
-      <p class="hint">正在加载题目…</p>
+    <section id="screen-start" class="screen">
+      <p class="lead">联网前先热热身。本轮共 <strong id="start-total">5</strong> 题，全部答对放行
+        <strong id="start-minutes">30</strong> 分钟；答错可以重来。</p>
+      <button id="btn-start" class="btn primary" type="button">开始答题</button>
+      <p class="fineprint">题目与判题都在家里的路由器上完成，答案不会上传。</p>
     </section>
 
-    <section id="state-error" class="state hidden">
-      <p class="err" id="error-text">加载失败，请稍后重试。</p>
-      <button class="btn ghost" id="btn-refresh" type="button">重新加载</button>
+    <section id="screen-loading" class="screen hidden">
+      <p class="muted">正在出题…</p>
     </section>
 
-    <form id="quiz-form" class="hidden" autocomplete="off">
-      <p class="meta">
-        <span id="meta-progress">共 0 题</span>
-        <span class="dot">·</span>
-        <span id="meta-required">答对 0 题即可通过</span>
-      </p>
-      <ol class="questions" id="questions"></ol>
-      <button class="btn primary" id="btn-submit" type="submit">提交答案</button>
-      <p class="hint" id="submit-hint">提交后由路由器本地判题，答案不会发到互联网。</p>
-    </form>
+    <section id="screen-error" class="screen hidden">
+      <p id="error-text" class="error" role="alert"></p>
+      <button id="btn-reload" class="btn ghost" type="button">重新加载</button>
+    </section>
 
-    <section id="state-result" class="state hidden" aria-live="polite">
-      <p class="result-title" id="result-title"></p>
-      <p class="hint" id="result-detail"></p>
-      <p class="countdown hidden" id="countdown"></p>
-      <button class="btn primary hidden" id="btn-retry" type="button">再答一轮</button>
+    <section id="screen-quiz" class="screen hidden" aria-live="polite">
+      <div class="progress">
+        <div class="bar"><span id="bar-fill"></span></div>
+        <span id="progress-text" class="progress-text">1 / 5</span>
+      </div>
+
+      <p id="q-text" class="q-text"></p>
+      <div id="q-options" class="options" role="radiogroup" aria-label="选项"></div>
+
+      <div class="actions">
+        <button id="btn-back" class="btn ghost" type="button">上一题</button>
+        <button id="btn-next" class="btn primary" type="button" disabled>下一题</button>
+      </div>
+      <p class="fineprint">选好后点“下一题”，最后一题提交。</p>
+    </section>
+
+    <section id="screen-result" class="screen hidden" aria-live="polite">
+      <div id="result-icon" class="result-icon" aria-hidden="true">✓</div>
+      <h2 id="result-title" class="result-title"></h2>
+      <p id="result-detail" class="muted"></p>
+      <p id="countdown" class="countdown hidden"></p>
+      <button id="btn-again" class="btn primary hidden" type="button">再答一轮</button>
     </section>
   </main>
 
-  <footer class="foot">
-    <p>本页面由家庭路由器提供，仅限当前局域网访问。</p>
-  </footer>
+  <footer class="foot">本页面由家庭路由器提供，仅限当前局域网访问。</footer>
 
   <script src="app.js" defer></script>
 </body>

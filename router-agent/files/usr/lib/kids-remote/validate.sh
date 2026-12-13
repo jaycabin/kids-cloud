@@ -28,6 +28,8 @@ V_ID=''
 V_ACTION=''
 V_MINUTES=''
 V_CIDR=''
+V_GRADE=''
+V_MAC=''
 V_TTL=30
 V_TS=0
 V_DUP=0
@@ -221,6 +223,8 @@ validate_payload() { # payload
 	V_ACTION=''
 	V_MINUTES=''
 	V_CIDR=''
+	V_GRADE=''
+	V_MAC=''
 	V_TTL=$KIDS_DEFAULT_TTL
 	V_TS=0
 	V_DUP=0
@@ -342,6 +346,27 @@ validate_payload() { # payload
 			}
 			V_CIDR=$_cidr
 			;;
+		quiz.grade.set)
+			# params: {"grade":"g1".."g12"|"guest", "mac":"aa:bb:cc:dd:ee:ff"(可选)}
+			params_schema_ok 'grade mac' "$_params" || {
+				_invalid 1001 'params schema violation (grade, mac?)'
+				return 1
+			}
+			_grade=$(jf_get "$_payload" '@.params.grade')
+			valid_grade "$_grade" || {
+				_invalid 1001 'invalid grade (g1..g12|guest)'
+				return 1
+			}
+			_mac=$(jf_get "$_payload" '@.params.mac')
+			if [ -n "$_mac" ]; then
+				valid_mac "$_mac" || {
+					_invalid 1001 'invalid mac (aa:bb:cc:dd:ee:ff)'
+					return 1
+				}
+				V_MAC=$(printf '%s' "$_mac" | tr 'A-F' 'a-f')
+			fi
+			V_GRADE=$_grade
+			;;
 		*)
 			params_schema_ok '' "$_params" || {
 				_invalid 1001 'params schema violation'
@@ -394,8 +419,8 @@ case "${0##*/}" in
 		clock_check >/dev/null 2>&1 || true
 		validate_payload "${1:-}"
 		_rc=$?
-		printf 'code=%s msg="%s" id=%s action=%s minutes=%s cidr=%s ttl=%s dup=%s\n' \
-			"$V_CODE" "$V_MSG" "$V_ID" "$V_ACTION" "$V_MINUTES" "$V_CIDR" "$V_TTL" "$V_DUP"
+		printf 'code=%s msg="%s" id=%s action=%s minutes=%s cidr=%s grade=%s mac=%s ttl=%s dup=%s\n' \
+			"$V_CODE" "$V_MSG" "$V_ID" "$V_ACTION" "$V_MINUTES" "$V_CIDR" "$V_GRADE" "$V_MAC" "$V_TTL" "$V_DUP"
 		exit $_rc
 		;;
 esac

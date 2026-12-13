@@ -97,6 +97,13 @@ run_action() {
 		quiz.disable) "$KIDS_ACTION_DIR/quiz.disable.sh" ;;
 		quiz.unlock) "$KIDS_ACTION_DIR/quiz.unlock.sh" --minutes "$V_MINUTES" ;;
 		quiz.extend) "$KIDS_ACTION_DIR/quiz.extend.sh" --minutes "$V_MINUTES" ;;
+		quiz.grade.set)
+			if [ -n "$V_MAC" ]; then
+				"$KIDS_ACTION_DIR/quiz.grade.set.sh" --grade "$V_GRADE" --mac "$V_MAC"
+			else
+				"$KIDS_ACTION_DIR/quiz.grade.set.sh" --grade "$V_GRADE"
+			fi
+			;;
 		net.block) "$KIDS_ACTION_DIR/net.block.sh" ;;
 		net.allow)
 			if [ -n "$V_MINUTES" ] && [ "$V_MINUTES" != 0 ]; then

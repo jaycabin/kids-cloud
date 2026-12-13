@@ -1,0 +1,62 @@
+#!/bin/sh
+# =============================================================================
+# kids-remote · 首启补齐：device_id / MQTT 用户名 / 题库门禁模式
+#
+# 在「首次启动 / sysupgrade 后」执行一次（uci-defaults 语义）。
+# bank-mode 由构建脚本写入：
+#   production = 镜像内已带分年级题库（banks/），门禁放行；
+#   demo       = 只有示例题库，允许默认库（仅测试）。
+# 生产 device_id 由云端 provision 工装写入；这里只在为空时按 MAC 生成占位值。
+# =============================================================================
+[ -n "$IPKG_INSTROOT" ] && exit 0
+
+uci -q get kids-remote.main >/dev/null 2>&1 || exit 0
+
+DEVICE_ID=$(uci -q get kids-remote.main.device_id 2>/dev/null)
+if [ -z "$DEVICE_ID" ] || [ "$DEVICE_ID" = "KIDS-TEST01" ]; then
+	MAC=''
+	for IF in br-lan eth0 eth1 lan; do
+		if [ -r "/sys/class/net/$IF/address" ]; then
+			MAC=$(cat "/sys/class/net/$IF/address" 2>/dev/null)
+			[ -n "$MAC" ] && break
+		fi
+	done
+	if [ -z "$MAC" ]; then
+		IF=$(ls /sys/class/net 2>/dev/null | grep -v '^lo$' | head -n1)
+		[ -n "$IF" ] && MAC=$(cat "/sys/class/net/$IF/address" 2>/dev/null)
+	fi
+	HEX=$(printf '%s' "$MAC" | tr -d ':' | tr 'A-F' 'a-f')
+	if [ -n "$HEX" ]; then
+		DEVICE_ID="ow-$HEX"
+	else
+		DEVICE_ID="ow-$(head -c 6 /dev/urandom | od -An -tx1 | tr -d ' \n')"
+	fi
+	uci set "kids-remote.main.device_id=$DEVICE_ID"
+	uci set "kids-remote.main.clientid=dev:$DEVICE_ID"
+	uci set "kids-remote.main.username=dev:$DEVICE_ID"
+fi
+
+case "$(cat /etc/kids-remote/bank-mode 2>/dev/null)" in
+	production)
+		uci set kids-remote.main.quiz_bank_customized=1
+		uci set kids-remote.main.quiz_allow_default_bank=0
+		;;
+	*)
+		uci set kids-remote.main.quiz_bank_customized=0
+		uci set kids-remote.main.quiz_allow_default_bank=1
+		;;
+esac
+
+uci commit kids-remote
+
+# 本地 APP 直连用的配对 token（首启生成，0600；APP 用 Wi-Fi 密码换 token）
+TOKEN_FILE=/etc/kids-remote/pair.token
+if [ ! -s "$TOKEN_FILE" ]; then
+	TOK=$(openssl rand -hex 16 2>/dev/null)
+	[ -n "$TOK" ] || TOK=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+	if [ -n "$TOK" ]; then
+		printf '%s\n' "$TOK" >"$TOKEN_FILE"
+		chmod 600 "$TOKEN_FILE" 2>/dev/null
+	fi
+fi
+exit 0

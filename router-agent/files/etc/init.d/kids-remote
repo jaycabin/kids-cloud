@@ -53,7 +53,7 @@ start_service() {
 	# docroot 内 cgi-bin/quiz 是固定 exec 到 /usr/share/kids-remote/cgi-bin/quiz 的包装脚本。
 	# 监听地址来自 UCI quiz_portal_bind（默认 0.0.0.0）；生成独立 uhttpd 配置
 	# /var/run/kids-remote/uhttpd.conf（-c），从而不影响系统 /etc/config/uhttpd。
-	local portal_enabled portal_port portal_bind listen_addr portal_conf
+	local portal_enabled portal_port portal_bind listen_addr
 	config_get_bool portal_enabled main quiz_portal_enabled 0
 	if [ "$portal_enabled" = 1 ]; then
 		config_get portal_port main quiz_portal_port 8080
@@ -74,22 +74,13 @@ start_service() {
 			*) listen_addr="$portal_bind:$portal_port" ;;
 		esac
 		mkdir -p /var/run/kids-remote 2>/dev/null
-		portal_conf=/var/run/kids-remote/uhttpd.conf
-		cat >"$portal_conf" <<EOF
-config uhttpd 'kids_remote_portal'
-	listen_http '$listen_addr'
-	list cgi_prefix '/cgi-bin'
-	option home '/usr/share/kids-remote/www'
-	option no_symlinks '1'
-	option script_timeout '30'
-	option network_timeout '30'
-	option max_connections '32'
-EOF
-		chmod 600 "$portal_conf" 2>/dev/null
 		# 提示：默认 0.0.0.0 会监听所有接口；建议改 LAN IP 或仅放行 LAN→设备端口
 		logger -t kids-remote "quiz portal bind=$listen_addr docroot=/usr/share/kids-remote/www"
 		procd_open_instance portal
-		procd_set_param command /usr/sbin/uhttpd -f -c "$portal_conf"
+		# 用命令行参数而不是 -c：OpenWrt 24.10 的 uhttpd 读生成式配置会报
+		# "No sockets bound, unable to continue"（23.05 上未复现）。
+		procd_set_param command /usr/sbin/uhttpd -f -p "$listen_addr" \
+			-h /usr/share/kids-remote/www -x /cgi-bin -I index.html -N 32
 		procd_set_param respawn 3600 5 5
 		procd_set_param stdout 1
 		procd_set_param stderr 1
