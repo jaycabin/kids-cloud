@@ -28,6 +28,7 @@ S_STATE='locked'
 S_QUIZ_ENABLED=0
 S_EXPIRES_AT=0
 S_EXPIRES_MONO=0
+S_EXPIRES_MONO_AT=0
 S_UPDATED_AT=0
 
 NFT_TABLE='kids_remote'
@@ -40,6 +41,7 @@ state_defaults() {
 	S_QUIZ_ENABLED=0
 	S_EXPIRES_AT=0
 	S_EXPIRES_MONO=0
+	S_EXPIRES_MONO_AT=0
 	S_UPDATED_AT=0
 }
 
@@ -56,8 +58,8 @@ state_field_num() {
 state_write() {
 	ensure_state_dir
 	_tmp="$KIDS_STATE_FILE.tmp.$$"
-	printf '{"v":%s,"state":"%s","quiz_enabled":%s,"expires_at":%s,"expires_mono":%s,"updated_at":%s}\n' \
-		"$KIDS_PROTO_VERSION" "$S_STATE" "$S_QUIZ_ENABLED" "$S_EXPIRES_AT" "$S_EXPIRES_MONO" "$(now_epoch)" \
+	printf '{"v":%s,"state":"%s","quiz_enabled":%s,"expires_at":%s,"expires_mono":%s,"expires_mono_at":%s,"updated_at":%s}\n' \
+		"$KIDS_PROTO_VERSION" "$S_STATE" "$S_QUIZ_ENABLED" "$S_EXPIRES_AT" "$S_EXPIRES_MONO" "$S_EXPIRES_MONO_AT" "$(now_epoch)" \
 		>"$_tmp" 2>/dev/null || {
 		rm -f "$_tmp" 2>/dev/null
 		log_err "state: cannot write $KIDS_STATE_FILE"
@@ -93,6 +95,8 @@ state_load() {
 	is_uint "$_ea" && S_EXPIRES_AT=$_ea
 	_em=$(state_field_num expires_mono)
 	is_uint "$_em" && S_EXPIRES_MONO=$_em
+	_emat=$(state_field_num expires_mono_at)
+	is_uint "$_emat" && S_EXPIRES_MONO_AT=$_emat
 	_ua=$(state_field_num updated_at)
 	is_uint "$_ua" && S_UPDATED_AT=$_ua
 	return 0
@@ -138,6 +142,7 @@ state_set_locked() { # [quiz_enabled]
 	S_STATE='locked'
 	S_EXPIRES_AT=0
 	S_EXPIRES_MONO=0
+	S_EXPIRES_MONO_AT=0
 	[ $# -ge 1 ] && S_QUIZ_ENABLED=$1
 	state_write || return 1
 	log_info "state -> locked (quiz_enabled=$S_QUIZ_ENABLED)"
@@ -149,6 +154,7 @@ state_set_answering() {
 	S_QUIZ_ENABLED=1
 	S_EXPIRES_AT=0
 	S_EXPIRES_MONO=0
+	S_EXPIRES_MONO_AT=0
 	state_write || return 1
 	log_info 'state -> answering (quiz_enabled=1)'
 	return 0
@@ -161,6 +167,7 @@ state_set_quiz_disabled() {
 	S_QUIZ_ENABLED=0
 	S_EXPIRES_AT=0
 	S_EXPIRES_MONO=0
+	S_EXPIRES_MONO_AT=0
 	state_write || return 1
 	log_info 'state -> unlocked (quiz_enabled=0, quiz disabled => internet allowed)'
 	return 0
@@ -172,12 +179,14 @@ SNAP_STATE=''
 SNAP_QUIZ_ENABLED=0
 SNAP_EXPIRES_AT=0
 SNAP_EXPIRES_MONO=0
+SNAP_EXPIRES_MONO_AT=0
 
 state_snapshot() {
 	SNAP_STATE=$S_STATE
 	SNAP_QUIZ_ENABLED=$S_QUIZ_ENABLED
 	SNAP_EXPIRES_AT=$S_EXPIRES_AT
 	SNAP_EXPIRES_MONO=$S_EXPIRES_MONO
+	SNAP_EXPIRES_MONO_AT=$S_EXPIRES_MONO_AT
 	return 0
 }
 
@@ -187,6 +196,7 @@ state_restore_snapshot() {
 	S_QUIZ_ENABLED=$SNAP_QUIZ_ENABLED
 	S_EXPIRES_AT=$SNAP_EXPIRES_AT
 	S_EXPIRES_MONO=$SNAP_EXPIRES_MONO
+	S_EXPIRES_MONO_AT=$SNAP_EXPIRES_MONO_AT
 	state_write || return 1
 	log_warn "state rolled back to '$S_STATE' after nft policy failure (fail-closed)"
 	return 0
@@ -201,13 +211,18 @@ state_set_unlocked() { # seconds（0=不限时）
 		clock_check >/dev/null 2>&1 || true
 		if clock_synced; then
 			S_EXPIRES_MONO=0
+			S_EXPIRES_MONO_AT=0
 		else
-			S_EXPIRES_MONO=$(($(mono_seconds) + _secs))
+			# F03：未校时同时记录 mono 截止点与设置时刻；校时后由 state_reclock 按 mono 重算 expires_at
+			_mono_now=$(mono_seconds)
+			S_EXPIRES_MONO=$((_mono_now + _secs))
+			S_EXPIRES_MONO_AT=$_mono_now
 			log_warn 'clock not synchronised: using monotonic clock for unlock expiry'
 		fi
 	else
 		S_EXPIRES_AT=0
 		S_EXPIRES_MONO=0
+		S_EXPIRES_MONO_AT=0
 	fi
 	state_write || return 1
 	log_info "state -> unlocked (expires_at=$S_EXPIRES_AT expires_mono=$S_EXPIRES_MONO)"
@@ -304,7 +319,7 @@ state_wg_set() { # version cidr...
 		rm -f "$_tmp" 2>/dev/null
 		return 1
 	}
-	_vtmp="$(state_wg_version_file).tmp.$"
+	_vtmp="$(state_wg_version_file).tmp.$$"
 	printf '%s\n' "$_wgv" >"$_vtmp" 2>/dev/null || {
 		rm -f "$_vtmp" 2>/dev/null
 		return 1
@@ -530,8 +545,40 @@ state_policy_commit() { # [state]
 # 检查到期并自动回 locked；发生迁移时应用 blocked 规则
 # 返回 0=发生迁移且规则已落地；1=无迁移或迁移后规则应用失败（失败会置 apply_failed，
 # watchdog 下个周期用 state_apply_current_policy 重试，期间旧规则保持 fail-closed）。
+# F03：RTC 未校时设置的解锁用 mono 截止点计时；一旦时钟同步（NTP/RTC 变可信），
+# 绝对 expires_at 若仍按旧墙钟会立即过期或长期不过期 → 按 mono 剩余时间重算并持久化。
+state_reclock() {
+	[ "$S_STATE" = 'unlocked' ] || return 0
+	[ "$S_EXPIRES_MONO" -gt 0 ] || return 0
+	clock_check >/dev/null 2>&1 || true
+	clock_synced || return 0
+	_now=$(now_epoch); is_uint "$_now" || return 0
+	_mono=$(mono_seconds); is_uint "$_mono" || return 0
+	# 单调时钟回退（重启）：mono 截止点失效，不能用它重算；清掉 mono 元数据，按现有墙钟（可能保守过期）
+	if [ "$S_EXPIRES_MONO_AT" -gt 0 ] && [ "$_mono" -lt "$S_EXPIRES_MONO_AT" ]; then
+		log_warn 'state: monotonic clock went backwards (reboot?); discarding mono expiry (fail-closed by wall clock)'
+		S_EXPIRES_MONO=0
+		S_EXPIRES_MONO_AT=0
+		state_write || true
+		return 0
+	fi
+	_rem=$((S_EXPIRES_MONO - _mono))
+	_new=$((_now + _rem))
+	[ "$_new" -lt 1 ] && _new=1
+	_diff=$((_new - S_EXPIRES_AT))
+	[ "$_diff" -lt 0 ] && _diff=$((-_diff))
+	if [ "$_diff" -gt 2 ]; then
+		_old=$S_EXPIRES_AT
+		S_EXPIRES_AT=$_new
+		state_write || return 0
+		log_info "state: clock synced; unlock expiry rebased from mono (expires_at $_old -> $S_EXPIRES_AT, remaining=${_rem}s)"
+	fi
+	return 0
+}
+
 state_reconcile() {
 	state_load
+	state_reclock
 	if state_is_expired; then
 		log_info 'unlock expired: auto transition unlocked -> locked'
 		# F04：定时放行到期只回收网络，不清 quiz_enabled（仅 net.block 可清 0），

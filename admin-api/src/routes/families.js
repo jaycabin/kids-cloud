@@ -40,12 +40,19 @@ export function registerFamilyRoutes(app, deps) {
     const where = [];
     const values = [];
     if (query.q) {
+      // A04：账号或订单买家昵称（页面搜索提示为“账号/昵称”）
       values.push(`%${query.q}%`);
-      where.push(`p.user_id ILIKE $${values.length}`);
+      where.push(`(p.user_id ILIKE $${values.length} OR EXISTS (
+        SELECT 1 FROM orders oq WHERE oq.family_id = p.user_id AND oq.buyer_nick ILIKE $${values.length}))`);
     }
-    if (query.service) {
-      values.push(query.service);
-      where.push(`fs.status = $${values.length}`);
+    // A03：不依赖不会自动翻转的 fs.status，按 service_expires_at 推导 effective status
+    // active: > now；grace: 过期 ≤ 7 天（docs/13 宽限 7 天）；expired: 过期 > 7 天。
+    if (query.service === 'active') {
+      where.push('fs.service_expires_at > now()');
+    } else if (query.service === 'grace') {
+      where.push("fs.service_expires_at <= now() AND fs.service_expires_at > now() - interval '7 days'");
+    } else if (query.service === 'expired') {
+      where.push("fs.service_expires_at <= now() - interval '7 days'");
     }
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
 
@@ -57,7 +64,12 @@ export function registerFamilyRoutes(app, deps) {
       `SELECT p.user_id,
               ${NICK_SQL} AS nick,
               (SELECT count(*)::int FROM devices d WHERE d.owner_user = p.user_id) AS device_count,
-              fs.service_start_at, fs.service_expires_at, fs.status,
+              fs.service_start_at, fs.service_expires_at,
+              fs.status AS stored_status,
+              CASE WHEN fs.family_id IS NULL THEN NULL
+                   WHEN fs.service_expires_at > now() THEN 'active'
+                   WHEN fs.service_expires_at > now() - interval '7 days' THEN 'grace'
+                   ELSE 'expired' END AS status,
               fs.renewal_count, p.created_at
          FROM parents p
          LEFT JOIN families_service fs ON fs.family_id = p.user_id
@@ -74,7 +86,12 @@ export function registerFamilyRoutes(app, deps) {
     const userId = request.params.user_id;
     const { rows } = await db.query(
       `SELECT p.user_id, ${NICK_SQL} AS nick, p.created_at, p.status AS parent_status,
-              fs.service_start_at, fs.service_expires_at, fs.last_renewed_at, fs.renewal_count, fs.status AS service_status
+              fs.service_start_at, fs.service_expires_at, fs.last_renewed_at, fs.renewal_count,
+              fs.status AS stored_status,
+              CASE WHEN fs.family_id IS NULL THEN NULL
+                   WHEN fs.service_expires_at > now() THEN 'active'
+                   WHEN fs.service_expires_at > now() - interval '7 days' THEN 'grace'
+                   ELSE 'expired' END AS service_status
          FROM parents p
          LEFT JOIN families_service fs ON fs.family_id = p.user_id
         WHERE p.user_id = $1`,
@@ -97,9 +114,10 @@ export function registerFamilyRoutes(app, deps) {
         [userId],
       ),
       db.query(
-        `SELECT r.id, r.amount_cents, r.period_start, r.period_end, r.paid_at, r.note,
+        `SELECT r.id, r.order_id, o.order_no, r.amount_cents, r.period_start, r.period_end, r.paid_at, r.note,
                 a.username AS operator_name
            FROM renewals r LEFT JOIN admins a ON a.id = r.operator_id
+                LEFT JOIN orders o ON o.id = r.order_id
           WHERE r.family_id = $1 ORDER BY r.paid_at DESC, r.id DESC`,
         [userId],
       ),
@@ -121,6 +139,7 @@ export function registerFamilyRoutes(app, deps) {
             last_renewed_at: family.last_renewed_at,
             renewal_count: family.renewal_count,
             status: family.service_status,
+            stored_status: family.stored_status ?? null,
           }
         : null,
       devices: devices.rows,
@@ -147,17 +166,6 @@ export function registerFamilyRoutes(app, deps) {
       if (!family) throw new AppError(404, 'family_not_found');
       if (!family.service_family) throw new AppError(404, 'service_not_found');
 
-      // 订单校验：存在、kind=service_fee、未关联（可关联到本家庭但不可已有续费记录）
-      let order = null;
-      if (body.order_no) {
-        const orderResult = await db.query('SELECT id, order_no, kind, family_id FROM orders WHERE order_no = $1', [body.order_no]);
-        order = orderResult.rows[0] ?? null;
-        if (!order || order.kind !== 'service_fee') throw new AppError(400, 'invalid_order', { message: 'order_not_found_or_not_service_fee' });
-        if (order.family_id && order.family_id !== userId) throw new AppError(400, 'invalid_order', { message: 'order_linked_to_other_family' });
-        const existing = await db.query('SELECT 1 FROM renewals WHERE order_id = $1', [order.id]);
-        if (existing.rows.length > 0) throw new AppError(400, 'invalid_order', { message: 'order_already_renewed' });
-      }
-
       let result;
       try {
         result = await db.withTransaction(async (tx) => {
@@ -166,6 +174,24 @@ export function registerFamilyRoutes(app, deps) {
             [userId],
           );
           if (!locked.rows[0]) throw new AppError(404, 'service_not_found');
+
+          // A06：订单校验/锁定必须在事务内完成：FOR UPDATE 行锁 + 状态白名单（仅 pending 可续费），
+          // 防止 cancelled/shipped/activated/paid 等异常状态被改成 paid，也防止并发重复使用同一订单。
+          let order = null;
+          if (body.order_no) {
+            const orderResult = await tx.query(
+              'SELECT id, order_no, kind, family_id, status FROM orders WHERE order_no = $1 FOR UPDATE',
+              [body.order_no],
+            );
+            order = orderResult.rows[0] ?? null;
+            if (!order || order.kind !== 'service_fee') throw new AppError(400, 'invalid_order', { message: 'order_not_found_or_not_service_fee' });
+            if (order.family_id && order.family_id !== userId) throw new AppError(400, 'invalid_order', { message: 'order_linked_to_other_family' });
+            if (order.status !== 'pending') {
+              throw new AppError(400, 'invalid_order', { message: `order_status_${order.status}_not_payable` });
+            }
+            const existing = await tx.query('SELECT 1 FROM renewals WHERE order_id = $1', [order.id]);
+            if (existing.rows.length > 0) throw new AppError(400, 'invalid_order', { message: 'order_already_renewed' });
+          }
 
           const baseResult = await tx.query('SELECT GREATEST(now(), $1::timestamptz) AS base', [locked.rows[0].service_expires_at]);
           const periodStart = baseResult.rows[0].base;

@@ -1,6 +1,7 @@
 package com.kidscloud.app.mqtt
 
 import com.kidscloud.app.command.CommandResult
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -79,8 +80,15 @@ class ResultMatcher(
         }
         return try {
             withTimeoutOrNull(timeoutMs) { deferred.await() }
+        } catch (e: CancellationException) {
+            // S13：cancel/cancelAll/expireOverdue/同 id 重试会取消 deferred —— 按“无回执”返回 null；
+            // 仅当调用方协程自身被取消（deferred 未被取消）时才继续抛出，不吞外部取消。
+            if (deferred.isCancelled) null else throw e
         } finally {
-            synchronized(lock) { pending.remove(commandId) }
+            // S12：同 id 重试可能已注册新 deferred；旧等待的 finally 不得误删新登记。
+            synchronized(lock) {
+                if (pending[commandId]?.deferred === deferred) pending.remove(commandId)
+            }
         }
     }
 
@@ -93,7 +101,7 @@ class ResultMatcher(
         }
     }
 
-    /** 断开连接/退出登录时清空（挂起的 await 会以取消结束）。 */
+    /** 断开连接/退出登录时清空；挂起的 await 按“无回执”返回 null（S13），不向调用方抛取消。 */
     fun cancelAll() {
         synchronized(lock) {
             pending.values.forEach { it.deferred.cancel() }

@@ -1,0 +1,4 @@
+#!/bin/sh
+# 测试用 dnsmasq init 脚本：记录 reload/restart 调用，不操作真实服务。
+[ -n "${MOCK_DNSMASQ_LOG:-}" ] && printf 'dnsmasq-init %s\n' "$*" >>"$MOCK_DNSMASQ_LOG"
+exit "${MOCK_DNSMASQ_RC:-0}"

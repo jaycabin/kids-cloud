@@ -202,7 +202,8 @@ case "$op" in
 		[ "$method" = GET ] || err_json invalid_method 405
 		state_init >/dev/null 2>&1
 		state_load 2>/dev/null
-		ok_json ",\"state\":$(state_summary_json),\"enabled\":$(uci -q get kids-remote.main.quiz_enabled || echo 0),\"unlock_minutes\":$(uci -q get kids-remote.main.quiz_unlock_minutes || echo 30),\"per_round\":$(uci -q get kids-remote.main.quiz_questions_per_round || echo 5),\"required\":$(uci -q get kids-remote.main.quiz_questions_required || echo 5),\"default_grade\":\"$(esc "$(uci -q get kids-remote.main.quiz_default_grade || echo g5)")\",\"portal_enabled\":$(uci -q get kids-remote.main.quiz_portal_enabled || echo 1)"
+		# F21：enabled 以运行态 state.json 为单一真相源（UCI 仅初始化/持久化参考）；与 state_summary_json 保持一致
+		ok_json ",\"state\":$(state_summary_json),\"enabled\":$S_QUIZ_ENABLED,\"unlock_minutes\":$(uci -q get kids-remote.main.quiz_unlock_minutes || echo 30),\"per_round\":$(uci -q get kids-remote.main.quiz_questions_per_round || echo 5),\"required\":$(uci -q get kids-remote.main.quiz_questions_required || echo 5),\"default_grade\":\"$(esc "$(uci -q get kids-remote.main.quiz_default_grade || echo g5)")\",\"portal_enabled\":$(uci -q get kids-remote.main.quiz_portal_enabled || echo 1)"
 		;;
 	grade.get)
 		[ "$method" = GET ] || err_json invalid_method 405
@@ -326,11 +327,35 @@ case "$op" in
 		[ "$method" = POST ] || err_json invalid_method 405
 		_en=$(jget '@.enabled'); _um=$(jget '@.unlock_minutes')
 		_pr=$(jget '@.per_round'); _rq=$(jget '@.required'); _dg=$(jget '@.default_grade')
-		case "$_en" in 0 | 1) uci set "kids-remote.main.quiz_enabled=$_en" ;; esac
-		if [ -n "$_um" ]; then valid_uint_range "$_um" 1 240 || err_json invalid_minutes; uci set "kids-remote.main.quiz_unlock_minutes=$_um"; fi
-		if [ -n "$_pr" ]; then valid_uint_range "$_pr" 1 20 || err_json invalid_round; uci set "kids-remote.main.quiz_questions_per_round=$_pr"; fi
-		if [ -n "$_rq" ]; then valid_uint_range "$_rq" 1 20 || err_json invalid_required; uci set "kids-remote.main.quiz_questions_required=$_rq"; fi
-		if [ -n "$_dg" ]; then valid_grade "$_dg" || err_json invalid_grade; uci set "kids-remote.main.quiz_default_grade=$_dg"; fi
+		# 先完整校验，再改运行态/UCI（避免半更新）
+		[ -z "$_en" ] || case "$_en" in 0 | 1) : ;; *) err_json invalid_enabled ;; esac
+		if [ -n "$_um" ]; then valid_uint_range "$_um" 1 240 || err_json invalid_minutes; fi
+		if [ -n "$_pr" ]; then valid_uint_range "$_pr" 1 20 || err_json invalid_round; fi
+		if [ -n "$_rq" ]; then valid_uint_range "$_rq" 1 20 || err_json invalid_required; fi
+		if [ -n "$_dg" ]; then valid_grade "$_dg" || err_json invalid_grade; fi
+		# F21：enabled 变更必须同步运行态 state/nft（走 quiz.enable/quiz.disable 动作，持 action.lock），
+		# 不能只写 UCI；否则 enabled=1 不生效、quiz.get 与 state 矛盾。
+		if [ -n "$_en" ]; then
+			state_init >/dev/null 2>&1 || err_json apply_failed 500
+			state_reconcile >/dev/null 2>&1 || true
+			state_load 2>/dev/null
+			if [ "$_en" != "$S_QUIZ_ENABLED" ]; then
+				lock_acquire || err_json busy 409
+				if [ "$_en" = 1 ]; then
+					"$KIDS_ACTION_DIR/quiz.enable.sh"
+				else
+					"$KIDS_ACTION_DIR/quiz.disable.sh"
+				fi
+				_arc=$?
+				lock_release
+				[ "$_arc" = 0 ] || err_json apply_failed 500
+			fi
+		fi
+		[ -z "$_en" ] || uci set "kids-remote.main.quiz_enabled=$_en"
+		if [ -n "$_um" ]; then uci set "kids-remote.main.quiz_unlock_minutes=$_um"; fi
+		if [ -n "$_pr" ]; then uci set "kids-remote.main.quiz_questions_per_round=$_pr"; fi
+		if [ -n "$_rq" ]; then uci set "kids-remote.main.quiz_questions_required=$_rq"; fi
+		if [ -n "$_dg" ]; then uci set "kids-remote.main.quiz_default_grade=$_dg"; fi
 		uci commit kids-remote || err_json write_failed 500
 		ok_json ',"applied":true'
 		;;

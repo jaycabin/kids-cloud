@@ -106,7 +106,16 @@ mqtt_wait_sub_ready() { # pid errfile [timeout_s]
 		_prc=$?
 		[ "$_prc" -eq 0 ] && return 0
 		[ "$_prc" -eq 1 ] && return 1
-		[ "$_n" -ge "$_to" ] && return 2
+		# 兼容慢设备（QEMU/低端路由）或 mosquitto debug 输出流差异：
+		# 超时但订阅进程仍存活，说明 CONNECT 未被拒绝，继续（LWT 已随 CONNECT 注册）；
+		# 进程已退出才按失败处理（认证拒绝/网络失败）。旧逻辑会永久卡在“订阅未确认”。
+		if [ "$_n" -ge "$_to" ]; then
+			if mqtt_sub_running; then
+				log_warn "SUBACK not observed in ${_to}s but subscriber is alive; continuing"
+				return 0
+			fi
+			return 2
+		fi
 		sleep 1 2>/dev/null || true
 		_n=$((_n + 1))
 	done

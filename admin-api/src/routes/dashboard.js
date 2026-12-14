@@ -40,7 +40,9 @@ export function registerDashboardRoutes(app, deps) {
               fs.service_expires_at,
               GREATEST(0, CEIL(EXTRACT(EPOCH FROM (fs.service_expires_at - now())) / 86400))::int AS days_left
          FROM families_service fs
-        WHERE fs.service_expires_at <= now() + interval '30 days'
+        WHERE fs.status = 'active'
+          AND fs.service_expires_at > now()
+          AND fs.service_expires_at <= now() + interval '30 days'
         ORDER BY fs.service_expires_at ASC
         LIMIT 10`,
     );
@@ -55,10 +57,23 @@ export function registerDashboardRoutes(app, deps) {
          FROM devices GROUP BY COALESCE(fw_version, 'unknown') ORDER BY count DESC`,
     );
 
+    // A19：近 14 天经营趋势（按服务器本地日期切桶；无数据的日期补 0，供前端趋势图使用）
+    const trend = await db.query(
+      `WITH days AS (
+         SELECT generate_series(CURRENT_DATE - interval '13 days', CURRENT_DATE, interval '1 day')::date AS day
+       )
+       SELECT to_char(d.day, 'YYYY-MM-DD') AS day,
+              (SELECT count(*)::int FROM devices x WHERE x.created_at >= d.day AND x.created_at < d.day + interval '1 day') AS devices,
+              (SELECT count(*)::int FROM orders o WHERE o.created_at >= d.day AND o.created_at < d.day + interval '1 day') AS orders,
+              (SELECT count(*)::int FROM renewals r WHERE r.paid_at >= d.day AND r.paid_at < d.day + interval '1 day') AS renewals
+         FROM days d ORDER BY d.day ASC`,
+    );
+
     return reply.send({
       ok: true,
       stats,
       expiring: expiring.rows,
+      trend: trend.rows,
       recent_audit: recentAudit.rows,
       version_distribution: versionDistribution.rows,
     });

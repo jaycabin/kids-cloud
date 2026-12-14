@@ -251,6 +251,9 @@ export function registerExamRecordsRoutes(app, deps) {
         device_id: z.string().max(64).optional(),
         family_id: z.string().max(64).optional(),
         passed: z.enum(['true', 'false']).optional(),
+        // A09：导出与列表筛选同口径（前端已传 grade/subject）
+        grade: z.string().max(16).optional(),
+        subject: z.string().max(32).optional(),
         from: z.string().max(40).optional(),
         to: z.string().max(40).optional(),
       }),
@@ -260,7 +263,12 @@ export function registerExamRecordsRoutes(app, deps) {
     const to = parseDate(query.to, 'to');
     const where = [];
     const values = [];
-    for (const [column, value] of [['a.device_id', query.device_id], ['a.family_id', query.family_id]]) {
+    for (const [column, value] of [
+      ['a.device_id', query.device_id],
+      ['a.family_id', query.family_id],
+      ['p.grade', query.grade],
+      ['p.subject', query.subject],
+    ]) {
       if (value) {
         values.push(value);
         where.push(`${column} = $${values.length}`);

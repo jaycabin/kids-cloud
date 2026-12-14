@@ -47,7 +47,7 @@ function operatorView(row) {
     role: row.role,
     status: row.status,
     token_version: row.token_version,
-    totp_enabled: Boolean(row.totp_secret),
+    totp_enabled: Boolean(row.totp_enabled),
     last_login_at: row.last_login_at,
     created_at: row.created_at,
   };
@@ -63,7 +63,7 @@ export function registerOperatorRoutes(app, deps) {
     const { page, pageSize, offset } = parsePagination(query);
     const totalResult = await db.query('SELECT count(*)::int AS total FROM admins');
     const { rows } = await db.query(
-      `SELECT id, username, display_name, role, status, token_version, totp_secret, last_login_at, created_at
+      `SELECT id, username, display_name, role, status, token_version, totp_enabled, last_login_at, created_at
          FROM admins ORDER BY id ASC LIMIT $1 OFFSET $2`,
       [pageSize, offset],
     );
@@ -79,7 +79,7 @@ export function registerOperatorRoutes(app, deps) {
         const { rows } = await tx.query(
           `INSERT INTO admins (username, password_hash, display_name, role, status)
            VALUES ($1, $2, $3, $4, 'active')
-           RETURNING id, username, display_name, role, status, token_version, totp_secret, last_login_at, created_at`,
+           RETURNING id, username, display_name, role, status, token_version, totp_enabled, last_login_at, created_at`,
           [body.username, passwordHash, body.display_name ?? '', body.role],
         );
         const auditId = await audit.write(
@@ -156,7 +156,7 @@ export function registerOperatorRoutes(app, deps) {
       values.push(operatorId);
       const { rows: updatedRows } = await tx.query(
         `UPDATE admins SET ${sets.join(', ')} WHERE id = $${values.length}
-         RETURNING id, username, display_name, role, status, token_version, totp_secret, last_login_at, created_at`,
+         RETURNING id, username, display_name, role, status, token_version, totp_enabled, last_login_at, created_at`,
         values,
       );
       const auditId = await audit.write(

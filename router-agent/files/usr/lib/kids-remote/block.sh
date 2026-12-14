@@ -69,15 +69,26 @@ block_set() { # block|allow type minutes items...
 	is_uint "$_min" || _min=0
 	block_ensure || return 1005
 	_f=$(block_file "$_type")
-	_roll="$BLOCK_DIR/.rollback.$"
+	_roll="$BLOCK_DIR/.rollback.$$"
 	rm -rf "$_roll" 2>/dev/null; mkdir -p "$_roll" 2>/dev/null
 	for _rf in "$BLOCK_APPS" "$BLOCK_CATS" "$BLOCK_DOMS"; do cp "$_rf" "$_roll/$(basename "$_rf")" 2>/dev/null || true; done
-	_tmp="$_f.tmp.$"
+	_tmp="$_f.tmp.$$"
 	: >"$_tmp" || return 1005
 	[ -f "$_f" ] && cat "$_f" >>"$_tmp" 2>/dev/null
 	_now=$(now_epoch)
+	_mono_now=$(mono_seconds)
 	_exp=0
-	[ "$_min" -gt 0 ] && _exp=$((_now + _min * 60))
+	_expm=0
+	if [ "$_min" -gt 0 ]; then
+		_exp=$((_now + _min * 60))
+		# F23：仅未校时时保存 mono 到期点（校时后以墙钟为准，避免墙钟/单调微小漂移被误判/延长）
+		clock_check >/dev/null 2>&1 || true
+		if ! clock_synced; then
+			_expm=$((_mono_now + _min * 60))
+		else
+			_mono_now=0
+		fi
+	fi
 	for _item in "$@"; do
 		block_entry_valid "$_type" "$_item" || {
 			rm -f "$_tmp" 2>/dev/null
@@ -90,7 +101,8 @@ block_set() { # block|allow type minutes items...
 	done
 	if [ "$_mode" = block ]; then
 		for _item in "$@"; do
-			printf '%s %s\n' "$_item" "$_exp" >>"$_tmp"
+			# F23：保存墙钟到期、mono 到期点与设置时刻（用于识别重启后 mono 回退）
+			printf '%s %s %s %s\n' "$_item" "$_exp" "$_expm" "$([ "$_expm" -gt 0 ] && printf '%s' "$_mono_now" || printf 0)" >>"$_tmp"
 		done
 	fi
 	chmod 600 "$_tmp" 2>/dev/null || true
@@ -106,11 +118,33 @@ block_set() { # block|allow type minutes items...
 	return 0
 }
 
-block_state_list() { # type -> keys (未过期)
+block_clock_state() {
+	_blk_now=$(now_epoch)
+	_blk_mono=$(mono_seconds)
+	clock_check >/dev/null 2>&1 || true
+	if clock_synced; then _blk_synced=1; else _blk_synced=0; fi
+}
+
+block_state_list() { # type -> keys (未过期；F23：校时用墙钟，未校时用 mono 到期点)
 	_f=$(block_file "$1")
 	[ -s "$_f" ] || return 0
-	_now=$(now_epoch)
-	awk -v now="$_now" '$1 ~ /^[A-Za-z0-9._-]+$/ && (NF < 2 || $2 == 0 || $2 > now) {print $1}' "$_f" 2>/dev/null
+	block_clock_state
+	awk -v now="$_blk_now" -v mono="$_blk_mono" -v synced="$_blk_synced" '
+		function isexp(ex, exm, mat) {
+			# 重启后 mono 回退：mono 截止点失效，退回墙钟
+			if (exm > 0 && mat > 0 && mono < mat) exm = 0
+			if (synced == 1) {
+				if (exm > 0) {
+					rem = exm - mono
+					if (rem <= 0) return 1
+					if (ex == 0 || ex - now > rem + 5 || ex - now < rem - 5) ex = now + rem
+				}
+				return (ex != 0 && now >= ex)
+			}
+			if (exm > 0) return (mono >= exm)
+			return (ex != 0 && now >= ex)
+		}
+		$1 ~ /^[A-Za-z0-9._-]+$/ && !isexp($2 + 0, $3 + 0, $4 + 0) {print $1}' "$_f" 2>/dev/null
 }
 
 block_catalog_domains_for_app() {
@@ -126,9 +160,18 @@ block_catalog_domains_for_cat() {
 	jsonfilter -i "$BLOCK_CATALOG" -e "@.categories.$1[*]" 2>/dev/null | head -n 40
 }
 
-block_resolve_domain() { # domain -> IP lines（nslookup；无工具返回空）
+block_resolve_domain() { # domain -> IP lines（nslookup；只取 Name 之后 Answer/Address 段，排除 Server/上游 DNS 地址——F07）
 	command -v nslookup >/dev/null 2>&1 || return 0
-	nslookup "$1" 2>/dev/null | awk '/^Address:[[:space:]]*/ {ip=$2; if (ip ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) print ip} !/^Address:[[:space:]]*/ && $NF ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/ {print $NF}' | sort -u | head -n 8
+	nslookup "$1" 2>/dev/null | awk '
+		/^Name:/ { seen = 1; next }
+		seen && /^Address/ {
+			for (i = 1; i <= NF; i++) {
+				ip = $i
+				sub(/#.*/, "", ip)
+				if (ip ~ /^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) print ip
+			}
+		}
+	' | sort -u | head -n 8
 }
 
 block_list_ips() { # -> unique IP/CIDR lines
@@ -170,18 +213,76 @@ block_list_ips() { # -> unique IP/CIDR lines
 	printf '%s' "$_ips" | awk 'NF {print}' | sort -u
 }
 
-block_render() { # 渲染 nft IP 列表 + dnsmasq + 应用策略（原子；失败回滚状态文件）
+block_dnsmasq_reload() {
+	_dns_init=${KIDS_DNSMASQ_INIT:-/etc/init.d/dnsmasq}
+	if [ -x "$_dns_init" ]; then
+		if "$_dns_init" reload >/dev/null 2>&1; then
+			log_info 'block: dnsmasq reloaded for updated domain blackhole rules'
+		elif "$_dns_init" restart >/dev/null 2>&1; then
+			log_info 'block: dnsmasq restarted for updated domain blackhole rules'
+		else
+			log_warn 'block: dnsmasq reload/restart failed; domain blackhole may apply only after manual reload'
+		fi
+	else
+		log_warn 'block: dnsmasq init script unavailable; domain blackhole will apply after next dnsmasq restart'
+	fi
+	return 0
+}
+
+# 失败回滚：状态文件 + block-ips + 本地/已安装 dnsmasq 片段全部恢复到操作前（F06）
+block_restore_bak() { # backup_dir
+	_rb=$1
+	[ -d "$_rb" ] || return 0
+	for _f in "$BLOCK_APPS" "$BLOCK_CATS" "$BLOCK_DOMS"; do
+		[ -f "$_rb/$(basename "$_f")" ] && cp -f "$_rb/$(basename "$_f")" "$_f" 2>/dev/null || true
+	done
+	if [ -f "$_rb/block-ips.list" ]; then
+		cp -f "$_rb/block-ips.list" "$BLOCK_IPS" 2>/dev/null || true
+		chmod 600 "$BLOCK_IPS" 2>/dev/null || true
+	else
+		: >"$BLOCK_IPS" 2>/dev/null || true
+		chmod 600 "$BLOCK_IPS" 2>/dev/null || true
+	fi
+	if [ -f "$_rb/dnsmasq-block.conf" ]; then
+		cp -f "$_rb/dnsmasq-block.conf" "$BLOCK_DNSMASQ_CONF" 2>/dev/null || true
+		chmod 600 "$BLOCK_DNSMASQ_CONF" 2>/dev/null || true
+	else
+		rm -f "$BLOCK_DNSMASQ_CONF" 2>/dev/null || true
+	fi
+	if [ -n "${KIDS_DNSMASQ_DIR:-}" ] && [ -d "$KIDS_DNSMASQ_DIR" ]; then
+		if [ -f "$_rb/kids-remote-block.conf" ]; then
+			cp -f "$_rb/kids-remote-block.conf" "$KIDS_DNSMASQ_DIR/kids-remote-block.conf" 2>/dev/null || true
+		else
+			rm -f "$KIDS_DNSMASQ_DIR/kids-remote-block.conf" 2>/dev/null || true
+		fi
+	fi
+	return 0
+}
+
+block_render() { # 渲染 nft IP 列表 + dnsmasq + 应用策略（原子；失败完整回滚）
 	block_ensure || return 1005
 	_bak="$BLOCK_DIR/.bak.$$"
+	rm -rf "$_bak" 2>/dev/null
 	mkdir -p "$_bak" 2>/dev/null || return 1005
 	for _f in "$BLOCK_APPS" "$BLOCK_CATS" "$BLOCK_DOMS"; do
 		cp "$_f" "$_bak/$(basename "$_f")" 2>/dev/null || true
 	done
+	[ -f "$BLOCK_IPS" ] && cp "$BLOCK_IPS" "$_bak/block-ips.list" 2>/dev/null || true
+	[ -f "$BLOCK_DNSMASQ_CONF" ] && cp "$BLOCK_DNSMASQ_CONF" "$_bak/dnsmasq-block.conf" 2>/dev/null || true
+	_dns_dir=''
+	if [ -n "${KIDS_DNSMASQ_DIR:-}" ] && [ -d "$KIDS_DNSMASQ_DIR" ] && [ -w "$KIDS_DNSMASQ_DIR" ]; then
+		_dns_dir="$KIDS_DNSMASQ_DIR"
+		[ -f "$_dns_dir/kids-remote-block.conf" ] && cp "$_dns_dir/kids-remote-block.conf" "$_bak/kids-remote-block.conf" 2>/dev/null || true
+	fi
 	_ips=$(block_list_ips)
 	_tmp="$BLOCK_IPS.tmp.$$"
-	printf '%s\n' "$_ips" | awk 'NF' >"$_tmp" 2>/dev/null || { rm -rf "$_bak"; return 1005; }
+	printf '%s\n' "$_ips" | awk 'NF' >"$_tmp" 2>/dev/null || {
+		block_restore_bak "$_bak"; rm -rf "$_bak"; return 1005
+	}
 	chmod 600 "$_tmp" 2>/dev/null || true
-	mv -f "$_tmp" "$BLOCK_IPS" 2>/dev/null || { rm -rf "$_bak"; return 1005; }
+	mv -f "$_tmp" "$BLOCK_IPS" 2>/dev/null || {
+		rm -f "$_tmp" 2>/dev/null; block_restore_bak "$_bak"; rm -rf "$_bak"; return 1005
+	}
 	# dnsmasq 黑洞片段（域名）
 	_dsn=$(for _app in $(block_state_list apps); do for _d in $(block_catalog_domains_for_app "$_app"); do printf '%s\n' "$_d"; done; done
 		for _cat in $(block_state_list categories); do for _d in $(block_catalog_domains_for_cat "$_cat"); do printf '%s\n' "$_d"; done; done
@@ -190,14 +291,27 @@ block_render() { # 渲染 nft IP 列表 + dnsmasq + 应用策略（原子；失�
 	{
 		printf '# kids-remote block dnsmasq snippet（自动生成；0600）\n'
 		for _d in $_dsn; do printf 'address=/%s/0.0.0.0\n' "$_d"; done
-	} >"$BLOCK_DNSMASQ_CONF.tmp.$$" 2>/dev/null || { rm -rf "$_bak"; return 1005; }
+	} >"$BLOCK_DNSMASQ_CONF.tmp.$$" 2>/dev/null || {
+		rm -f "$BLOCK_DNSMASQ_CONF.tmp.$$" 2>/dev/null; block_restore_bak "$_bak"; rm -rf "$_bak"; return 1005
+	}
 	chmod 600 "$BLOCK_DNSMASQ_CONF.tmp.$$" 2>/dev/null || true
-	mv -f "$BLOCK_DNSMASQ_CONF.tmp.$$" "$BLOCK_DNSMASQ_CONF" 2>/dev/null || { rm -rf "$_bak"; return 1005; }
-	# dnsmasq 安装（仅在目录存在时；失败 WARN 不阻断 nft 阻断）
-	if [ -n "${KIDS_DNSMASQ_DIR:-}" ] && [ -d "$KIDS_DNSMASQ_DIR" ] && [ -w "$KIDS_DNSMASQ_DIR" ]; then
-		cp -f "$BLOCK_DNSMASQ_CONF" "$KIDS_DNSMASQ_DIR/kids-remote-block.conf" 2>/dev/null &&
-			chmod 600 "$KIDS_DNSMASQ_DIR/kids-remote-block.conf" 2>/dev/null ||
-			log_warn 'block: dnsmasq snippet install failed (nft blocking still active)'
+	mv -f "$BLOCK_DNSMASQ_CONF.tmp.$$" "$BLOCK_DNSMASQ_CONF" 2>/dev/null || {
+		rm -f "$BLOCK_DNSMASQ_CONF.tmp.$$" 2>/dev/null; block_restore_bak "$_bak"; rm -rf "$_bak"; return 1005
+	}
+	# dnsmasq 安装 + reload（F08：写入后不 reload 会等到重启才生效）
+	_need_reload=0
+	if [ -n "$_dns_dir" ]; then
+		if [ ! -f "$_dns_dir/kids-remote-block.conf" ] || ! cmp -s "$BLOCK_DNSMASQ_CONF" "$_dns_dir/kids-remote-block.conf"; then
+			if cp -f "$BLOCK_DNSMASQ_CONF" "$_dns_dir/kids-remote-block.conf" 2>/dev/null &&
+				chmod 600 "$_dns_dir/kids-remote-block.conf" 2>/dev/null; then
+				_need_reload=1
+			else
+				log_warn 'block: dnsmasq snippet install failed (nft blocking still active)'
+			fi
+		fi
+	fi
+	if [ "$_need_reload" = 1 ]; then
+		block_dnsmasq_reload
 	fi
 	# nft 原子应用
 	state_init >/dev/null 2>&1 || true
@@ -205,12 +319,11 @@ block_render() { # 渲染 nft IP 列表 + dnsmasq + 应用策略（原子；失�
 	state_apply_policy "$S_STATE"
 	_rc=$?
 	if [ "$_rc" -ne 0 ]; then
-		log_err 'block: nft apply failed, rolling back block lists'
-		for _f in "$BLOCK_APPS" "$BLOCK_CATS" "$BLOCK_DOMS"; do
-			cp -f "$_bak/$(basename "$_f")" "$_f" 2>/dev/null || true
-		done
+		log_err 'block: nft apply failed, rolling back block lists/block-ips/dnsmasq'
+		block_restore_bak "$_bak"
+		# 已 reload 过新规则：回滚文件后必须再次 reload，避免运行中的 dnsmasq 仍持有新黑洞
+		[ "$_need_reload" = 1 ] && block_dnsmasq_reload
 		rm -rf "$_bak" 2>/dev/null
-		block_render_restore_hint
 		return 1005
 	fi
 	rm -rf "$_bak" 2>/dev/null
@@ -220,25 +333,43 @@ block_render() { # 渲染 nft IP 列表 + dnsmasq + 应用策略（原子；失�
 	return 0
 }
 
-block_render_restore_hint() {
-	# 失败时把 block-ips/… 恢复到旧状态：重新读取旧列表文件（未保存则清空）
-	: >"$BLOCK_IPS" 2>/dev/null || true
-	chmod 600 "$BLOCK_IPS" 2>/dev/null || true
-	return 0
-}
-
 block_expire() {
 	block_ensure || return 0
-	_now=$(now_epoch)
+	block_clock_state
 	_changed=0
 	for _type in apps categories domains; do
 		_f=$(block_file "$_type")
 		[ -s "$_f" ] || continue
-		awk -v now="$_now" 'NF>=2 && $2 != 0 && $2 <= now {next} {print}' "$_f" >"$_f.tmp" 2>/dev/null
-		if ! cmp -s "$_f" "$_f.tmp" 2>/dev/null; then
-			mv -f "$_f.tmp" "$_f" 2>/dev/null && _changed=1
+		# F23：校时后按 mono 剩余对齐墙钟到期；未校时按 mono 到期点；删除到期项
+		awk -v now="$_blk_now" -v mono="$_blk_mono" -v synced="$_blk_synced" '
+			function isexp(ex, exm, mat) {
+				if (exm > 0 && mat > 0 && mono < mat) exm = 0
+				if (synced == 1) {
+					if (exm > 0) {
+						rem = exm - mono
+						if (rem <= 0) return 1
+						if (ex == 0 || ex - now > rem + 5 || ex - now < rem - 5) ex = now + rem
+					}
+					return (ex != 0 && now >= ex)
+				}
+				if (exm > 0) return (mono >= exm)
+				return (ex != 0 && now >= ex)
+			}
+			NF >= 2 {
+				key = $1; ex = $2 + 0; exm = $3 + 0; mat = $4 + 0
+				if (exm > 0 && mat > 0 && mono < mat) { exm = 0; mat = 0 }
+				if (synced == 1 && exm > 0) {
+					rem = exm - mono
+					want = now + rem; if (want < 1) want = 1
+					if (rem <= 0) ex = 1
+					else if (ex == 0 || ex - now > rem + 5 || ex - now < rem - 5) ex = want
+				}
+				if (!isexp(ex, exm, mat)) print key, ex, exm, mat
+			}' "$_f" >"$_f.tmp.$$" 2>/dev/null
+		if ! cmp -s "$_f" "$_f.tmp.$$" 2>/dev/null; then
+			mv -f "$_f.tmp.$$" "$_f" 2>/dev/null && _changed=1
 		else
-			rm -f "$_f.tmp" 2>/dev/null
+			rm -f "$_f.tmp.$$" 2>/dev/null
 		fi
 	done
 	[ "$_changed" = 1 ] && block_render >/dev/null 2>&1 || true

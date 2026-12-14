@@ -44,6 +44,16 @@ object AlertRules {
 
     val FILTERS: List<String> = listOf(FILTER_ALL, FILTER_NIGHT, FILTER_PORTAL, FILTER_EXAM, FILTER_OFFLINE)
 
+    /**
+     * S15：服务端缺 event_id 时的本地兜底 id。
+     * 不能用 device|type|ts/600（10 分钟桶会让同设备同类型的不同事件被去重丢弃）；
+     * 这里用精确秒 + data 指纹（由调用方对 data 做规范化哈希）；指纹为空时退化为精确秒。
+     */
+    fun fallbackEventId(deviceId: String, type: String, tsSeconds: Long, dataFingerprint: String = ""): String {
+        val base = deviceId + "|" + type + "|" + tsSeconds
+        return if (dataFingerprint.isBlank()) base else base + "|" + dataFingerprint
+    }
+
     fun titleFor(type: String): String = when (type) {
         TYPE_NIGHT_CONNECT -> "深夜连接 WiFi"
         TYPE_WIFI_CONNECT -> "设备连接 WiFi"

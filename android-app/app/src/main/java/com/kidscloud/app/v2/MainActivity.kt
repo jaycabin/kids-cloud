@@ -18,14 +18,19 @@ import com.kidscloud.app.R
 import com.kidscloud.app.lan.LanController
 import com.kidscloud.app.lan.LanPairActivity
 import com.kidscloud.app.lan.TransportRouter
+import com.kidscloud.app.mqtt.DeviceConnection
+import com.kidscloud.app.mqtt.DeviceStatusEvent
 import com.kidscloud.app.mqtt.MqttForegroundService
 import com.kidscloud.app.mqtt.MqttManager
 import com.kidscloud.app.mqtt.describeForUi
+import com.kidscloud.app.mqtt.toConnection
 import com.kidscloud.app.net.ApiErrorKind
 import com.kidscloud.app.net.ApiException
 import com.kidscloud.app.v2.widgets.BottomNavView
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -141,14 +146,18 @@ class MainActivity : AppCompatActivity() {
         }
         lifecycleScope.launch {
             MqttManager.deviceStatuses.collect { statuses ->
-                DemoV2Data.realDevices = DemoV2Data.realDevices.map { device ->
-                    val status = statuses[device.id] ?: return@map device
-                    device.copy(
-                        online = status.online,
-                        statusLabel = if (status.online) "在线" else "离线",
-                    )
-                }
+                applyMqttStatuses(statuses)
                 if (::content.isInitialized) switchTab(tabIndex)
+            }
+        }
+        // S16：retained status 有 TTL（2 分钟无更新降级 UNKNOWN）；定时重算，避免 LWT 丢失时永久显示在线。
+        lifecycleScope.launch {
+            while (isActive) {
+                delay(STATUS_TICKER_MS)
+                if (!DemoV2Data.isDemoMode && V2RealRepository.hasSession(this@MainActivity)) {
+                    applyMqttStatuses(MqttManager.deviceStatuses.value)
+                    if (::content.isInitialized) switchTab(tabIndex)
+                }
             }
         }
         lifecycleScope.launch {
@@ -162,6 +171,23 @@ class MainActivity : AppCompatActivity() {
         refreshLanIfPaired()
     }
 
+    /** S16：retained status → 三态（online/offline/unknown）统一映射；收到推送与 30s ticker 共用。 */
+    private fun applyMqttStatuses(statuses: Map<String, DeviceStatusEvent>) {
+        val now = System.currentTimeMillis()
+        DemoV2Data.realDevices = DemoV2Data.realDevices.map { device ->
+            val status = statuses[device.id] ?: return@map device
+            val connection = status.toConnection(now)
+            device.copy(
+                online = connection == DeviceConnection.ONLINE,
+                statusLabel = when (connection) {
+                    DeviceConnection.ONLINE -> "在线"
+                    DeviceConnection.OFFLINE -> "离线"
+                    DeviceConnection.UNKNOWN -> "状态未知（超过 2 分钟未更新）"
+                },
+            )
+        }
+    }
+
     /** 仅局域网模式：无云端登录，设备来自 pair/status；云端数据页为空态。 */
     private fun initLanOnly() {
         DemoV2Data.realMqttLabel = "局域网直连"
@@ -170,12 +196,12 @@ class MainActivity : AppCompatActivity() {
         refreshLanStatus()
     }
 
-    /** S02：LAN-only 刷新只走本地 status，不触碰云端 API。 */
+    /** S02/M3：LAN-only 刷新只走本地 status（多台逐台刷新，单台失败不影响其他），不触碰云端 API。 */
     fun refreshLanStatus() {
         if (!LanController.isEnabled(this)) return
         lifecycleScope.launch {
-            val status = withContext(Dispatchers.IO) { LanController.refreshStatus(this@MainActivity) }
-            if (status != null) applyLanStatus(status)
+            val statuses = withContext(Dispatchers.IO) { LanController.refreshAllStatuses(this@MainActivity) }
+            applyLanStatuses(statuses)
             DemoV2Data.realMqttLabel = TransportRouter.label(this@MainActivity)
             DemoV2Data.realLoading = false
             if (::content.isInitialized) switchTab(tabIndex)
@@ -192,34 +218,39 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun applyLanStatus(status: com.kidscloud.app.lan.LanStatus) {
-        val stateText = when {
-            status.state.state == "locked" -> "已锁定"
-            status.state.state == "unlocked" -> "已放行"
-            status.state.state == "answering" -> "答题中"
-            else -> status.state.state
-        }
-        DemoV2Data.realDevices = listOf(
+    /** M3：LAN-only 设备列表来自全部已配对设备（current 优先），status 缺失显示“不可达”。 */
+    private fun applyLanStatuses(statuses: Map<String, com.kidscloud.app.lan.LanStatus>) {
+        val pairings = LanController.pairings(this)
+        val activeId = LanController.activeDeviceId(this)
+        val ordered = pairings.sortedBy { if (it.deviceId == activeId) 0 else 1 }
+        DemoV2Data.realDevices = ordered.map { pairing ->
+            val status = statuses[pairing.deviceId]
+            val stateText = when {
+                !pairing.enabled -> "已停用"
+                status == null -> "不可达"
+                status.state.state == "locked" -> "已锁定"
+                status.state.state == "unlocked" -> "已放行"
+                status.state.state == "answering" -> "答题中"
+                else -> status.state.state
+            }
             DemoV2Data.RealDevice(
-                id = status.deviceId,
-                name = "家庭路由器",
-                model = "局域网直连 · " + (status.fw.ifBlank { "固件版本未知" }),
-                online = true,
+                id = pairing.deviceId,
+                name = if (ordered.size > 1) "家庭路由器 · " + pairing.deviceId.takeLast(4) else "家庭路由器",
+                model = "局域网直连" + (status?.fw?.takeIf { it.isNotBlank() }?.let { " · " + it } ?: ""),
+                online = pairing.enabled && status != null,
                 statusLabel = stateText,
-            ),
-        )
+            )
+        }
     }
 
-    /** 云端模式也可能已配对 LAN：刷新状态/标签（不覆盖云端设备列表）。 */
+    /** 云端模式也可能已配对 LAN：刷新状态/标签（不覆盖云端设备列表；云端多设备不受影响）。 */
     private fun refreshLanIfPaired() {
         if (!LanController.isEnabled(this)) return
         lifecycleScope.launch {
-            val status = withContext(Dispatchers.IO) { LanController.refreshStatus(this@MainActivity) }
-            if (status != null) {
-                if (DemoV2Data.realDevices.isEmpty()) applyLanStatus(status)
-                DemoV2Data.realMqttLabel = TransportRouter.label(this@MainActivity)
-                if (::content.isInitialized) switchTab(tabIndex)
-            }
+            val statuses = withContext(Dispatchers.IO) { LanController.refreshAllStatuses(this@MainActivity) }
+            if (DemoV2Data.realDevices.isEmpty() && statuses.isNotEmpty()) applyLanStatuses(statuses)
+            DemoV2Data.realMqttLabel = TransportRouter.label(this@MainActivity)
+            if (::content.isInitialized) switchTab(tabIndex)
         }
     }
 
@@ -279,17 +310,20 @@ class MainActivity : AppCompatActivity() {
                 val statuses = MqttManager.deviceStatuses.value
                 // S04：设备列表成功后同步 MQTT 订阅集合（status/cmd/result），绑定/解绑/刷新一致
                 MqttManager.setDevices(devices.map { it.deviceId })
+                val now = System.currentTimeMillis()
                 DemoV2Data.realDevices = devices.map { info ->
                     val status = statuses[info.deviceId]
+                    val connection = status?.toConnection(now)
                     DemoV2Data.RealDevice(
                         id = info.deviceId,
                         name = info.displayName ?: info.deviceId,
                         model = "已绑定 · " + (if (info.role == "owner") "所有者" else "成员"),
-                        online = status?.online == true,
-                        statusLabel = when {
-                            status == null -> "状态未知"
-                            status.online -> "在线"
-                            else -> "离线"
+                        online = connection == DeviceConnection.ONLINE,
+                        statusLabel = when (connection) {
+                            null -> "状态未知"
+                            DeviceConnection.ONLINE -> "在线"
+                            DeviceConnection.OFFLINE -> "离线"
+                            DeviceConnection.UNKNOWN -> "状态未知（超过 2 分钟未更新）"
                         },
                     )
                 }
@@ -383,6 +417,7 @@ class MainActivity : AppCompatActivity() {
         lastEventSyncMs = 0L
         AlertStore.clear()
         AlertPrefs.resetEventCursor(this)
+        AckQueue.clear(this)
     }
 
     /** 正式版中「查看示例」：切到本地示例数据（明确标注），不伪装成真实数据。 */
@@ -476,16 +511,39 @@ class MainActivity : AppCompatActivity() {
         if (now - lastEventSyncMs < 60_000L) return
         lastEventSyncMs = now
         lifecycleScope.launch {
-            val page = EventSyncClient(this@MainActivity).fetch(AlertPrefs.lastEventSinceIso(this@MainActivity))
+            // S14：区分 401/429/5xx/网络；401 上交会话层，其余提示并保留 cursor 以便重试。
+            val outcome = EventSyncClient(this@MainActivity).fetchOutcome(AlertPrefs.lastEventSinceIso(this@MainActivity))
+            val page = outcome.page
             if (page.events.isNotEmpty()) {
                 page.events.forEach { event -> AlertStore.add(event) }
             }
             AlertPrefs.setLastEventSinceIso(this@MainActivity, page.nextSince)
+            if (outcome.error == EventSyncRules.EventSyncError.UNAUTHORIZED) {
+                handleUnauthorized()
+                return@launch
+            }
+            if (outcome.error != null) {
+                // 429 保持 60s 节流；其他瞬时错误允许下次 onResume/重试更快再试
+                if (outcome.error != EventSyncRules.EventSyncError.RATE_LIMITED) lastEventSyncMs = 0L
+                EventSyncRules.notice(outcome.error)?.let {
+                    Toast.makeText(this@MainActivity, it, Toast.LENGTH_SHORT).show()
+                }
+            }
             if (::content.isInitialized && tabIndex == 0) switchTab(0)
         }
     }
 
-    fun transportLabel(): String = TransportRouter.label(this)
+    fun transportLabel(): String {
+        val count = LanController.enabledCount(this)
+        return if (count > 0 && LanController.anyCanAttempt(this)) {
+            "局域网直连" + if (count > 1) " · " + count + " 台" else ""
+        } else {
+            TransportRouter.label(this)
+        }
+    }
+
+    /** M3：当前可用的 LAN 设备数（首页/详情提示用）。 */
+    fun lanDeviceCount(): Int = LanController.enabledCount(this)
 
     fun openLanPairing() {
         startActivity(LanPairActivity.intent(this))
@@ -504,5 +562,7 @@ class MainActivity : AppCompatActivity() {
     companion object {
         /** S03：401/退出登录后置 true，LoginActivity 不得再依据残留 token 自动进入主界面。 */
         const val EXTRA_FORCE_LOGIN = "extra_force_login"
+        /** S16：在线状态 TTL 重算周期（与 MqttManager.STATUS_STALE_AFTER_MS=2min 配合）。 */
+        const val STATUS_TICKER_MS = 30_000L
     }
 }

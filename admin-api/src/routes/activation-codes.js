@@ -70,37 +70,13 @@ export function registerActivationCodeRoutes(app, deps) {
 
     let deviceIds = null;
     if (body.device_ids !== undefined) {
+      // 基础形状校验可在事务外（长度/去重）；设备存在性/占用在事务内加锁校验
       if (body.device_ids.length !== body.count) {
         throw new AppError(400, 'invalid_device', { message: 'device_ids_length_must_equal_count' });
       }
       deviceIds = [...new Set(body.device_ids)];
       if (deviceIds.length !== body.device_ids.length) {
         throw new AppError(400, 'invalid_device', { message: 'duplicate_device_ids' });
-      }
-      const placeholders = deviceIds.map((_, index) => `$${index + 1}`).join(', ');
-      const devices = await db.query(
-        `SELECT device_id, owner_user FROM devices WHERE device_id IN (${placeholders})`,
-        deviceIds,
-      );
-      if (devices.rows.length !== deviceIds.length) {
-        const found = new Set(devices.rows.map((row) => row.device_id));
-        const missing = deviceIds.filter((id) => !found.has(id));
-        throw new AppError(400, 'invalid_device', { message: `device_not_found:${missing.slice(0, 10).join(',')}` });
-      }
-      const bound = devices.rows.filter((row) => row.owner_user !== null);
-      if (bound.length > 0) {
-        throw new AppError(400, 'invalid_device', {
-          message: `device_already_bound:${bound.map((row) => row.device_id).slice(0, 10).join(',')}`,
-        });
-      }
-      const existing = await db.query(
-        `SELECT device_id FROM activation_codes WHERE device_id IN (${placeholders}) AND status IN ('unused','bound')`,
-        deviceIds,
-      );
-      if (existing.rows.length > 0) {
-        throw new AppError(400, 'invalid_device', {
-          message: `device_has_code:${existing.rows.map((row) => row.device_id).slice(0, 10).join(',')}`,
-        });
       }
     }
 
@@ -114,6 +90,35 @@ export function registerActivationCodeRoutes(app, deps) {
     }
 
     const result = await db.withTransaction(async (tx) => {
+      // A21：设备校验 + 已有码校验与插入同一事务；按 device_id 排序 FOR UPDATE 锁设备行，
+      // 并发批次针对同一设备会串行化，后到者看到已存在 unused/bound 码 → 400 device_has_code。
+      // 不新增部分唯一索引（避免改 schema）；所有发放路径都经过设备行锁保证一致性。
+      if (deviceIds) {
+        const lockedDevices = await tx.query(
+          `SELECT device_id, owner_user FROM devices WHERE device_id = ANY($1::text[]) ORDER BY device_id FOR UPDATE`,
+          [deviceIds],
+        );
+        if (lockedDevices.rows.length !== deviceIds.length) {
+          const found = new Set(lockedDevices.rows.map((row) => row.device_id));
+          const missing = deviceIds.filter((id) => !found.has(id));
+          throw new AppError(400, 'invalid_device', { message: `device_not_found:${missing.slice(0, 10).join(',')}` });
+        }
+        const bound = lockedDevices.rows.filter((row) => row.owner_user !== null);
+        if (bound.length > 0) {
+          throw new AppError(400, 'invalid_device', {
+            message: `device_already_bound:${bound.map((row) => row.device_id).slice(0, 10).join(',')}`,
+          });
+        }
+        const existing = await tx.query(
+          "SELECT device_id FROM activation_codes WHERE device_id = ANY($1::text[]) AND status IN ('unused','bound')",
+          [deviceIds],
+        );
+        if (existing.rows.length > 0) {
+          throw new AppError(400, 'invalid_device', {
+            message: `device_has_code:${existing.rows.map((row) => row.device_id).slice(0, 10).join(',')}`,
+          });
+        }
+      }
       const inserted = [];
       for (const item of inserts) {
         const { rows } = await tx.query(

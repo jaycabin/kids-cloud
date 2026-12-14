@@ -13,6 +13,8 @@ import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
+import com.kidscloud.app.lan.LanController
+import com.kidscloud.app.lan.LanPairActivity
 import com.kidscloud.app.lan.TransportRouter
 import com.kidscloud.app.mqtt.MqttForegroundService
 import com.kidscloud.app.mqtt.MqttManager
@@ -205,6 +207,17 @@ class DeviceDetailActivity : DemoBaseActivity() {
         card.addView(
             V2.caption(this, "固件 OTA：由云端下发 manifest（ota.update），APP 统一经 TransportRouter 透传；本地固件不支持时提示升级。"),
         )
+        if (LanController.isPaired(this)) {
+            val lanRow = V2.row(this)
+            lanRow.addView(
+                V2.caption(this, "当前通道：" + TransportRouter.label(this, device.id)),
+                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
+            )
+            lanRow.addView(V2.chip(this, "局域网设备管理", false) {
+                startActivity(LanPairActivity.intent(this))
+            })
+            card.addView(lanRow)
+        }
         content.addView(card)
         val recordCard = V2.card(this)
         recordCard.addView(V2.h2(this, "指令记录"))

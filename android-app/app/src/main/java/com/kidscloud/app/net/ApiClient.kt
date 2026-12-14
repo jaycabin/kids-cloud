@@ -248,11 +248,20 @@ class ApiClient(
         val result = callAndRead(newJsonRequest("POST", "/api/device/actions", body, authenticated = true))
         if (!result.isSuccessful) throw toHttpException(result)
         val json = parseJsonObject(result.body)
+        // S19：ok 必须显式存在且为 true；缺失/非 true 一律视为未成功（异常 200 不默认成功）。
+        if (!json.has("ok")) {
+            throw ApiException(
+                ApiErrorKind.BAD_RESPONSE,
+                userMessage = "云端动作响应缺少 ok 字段，无法确认是否受理，请重试",
+            )
+        }
+        val ok = json.optBoolean("ok", false)
+        val published = json.optBoolean("published", false)
         DeviceActionAck(
-            ok = json.optBoolean("ok", true),
+            ok = ok,
             commandId = json.optString("command_id"),
-            status = json.optString("status", "sent"),
-            published = json.optBoolean("published", false),
+            status = json.optString("status", if (ok) "accepted" else "rejected"),
+            published = published,
         )
     }
 
@@ -470,30 +479,10 @@ class ApiClient(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         /**
-         * 解析 bind-api 返回的 ISO8601（如 2026-12-19T12:00:00.000Z）。
-         * 用 GregorianCalendar(UTC) 解析，避免 API 24/25 上 java.time 需 desugar 的问题。
+         * 解析 bind-api 返回的 ISO8601（S10：带时区偏移，如 2026-12-19T12:00:00.000Z /
+         * 2026-12-19T20:00:00+08:00）；无时区或非法输入返回 0。
          */
-        internal fun parseIso8601EpochMs(iso: String?): Long {
-            if (iso.isNullOrBlank()) return 0L
-            val match = Regex("(\\d{4})-(\\d{2})-(\\d{2})[T ](\\d{2}):(\\d{2}):(\\d{2})").find(iso.trim())
-                ?: return 0L
-            return try {
-                val (year, month, day, hour, minute, second) = match.destructured
-                val calendar = GregorianCalendar(TimeZone.getTimeZone("UTC"))
-                calendar.clear()
-                calendar.set(
-                    year.toInt(),
-                    month.toInt() - 1,
-                    day.toInt(),
-                    hour.toInt(),
-                    minute.toInt(),
-                    second.toInt(),
-                )
-                calendar.timeInMillis
-            } catch (_: Exception) {
-                0L
-            }
-        }
+        internal fun parseIso8601EpochMs(iso: String?): Long = Iso8601.parseEpochMs(iso)
     }
 }
 

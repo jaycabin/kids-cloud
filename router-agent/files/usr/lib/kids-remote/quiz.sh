@@ -217,7 +217,14 @@ quiz_config() {
 	QUIZ_MAX_UNLOCK_MINUTES=$(quiz_uci_get max_unlock_minutes '240')
 	valid_uint_range "$QUIZ_MAX_UNLOCK_MINUTES" 1 1440 || QUIZ_MAX_UNLOCK_MINUTES=240
 	QUIZ_UNLOCK_MINUTES=$(quiz_uci_get quiz_unlock_minutes '15')
-	valid_uint_range "$QUIZ_UNLOCK_MINUTES" 1 "$QUIZ_MAX_UNLOCK_MINUTES" || QUIZ_UNLOCK_MINUTES=15
+	# F09：回退默认值必须 <= max_unlock_minutes；否则 portal 发出的 minutes 会被动作拒绝（永久无法解锁）
+	if ! valid_uint_range "$QUIZ_UNLOCK_MINUTES" 1 "$QUIZ_MAX_UNLOCK_MINUTES"; then
+		if [ "$QUIZ_MAX_UNLOCK_MINUTES" -lt 15 ]; then
+			QUIZ_UNLOCK_MINUTES=$QUIZ_MAX_UNLOCK_MINUTES
+		else
+			QUIZ_UNLOCK_MINUTES=15
+		fi
+	fi
 
 	QUIZ_PER_ROUND=$(quiz_uci_get quiz_questions_per_round '5')
 	valid_uint_range "$QUIZ_PER_ROUND" 1 "$QUIZ_MAX_QUESTIONS_PER_ROUND" || QUIZ_PER_ROUND=5
@@ -609,10 +616,19 @@ quiz_bank_gate() {
 	if [ "$QUIZ_BANK_MODE" = 'grade' ]; then
 		if [ -f "$QUIZ_DEFAULT_BANK_FILE" ] && [ -r "$QUIZ_DEFAULT_BANK_FILE" ]; then
 			quiz_files_equal "$QUIZ_BANK_FILE" "$QUIZ_DEFAULT_BANK_FILE"
-			[ "$?" -eq 0 ] && {
-				QUIZ_BANK_ERR='bank_not_customized'
-				return 1
-			}
+			_rc=$?
+			case "$_rc" in
+				0)
+					QUIZ_BANK_ERR='bank_not_customized'
+					return 1
+					;;
+				1) : ;;
+				*)
+					# F10：比对工具缺失/执行失败（rc=2 等）必须 fail-closed，不能当作“不同题库”放行
+					QUIZ_BANK_ERR='bank_unavailable'
+					return 1
+					;;
+			esac
 		fi
 		return 0
 	fi

@@ -542,6 +542,8 @@ export function registerT50bRoutes(app, deps) {
       values.push(value);
       sets.push(`${field} = $${values.length}`);
     }
+    // A17：PATCH 直接把状态改为 published 时同步补 published_at（已有值不覆盖），与 publish 按钮结果一致。
+    if (body.status === 'published') sets.push('published_at = COALESCE(published_at, now())');
     values.push(id);
     const { rows } = await db.query(
       `UPDATE app_versions SET ${sets.join(', ')}, updated_at = now() WHERE id = $${values.length} RETURNING *`,

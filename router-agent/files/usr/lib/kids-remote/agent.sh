@@ -198,6 +198,8 @@ process_line() { # "<topic> <payload>"
 
 	if ! lock_acquire; then
 		log_warn "action busy (another action running), id=$V_ID -> busy"
+		# F24：busy 也落 dedupe；否则 QoS1 重投在锁释放后会被当作新指令执行
+		dedupe_store "$V_ID" 1004 >/dev/null 2>&1 || true
 		result_publish "$V_ID" 1004
 		return 0
 	fi

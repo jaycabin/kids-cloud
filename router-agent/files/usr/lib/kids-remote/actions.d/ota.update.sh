@@ -4,6 +4,7 @@ SELF_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 KIDS_LIB_DIR=${KIDS_LIB_DIR:-$(dirname -- "$SELF_DIR")}
 export KIDS_LIB_DIR
 . "$KIDS_LIB_DIR/lib.sh"
+config_load
 . "$KIDS_LIB_DIR/block.sh"
 
 MID=""; VER=""

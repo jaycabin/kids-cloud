@@ -300,7 +300,8 @@ function main() {
   check('/etc/kids-remote 目录 700', modeOf(path.join(rootfs, 'etc/kids-remote')) === 0o700)
   check('/run/kids-remote 目录 755', modeOf(path.join(rootfs, 'run/kids-remote')) === 0o755)
   const sysup1 = readText(path.join(rootfs, 'etc/sysupgrade.conf'))
-  check('sysupgrade.conf 登记 2 条保留路径', sysup1.split('\n').filter(Boolean).length === 2 && sysup1.includes('/etc/kids-remote') && sysup1.includes('/etc/config/kids-remote'), sysup1)
+  const sysupPaths1 = sysup1.split('\n').filter(Boolean)
+  check('sysupgrade.conf 登记 17 条保留路径（逐项、不含 version）', sysupPaths1.length === 17 && sysupPaths1.includes('/etc/config/kids-remote') && sysupPaths1.includes('/etc/kids-remote/ota.pub') && sysupPaths1.includes('/etc/kids-remote/client-ca.crt') && sysupPaths1.includes('/etc/kids-remote/ota/') && !sysupPaths1.includes('/etc/kids-remote') && !sysupPaths1.includes('/etc/kids-remote/version'), sysup1)
   const keyPath = path.join(rootfs, 'etc/kids-remote/quiz.key')
   const key1 = readText(keyPath).trim()
   check('postinst 生成 quiz.key（64 hex，600）', /^[0-9a-f]{64}$/.test(key1) && modeOf(keyPath) === 0o600, `${key1.length}`)
@@ -312,7 +313,7 @@ function main() {
   res = runLifecycle(postinstPath)
   check('重复 postinst 退出码 0', res.status === 0, res.stderr.slice(0, 300))
   const sysup2 = readText(path.join(rootfs, 'etc/sysupgrade.conf'))
-  check('重复 postinst 不重复 sysupgrade 行', sysup2 === sysup1 && sysup2.split('\n').filter(Boolean).length === 2, sysup2)
+  check('重复 postinst 不重复 sysupgrade 行', sysup2 === sysup1 && sysup2.split('\n').filter(Boolean).length === 17, sysup2)
   check('重复 postinst 不覆盖 quiz.key', sha256(fs.readFileSync(keyPath)) === keyHash1)
   check('重复 postinst enable 幂等记录（2 次）', lifecycleCalls().filter((c) => c === 'enable').length === 2)
 
@@ -351,7 +352,7 @@ function main() {
   check('升级保留 quiz.key', sha256(fs.readFileSync(keyPath)) === keyHash1)
   check('升级覆盖非 conffile 文件（index.html 恢复包内容）', !readText(path.join(rootfs, 'usr/share/kids-remote/www/index.html')).includes('user-tampered'))
   const sysup3 = readText(path.join(rootfs, 'etc/sysupgrade.conf'))
-  check('升级后 sysupgrade 行仍为 2 条（不重复）', sysup3 === sysup1, sysup3)
+  check('升级后 sysupgrade 行仍为 17 条（不重复）', sysup3 === sysup1, sysup3)
 
   // 9) prerm：停服务 / disable
   res = runLifecycle(prermPath)

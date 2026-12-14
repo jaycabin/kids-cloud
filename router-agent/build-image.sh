@@ -29,6 +29,8 @@
 #   --sbom <file>               额外 SBOM 输入（默认自动生成最小 sbom.json）
 #   环境 DEVICE_ID              仅测试镜像可固定；默认留空，首启按 MAC 生成 ow-<mac>
 #   环境 ALLOW_FIXED_DEVICE_ID  固定 DEVICE_ID 时必须显式=1；manifest 会标记 test_only=true
+#   环境 EXAM_API_BASE          OTA/考试 API 基址（如 https://api.jaynb.com）；为空则 OTA 不检查
+#   环境 OTA_ENABLED            1 开启 ota.check/ota.update（需 --ota-pubkey）
 #
 # 依赖：bash、curl、tar、xz/zstd、python3、make、gcc、git、openssl（--sign 时）。
 # 安全：本脚本不写入任何云端密钥；签名私钥只用于本地签名且绝不复制/打印。
@@ -47,6 +49,8 @@ ROOTFS_PARTSIZE="${ROOTFS_PARTSIZE:-256}"
 PKG_EXTRA="${PKG_EXTRA:-}"
 CLEAN="${CLEAN:-0}"
 DEVICE_ID="${DEVICE_ID:-}"
+EXAM_API_BASE="${EXAM_API_BASE:-}"
+OTA_ENABLED="${OTA_ENABLED:-0}"
 ALLOW_FIXED_DEVICE_ID="${ALLOW_FIXED_DEVICE_ID:-0}"
 MQTT_HOST="${MQTT_HOST:-}"
 MQTT_PORT="${MQTT_PORT:-}"
@@ -355,6 +359,11 @@ if [[ -d "$HERE/image-files" ]]; then cp -a "$HERE/image-files/." "$STAGE/"; fi
 mkdir -p "$STAGE/etc/kids-remote"
 printf "%s\n" "$FW_VERSION" >"$STAGE/etc/kids-remote/version"
 chmod 644 "$STAGE/etc/kids-remote/version"
+# 让 ImageBuilder 镜像也登记 sysupgrade 保留路径（包 postinst 在镜像构建时不执行）。
+mkdir -p "$STAGE/etc"
+for _p in /etc/config/kids-remote /etc/kids-remote/client-ca.crt /etc/kids-remote/ota.pub /etc/kids-remote/pair_key /etc/kids-remote/pair.token /etc/kids-remote/quiz.key /etc/kids-remote/questions.json /etc/kids-remote/banks/ /etc/kids-remote/grades.map /etc/kids-remote/ota/ /etc/kids-remote/state.json /etc/kids-remote/whitelist.txt /etc/kids-remote/walled-garden.list /etc/kids-remote/block-ips.list /etc/kids-remote/dnsmasq-block.conf /etc/kids-remote/blocks/ /etc/kids-remote/exam/; do
+  grep -qxF "$_p" "$STAGE/etc/sysupgrade.conf" 2>/dev/null || echo "$_p" >> "$STAGE/etc/sysupgrade.conf"
+done
 mkdir -p "$STAGE/etc/kids-remote"
 
 BANKS_DIR="$HERE/quiz-bank/banks"
@@ -392,6 +401,8 @@ case "$PAIR_KEY" in
   *) [[ ${#PAIR_KEY} -ge 16 ]] || die "PAIR_KEY 至少 16 hex"; set_opt pair_key "$PAIR_KEY" ;;
 esac
 set_opt pair_allow_wifi_key '0'
+[[ -n "$EXAM_API_BASE" ]] && set_opt exam_api_base "$EXAM_API_BASE"
+set_opt ota_enabled "$OTA_ENABLED"
 if [[ -n "$ROOT_PASSWORD" ]]; then
   need_cmd openssl
   HASH="$(openssl passwd -6 "$ROOT_PASSWORD")"
@@ -413,6 +424,16 @@ find "$STAGE" -type f \( -name '*.sh' -o -path '*/etc/init.d/*' -o -path '*/cgi-
 OVERLAY_SHA="$(tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner -cf - -C "$STAGE" . 2>/dev/null | sha256sum | cut -d' ' -f1)"
 
 # ---- 构建 ----
+# OTA 公钥必须在 ImageBuilder 打包前进入 STAGE；否则 manifest 有 pubkey、镜像里没有。
+if [[ -n "${CLI_OTA_PUBKEY:-}" ]]; then
+  mkdir -p "$STAGE/etc/kids-remote"
+  cp -f "$CLI_OTA_PUBKEY" "$STAGE/etc/kids-remote/ota.pub"
+  chmod 644 "$STAGE/etc/kids-remote/ota.pub"
+  OTA_PUBKEY_SHA256="$(sha256sum "$STAGE/etc/kids-remote/ota.pub" | cut -d' ' -f1)"
+  export OTA_PUBKEY_SHA256
+  log "OTA 公钥已写入镜像：/etc/kids-remote/ota.pub (sha256=${OTA_PUBKEY_SHA256:0:16}…)"
+fi
+
 build_once() {
   log "make image target=${TARGET} profile=${PROFILE} version=${VERSION} reproducible=${REPRODUCIBLE} sde=${SOURCE_DATE_EPOCH}"
   SOURCE_DATE_EPOCH="$SOURCE_DATE_EPOCH" TZ=UTC LC_ALL=C make -C "$IB_DIR" image \
@@ -531,13 +552,6 @@ with open(out, "w") as fh:
     json.dump(doc, fh, indent=2, sort_keys=True)
     fh.write("\n")
 PY
-if [[ -n "${CLI_OTA_PUBKEY:-}" ]]; then
-  cp -f "$CLI_OTA_PUBKEY" "$STAGE/etc/kids-remote/ota.pub"
-  chmod 644 "$STAGE/etc/kids-remote/ota.pub"
-  OTA_PUBKEY_SHA256="$(sha256sum "$STAGE/etc/kids-remote/ota.pub" | cut -d' ' -f1)"
-  log "OTA 公钥已写入镜像：/etc/kids-remote/ota.pub (sha256=${OTA_PUBKEY_SHA256:0:16}…)"
-fi
-export OTA_PUBKEY_SHA256
 
 SBOM_SHA="$(sha256sum "$SBOM_FILE" | cut -d' ' -f1)"
 

@@ -522,11 +522,18 @@ exam_handle_paper() {
 	_adir=$(exam_attempt_create "$_ptok" "$_pid") || exam_error 503 'internal_error'
 	[ -r "$KIDS_LIB_DIR/event.sh" ] && event_emit exam.start low "{\"paper_id\":\"$(json_escape "$_pid")\",\"ip\":\"$(json_escape "$QUIZ_IP")\"}" "exam.start.$_pid" >/dev/null 2>&1 || true
 	exam_attempt_load "$_adir" || exam_error 503 'internal_error'
-	_qjson=$(jsonfilter -i "$EXAM_PAPER_CACHE" -e '@.questions' 2>/dev/null)
+	# F12/F13：题目与题数取本次 attempt 绑定的试卷快照（并发拉卷/轮换时不串卷）；
+	# 题数以真实试卷为准（合法云卷 1..20 题均可交卷，不再硬比 exam_question_count）。
+	_qsrc="$_adir/paper.json"
+	[ -s "$_qsrc" ] || _qsrc="$EXAM_PAPER_CACHE"
+	_qjson=$(jsonfilter -i "$_qsrc" -e '@.questions' 2>/dev/null)
 	[ -n "$_qjson" ] || exam_error 503 'paper_invalid'
+	_qn=$(jsonfilter -i "$_qsrc" -e '@.questions[*].id' 2>/dev/null | wc -l | tr -d ' ')
+	is_uint "$_qn" || _qn=0
+	[ "$_qn" -ge 1 ] && [ "$_qn" -le 20 ] || exam_error 503 'paper_invalid'
 	exam_reply 200 "$(printf '{"ok":true,"mode":"paper","paper_id":"%s","paper_token":"%s","started_at":%s,"expires_at":%s,"duration_sec":%s,"question_count":%s,"total_score":%s,"pass_score":%s,"unlock_minutes":%s,"questions":%s}' \
 		"$(json_escape "$_pid")" "$(json_escape "$_ptok")" "$_started" "$_expires" "$EXAM_DURATION_SEC" \
-		"$EXAM_QUESTION_COUNT" "$EXAM_TOTAL_SCORE" "$EXAM_PASS_SCORE" "$EXAM_UNLOCK_MINUTES" "$_qjson")"
+		"$_qn" "$EXAM_TOTAL_SCORE" "$EXAM_PASS_SCORE" "$EXAM_UNLOCK_MINUTES" "$_qjson")"
 }
 
 exam_handle_submit() {
@@ -579,9 +586,20 @@ exam_handle_submit() {
 		rm -f "$_body" 2>/dev/null
 		exam_error 429 'daily_limit'
 	fi
+	# F12：判分前确认 attempt 快照仍是合法试卷；F13：以真实题数（1..20）校验答案数量
+	exam_validate_paper "$_paperf" || {
+		rm -f "$_body" 2>/dev/null
+		exam_error 503 'paper_invalid'
+	}
+	_qcount=$(jsonfilter -i "$_paperf" -e '@.questions[*].id' 2>/dev/null | wc -l | tr -d ' ')
+	is_uint "$_qcount" || _qcount=0
+	[ "$_qcount" -ge 1 ] && [ "$_qcount" -le 20 ] || {
+		rm -f "$_body" 2>/dev/null
+		exam_error 503 'paper_invalid'
+	}
 	# answers 数组（必填；浏览器逐题提交，客户端 score/pass 字段被忽略）
 	_ans_n=$(jsonfilter -i "$_body" -e '@.answers[*]' 2>/dev/null | wc -l | tr -d ' ')
-	[ "$_ans_n" -eq "$EXAM_QUESTION_COUNT" ] || {
+	[ "$_ans_n" -eq "$_qcount" ] || {
 		rm -f "$_body" 2>/dev/null
 		exam_error 400 'invalid_request'
 	}

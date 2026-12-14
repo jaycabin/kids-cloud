@@ -1,6 +1,7 @@
 /**
  * routes/service.js — 服务/续费（docs/14 §5.4 service/expiring）。
- * GET /api/admin/service/expiring?days=30（1..365）→ 到期/已过期家庭列表（含 days_left）。
+ * GET /api/admin/service/expiring?days=30（1..365）→ 到期/已过期家庭列表（含 days_left/expired/effective status）。
+ * A20：已过期 days_left 为负数（不足 24h 记 -1，不再显示“今天到期/剩 0 天”）；status 按到期时间推导（active/grace(7d)/expired）。
  */
 
 import { z } from 'zod';
@@ -40,9 +41,15 @@ export function registerServiceRoutes(app, deps) {
               ) AS parent_nick,
               fs.service_start_at,
               fs.service_expires_at,
-              fs.status,
+              fs.status AS stored_status,
+              CASE WHEN fs.service_expires_at > now() THEN 'active'
+                   WHEN fs.service_expires_at > now() - interval '7 days' THEN 'grace'
+                   ELSE 'expired' END AS status,
               fs.renewal_count,
-              GREATEST(0, CEIL(EXTRACT(EPOCH FROM (fs.service_expires_at - now())) / 86400))::int AS days_left,
+              CASE WHEN fs.service_expires_at <= now()
+                   THEN (-GREATEST(1, CEIL(EXTRACT(EPOCH FROM (now() - fs.service_expires_at)) / 86400)))::int
+                   ELSE CEIL(EXTRACT(EPOCH FROM (fs.service_expires_at - now())) / 86400)::int
+              END AS days_left,
               (fs.service_expires_at <= now()) AS expired
          FROM families_service fs
          ${whereSql}

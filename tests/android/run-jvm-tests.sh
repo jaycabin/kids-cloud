@@ -193,6 +193,7 @@ MAIN_SOURCES=(
     "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/EventSyncRules.kt"
     "$APP_DIR/app/src/main/java/com/kidscloud/app/lan/LanModels.kt"
     "$APP_DIR/app/src/main/java/com/kidscloud/app/lan/RawLanHttpTransport.kt"
+    "$APP_DIR/app/src/main/java/com/kidscloud/app/net/Iso8601.kt"
 )
 TEST_SOURCES=(
     "$APP_DIR/app/src/test/java/com/kidscloud/app/util/ValidatorsTest.kt"
@@ -207,6 +208,7 @@ TEST_SOURCES=(
     "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/EventSyncRulesTest.kt"
     "$APP_DIR/app/src/test/java/com/kidscloud/app/lan/LanModelsTest.kt"
     "$APP_DIR/app/src/test/java/com/kidscloud/app/lan/RawLanTransportTest.kt"
+    "$APP_DIR/app/src/test/java/com/kidscloud/app/net/Iso8601Test.kt"
 )
 STUB_SOURCE="$SCRIPT_DIR/jvm-stubs/org/json/JSONObject.kt"
 RUNNER_SOURCE="$SCRIPT_DIR/jvm-runner/JvmTestRunner.kt"
@@ -249,7 +251,8 @@ set +e
     com.kidscloud.app.v2.CloudActionCatalogTest \
     com.kidscloud.app.v2.EventSyncRulesTest \
     com.kidscloud.app.lan.LanModelsTest \
-    com.kidscloud.app.lan.RawLanTransportTest
+    com.kidscloud.app.lan.RawLanTransportTest \
+    com.kidscloud.app.net.Iso8601Test
 TEST_RC=$?
 set -e
 if [ "$TEST_RC" -ne 0 ]; then

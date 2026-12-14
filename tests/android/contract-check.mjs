@@ -1425,9 +1425,9 @@ try {
   const eventSync = v2Read('EventSyncClient.kt');
   must('EventSyncClient 按 has_more 循环拉取并合并', eventSync, /shouldRequestNext\(page\.hasMore[\s\S]{0,600}mergePages/);
   const alertCenter = v2Read('AlertCenterActivity.kt');
-  must('告警中心已读调用云端 ack（V2RealRepository.ackEvent）', alertCenter, /fun ackRemote\([\s\S]{0,500}V2RealRepository\.ackEvent/);
-  must('ack 失败降级本地已读（LOCAL_FALLBACK 提示）', alertCenter, /LOCAL_FALLBACK[\s\S]{0,300}本地已读|云端已读同步失败，已按本地已读处理/);
-  must('全部已读批量 ack（失败停止）', alertCenter, /ackRemoteBatch\([\s\S]{0,1200}return@launch/);
+  must('告警中心已读调用云端 ack（V2RealRepository.ackEvent）', alertCenter, /fun flushAckQueue\([\s\S]{0,1400}V2RealRepository\.ackEvent/);
+  must('ack 失败保留待重试并提示（本地已读降级）', alertCenter, /云端已读同步失败[\s\S]{0,80}本地已读/);
+  must('全部已读先入持久化队列再批量 ack（S20）', alertCenter, /AckQueue\.enqueue\(this, unreadIds\)[\s\S]{0,400}flushAckQueue\(\)/);
   const alertStore = v2Read('AlertStore.kt');
   must('云端 acked 可把本地未读升级为已读（不反向回退）', alertStore, /EventSyncRules\.effectiveRead\(existing\.read, event\.read\)/);
   const statsPage = v2Read('StatsPage.kt');
@@ -1472,7 +1472,8 @@ must('LAN API：status/cmd op', lanClient, /endpoint\(baseHost, "status"\)[\s\S]
 
   const lanModels = lanRead('LanModels.kt');
   must('私网 IPv4 校验（10/172.16-31/192.168/链路本地/loopback）', lanModels, /a == 10[\s\S]{0,600}172 && b in 16\.\.31[\s\S]{0,300}192 && b == 168/);
-  must('私网 IPv6 校验（fc00::/7、fe80::/10、::1）', lanModels, /h\.startsWith\("fe80:"\)[\s\S]{0,300}startsWith\("fc"\)/);
+  must('私网 IPv6 校验（S08：严格 IPv6 字面量 + InetAddress/字节判断，不用域名前缀）', lanModels, /fun isPrivateIpv6\(host: String\): Boolean \{[\s\S]{0,1400}IPV6_LITERAL[\s\S]{0,1200}fc00::\/7/);
+  mustNot('S08 不再用 startsWith("fc"/"fd") 判断私网', lanModels, /startsWith\("fc"\)|startsWith\("fd"\)|startsWith\("fe80:"\)/);
   must('LAN 允许条件=配对+开启+Wi-Fi+私网', lanModels, /fun isAllowedTarget\([\s\S]{0,400}paired && userEnabled && wifiConnected && isPrivateHost/);
   must('回退策略仅传输错误回退（业务错误不回退）', lanModels, /fun shouldFallback\([\s\S]{0,800}NETWORK[\s\S]{0,1200}UNAUTHORIZED/);
   must('LAN 命令 id 与云端同 id（8–64 hex）', lanModels, /object LanCommandIds[\s\S]{0,500}Regex\("\^\[a-f0-9\]\{8,64\}\$"\)/);
@@ -1492,7 +1493,7 @@ must('Keystore MasterKey AES256_GCM', tokenStore, /KeyScheme\.AES256_GCM/);
   mustNot('token 存储不保存 pair_key/不写日志', tokenStore, /putString\([^)]*pair[_-]?key|Logx\./i);
 
   const controller = lanRead('LanController.kt');
-  must('401 清 token 并引导重配（onTokenInvalid）', controller, /fun onTokenInvalid\([\s\S]{0,200}forget\(context\)/);
+  must('401 只清目标设备配对（S09：onTokenInvalid(context, deviceId)）', controller, /fun onTokenInvalid\(context: Context, deviceId: String\)[\s\S]{0,200}forget\(context, deviceId\)/);
   mustNot('配对/令牌不打印日志', controller, /Logx\.[a-z]+\([^)]*(token|pair_key)/i);
 
   const router = lanRead('TransportRouter.kt');
@@ -1593,6 +1594,161 @@ try {
   must('S06 登录后启动服务会重读凭据（start 从 TokenStore 读取）', read('app/src/main/java/com/kidscloud/app/mqtt/MqttManager.kt'), /fun start\(\)[\s\S]{0,800}store\.userId\(\)[\s\S]{0,300}store\.mqttPassword\(\)/);
 } catch (e) {
   bad('U. 审计 P0 修复（S01–S06）检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// V. 批次2：M3 多 LAN 配对 + 审计 S07–S11
+// ---------------------------------------------------------------------------
+try {
+  const v2Dir = A('app/src/main/java/com/kidscloud/app/v2');
+  const lanDir = A('app/src/main/java/com/kidscloud/app/lan');
+  const v2Read = (rel) => {
+    const file = path.join(v2Dir, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const lanRead = (rel) => {
+    const file = path.join(lanDir, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const lanModels = lanRead('LanModels.kt');
+  const store = lanRead('LanTokenStore.kt');
+  const controller = lanRead('LanController.kt');
+  const router = lanRead('TransportRouter.kt');
+  const pairActivity = lanRead('LanPairActivity.kt');
+  const mainActivity = v2Read('MainActivity.kt');
+
+  // M3 多 LAN 存储
+  must('M3 LanPairing/Book 支持多配对 + active', lanModels, /data class LanPairing\([\s\S]{0,300}data class LanPairingBook\([\s\S]{0,1200}fun upsert\(/);
+  must('M3 存储按 deviceId JSON 数组 + active 设备键', store, /KEY_PAIRINGS = "lan_pairings"[\s\S]{0,300}KEY_ACTIVE_DEVICE = "lan_active_device"/);
+  must('M3 兼容旧单配对键迁移', store, /KEY_TOKEN = "lan_token"[\s\S]{0,300}KEY_DEVICE_ID = "lan_device_id"[\s\S]{0,300}KEY_BASE_HOST = "lan_base_host"/);
+  must('M3 迁移读旧 token 并 upsert 后移除旧键（token 不清）', store, /val legacy = LanPairing\([\s\S]{0,600}book\.upsert\(legacy[\s\S]{0,500}persist\(prefs, book\)[\s\S]{0,300}remove\(KEY_TOKEN\)/);
+  must('M3 支持 loadAll/loadActive/saveBook/setActive/setEnabled/remove', store, /fun loadAll\([\s\S]{0,1400}fun remove\(context: Context, deviceId: String\)/);
+  must('M3 移除当前设备自动回退其他设备', lanModels, /fun remove\(deviceId: String\)[\s\S]{0,400}remaining\.firstOrNull\(\)\?\.deviceId/);
+
+  // M3 控制器多设备
+  must('M3 LanController 暴露多配对列表/当前设备/精确设备配对', controller, /fun pairings\(context: Context\)[\s\S]{0,600}fun activeDeviceId\(context: Context\)[\s\S]{0,700}fun currentPairing\(context: Context, deviceId: String\)/);
+  must('M3 pair 追加/更新并保留其他设备配对', controller, /book = book\.upsert\(saved, makeActive = true\)[\s\S]{0,300}LanTokenStore\.saveBook\(context, updated\)/);
+  must('M3 多台状态刷新（逐台失败不影响其他）', controller, /fun refreshAllStatuses\([\s\S]{0,900}targets\.forEach/);
+  must('M3 设当前/启停/解除按 deviceId', controller, /fun setActive\(context: Context, deviceId: String\)[\s\S]{0,900}fun forget\(context: Context, deviceId: String\? = null\)/);
+
+  // M3 UI：配对页列表/切换/测试/启停/解除；首页/设备页入口
+  must('M3 配对页多设备列表 + 设为当前/测试/启停/解除', pairActivity, /pairingBlock\([\s\S]{0,1900}设为当前[\s\S]{0,1600}测试[\s\S]{0,600}停用[\s\S]{0,600}解除/);
+  must('M3 首页「局域网 N 台」多设备管理入口', v2Read('HomePage.kt'), /局域网 " \+ lanCount \+ " 台[\s\S]{0,300}openLanPairing\(\)/);
+  must('M3 设备详情显示每设备通道 + 局域网设备管理', v2Read('DeviceDetailActivity.kt'), /TransportRouter\.label\(this, device\.id\)[\s\S]{0,600}LanPairActivity\.intent\(this\)/);
+  must('M3 我的页显示已配对 N 台', v2Read('ProfilePage.kt'), /已配对 " \+ lanAll\.size \+ " 台/);
+  must('M3 LAN-only 设备列表来自全部已配对设备（current 优先）', mainActivity, /private fun applyLanStatuses\([\s\S]{0,600}LanController\.pairings\(this\)[\s\S]{0,600}activeId/);
+  must('M3 云端设备刷新路径保持独立（不受 LAN 多配对影响）', mainActivity, /V2RealRepository\.loadDevices\(\)[\s\S]{0,300}MqttManager\.setDevices\(devices\.map/);
+
+  // S07：目标设备精确校验
+  must('S07 canAttempt 必须按目标 deviceId 精确命中配对（无 status 也不放行其他设备）', controller, /fun canAttempt\(context: Context, deviceId: String\): Boolean \{[\s\S]{0,500}book\.byDevice\(deviceId\)/);
+  must('S07 execute 按目标 deviceId 取配对', controller, /fun execute\([\s\S]{0,700}book\.byDevice\(deviceId\)/);
+  must('S07 TransportRouter 传入目标 deviceId', router, /LanController\.execute\(context, deviceId, action, lanParams, commandId\)/);
+  must('S07 回执 device_id 与目标不一致时拒绝', controller, /if \(ack\.deviceId != deviceId\)[\s\S]{0,200}BAD_RESPONSE/);
+  must('S07 匹配逻辑有 JVM 单测（按设备取/未配对 null）', read('app/src/test/java/com/kidscloud/app/lan/LanModelsTest.kt'), /pairingBookUpsertsAndSelectsByDevice[\s\S]{0,1200}byDevice\("KIDS-CCC"\)/);
+
+  // S08：IPv6 私网严格字面量
+  must('S08 严格 IPv6 字面量正则，不接受域名', lanModels, /IPV6_LITERAL = Regex\("\^\[0-9a-fA-F:\]\{2,\}\$"\)/);
+  must('S08 InetAddress 仅用于字面量并判定回环/链路本地/ULA', lanModels, /InetAddress\.getByName\(literal\)[\s\S]{0,900}\(b0 and 0xFE\) == 0xFC/);
+  must('S08 有 fc/fd/fe80 域名误判回归单测', read('app/src/test/java/com/kidscloud/app/lan/LanModelsTest.kt'), /s08DomainLookalikesAreNotPrivate[\s\S]{0,800}isPrivateHost\("fc\.example\.com"\)/);
+
+  // S09：401 清目标配对后回退云端
+  must('S09 401 纳入回退策略', lanModels, /LanErrorKind\.UNAUTHORIZED, \/\/ S09[\s\S]{0,300}-> true/);
+  must('S09 401 清目标设备配对后调用云端回退', router, /e\.kind == LanErrorKind\.UNAUTHORIZED[\s\S]{0,500}LanController\.onTokenInvalid\(context, deviceId\)[\s\S]{0,400}executeCloud\(/);
+  must('S09 已登录回退成功提示/未登录提示重配', router, /已清除该设备配对并回退云端[\s\S]{0,800}请重新配对；且未登录云端/);
+  mustNot('S09 401 不再直接失败不回退（旧分支已移除）', router, /if \(e\.kind == LanErrorKind\.UNAUTHORIZED\) \{\s*LanController\.onTokenInvalid\(context\)\s*\}/);
+
+  // S10：ISO8601 时区
+  const iso = fs.existsSync(path.join(A('app/src/main/java/com/kidscloud/app/net'), 'Iso8601.kt'))
+    ? fs.readFileSync(path.join(A('app/src/main/java/com/kidscloud/app/net'), 'Iso8601.kt'), 'utf8') : '';
+  must('S10 ISO8601 解析要求显式时区 Z 或 ±HH:MM', iso, /Z\|z\|\[\+\-\]/);
+  must('S10 按偏移换算 UTC（减去 offset）', iso, /calendar\.timeInMillis \+ millis - offsetMinutes \* 60_000L/);
+  must('S10 无时区/非法输入 fail-closed 返回 0', iso, /matchEntire\(iso\.trim\(\)\) \?: return 0L/);
+  must('S10 ApiClient 委托 Iso8601', read('app/src/main/java/com/kidscloud/app/net/ApiClient.kt'), /parseIso8601EpochMs\(iso: String\?\): Long = Iso8601\.parseEpochMs\(iso\)/);
+  must('S10 JVM 时区回归单测（+08/-05:30/无时区）', read('app/src/test/java/com/kidscloud/app/net/Iso8601Test.kt'), /parsesPositiveOffsetAsUtc[\s\S]{0,600}parsesNegativeOffsetAsUtc[\s\S]{0,600}missingOrInvalidTimezoneFailsClosed/);
+  must('S10 runner 纳入 Iso8601 与单测', read('../tests/android/run-jvm-tests.sh'), /net\/Iso8601\.kt[\s\S]{0,3000}net\/Iso8601Test\.kt/);
+
+  // S11：登录保存设置比较 API/MQTT host/port
+  must('S11 登录保存设置比较 API + MQTT host + MQTT port', v2Read('LoginActivity.kt'), /apiText != ServerSettings\.apiBaseUrl\(this\) \|\|[\s\S]{0,200}mqttHostText != ServerSettings\.mqttHost\(this\)[\s\S]{0,200}mqttPortText != ServerSettings\.mqttPort\(this\)\.toString\(\)/);
+  must('S11 任一变化或已自定义即保存三字段', v2Read('LoginActivity.kt'), /if \(ServerSettings\.isCustomized\(this\) \|\| settingsChanged\)[\s\S]{0,200}saveSettings\(\)/);
+} catch (e) {
+  bad('V. 批次2（M3 + S07–S11）检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// W. 批次3：审计 S12/S13/S14/S15/S16/S17/S19/S20
+// ---------------------------------------------------------------------------
+try {
+  const v2Dir = A('app/src/main/java/com/kidscloud/app/v2');
+  const v2Read = (rel) => {
+    const file = path.join(v2Dir, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const resultMatcher = read('app/src/main/java/com/kidscloud/app/mqtt/ResultMatcher.kt');
+  const mqtt = read('app/src/main/java/com/kidscloud/app/mqtt/MqttManager.kt');
+  const eventSync = v2Read('EventSyncClient.kt');
+  const alertCenter = v2Read('AlertCenterActivity.kt');
+  const mainActivity = v2Read('MainActivity.kt');
+  const alertParser = v2Read('AlertParser.kt');
+  const apiClient = read('app/src/main/java/com/kidscloud/app/net/ApiClient.kt');
+  const router = read('app/src/main/java/com/kidscloud/app/lan/TransportRouter.kt');
+
+  // S12：finally 只移除当前 deferred
+  must('S12 awaitResult finally 仅移除当前 deferred（不误删同 id 新登记）', resultMatcher, /if \(pending\[commandId\]\?\.deferred === deferred\) pending\.remove\(commandId\)/);
+  must('S12 重试旧等待 finally 回归单测', read('app/src/test/java/com/kidscloud/app/mqtt/ResultMatcherTest.kt'), /S12 重试时旧等待的 finally 不删除新 deferred[\s\S]{0,600}pendingCount\(\)/);
+
+  // S13：cancel/cancelAll/expire 返回 null，不抛取消；外部取消仍抛出
+  must('S13 deferred 被取消时 awaitResult 返回 null（外部取消仍抛出）', resultMatcher, /catch \(e: CancellationException\)[\s\S]{0,300}if \(deferred\.isCancelled\) null else throw e/);
+  must('S13 cancelAll/expireOverdue 语义注释与实现保留清理', resultMatcher, /fun cancelAll\(\)[\s\S]{0,400}pending\.clear\(\)[\s\S]{0,800}fun expireOverdue\(\)/);
+  must('S13 cancel/cancelAll/expire 回归单测', read('app/src/test/java/com/kidscloud/app/mqtt/ResultMatcherTest.kt'), /S13 cancel 返回 null 而非抛取消[\s\S]{0,500}S13 cancelAll 与 expireOverdue 返回 null/);
+
+  // S14：EventSyncClient 分类异常、401 上交
+  must('S14 EventSyncClient 用 fetchOutcome 分类 ApiException（非 runCatching 吞掉）', eventSync, /fun fetchOutcome\([\s\S]{0,1600}catch \(e: ApiException\)[\s\S]{0,400}EventSyncRules\.errorFor\(e\.kind\.name\)/);
+  mustNot('S14 不再用 runCatching 吞事件同步异常', eventSync, /runCatching\s*\{/);
+  must('S14 结果保留已成功页 + 错误（部分失败不丢 cursor）', eventSync, /private fun failure\([\s\S]{0,500}mergePages\(pages\)[\s\S]{0,300}EventSyncOutcome\(page, error, message\)/);
+  must('S14 MainActivity 401 上交会话层 handleUnauthorized', mainActivity, /fetchOutcome\([\s\S]{0,1200}EventSyncError\.UNAUTHORIZED[\s\S]{0,300}handleUnauthorized\(\)/);
+  must('S14 MainActivity 非 401 错误提示（notice）', mainActivity, /EventSyncRules\.notice\(outcome\.error\)/);
+  must('S14 AlertCenter 也不吞 401/429/5xx（fetchOutcome + 会话过期处理）', alertCenter, /fetchOutcome\([\s\S]{0,900}EventSyncError\.UNAUTHORIZED[\s\S]{0,300}handleSessionExpired\(\)/);
+  must('S14 错误分类/提示 JVM 单测', read('app/src/test/java/com/kidscloud/app/v2/EventSyncRulesTest.kt'), /s14ErrorClassificationAndNotice[\s\S]{0,1200}errorFor\("UNAUTHORIZED"\)/);
+
+  // S15：fallback event_id 精确秒 + data 指纹
+  must('S15 AlertParser 兜底 id 改用 fallbackEventId + data 指纹', alertParser, /AlertRules\.fallbackEventId\(deviceId, type, ts, dataFingerprint\(data\)\)/);
+  mustNot('S15 不再用 ts/600 10 分钟桶兜底', alertParser, /ts \/ 600/);
+  must('S15 data 指纹按键排序规范化', alertParser, /fun dataFingerprint\(data: JSONObject\?\)[\s\S]{0,500}sorted\(\)[\s\S]{0,400}hashCode\(\)/);
+  must('S15 兜底 id 纯逻辑单测（同桶不同秒/不同 data 不碰撞）', read('app/src/test/java/com/kidscloud/app/v2/AlertRulesTest.kt'), /s15FallbackEventIdUsesExactSecondAndDataFingerprint[\s\S]{0,900}setOf\(a, b, c\)\.size/);
+
+  // S16：online 三态 TTL + ticker
+  must('S16 v2 使用 toConnection(now) 统一三态', mainActivity, /val connection = status\.toConnection\(now\)[\s\S]{0,600}DeviceConnection\.UNKNOWN/);
+  must('S16 收到 status 与 ticker 共用 applyMqttStatuses', mainActivity, /private fun applyMqttStatuses\(statuses: Map<String, DeviceStatusEvent>\)[\s\S]{0,500}toConnection\(now\)/);
+  must('S16 30s ticker 重算在线状态（2 分钟无更新降级）', mainActivity, /while \(isActive\) \{[\s\S]{0,300}delay\(STATUS_TICKER_MS\)[\s\S]{0,400}applyMqttStatuses\(MqttManager\.deviceStatuses\.value\)/);
+  must('S16 设备列表映射也走 toConnection', mainActivity, /val connection = status\?\.toConnection\(now\)/);
+  must('S16 在线状态 TODO 注释/常量存在', mainActivity, /const val STATUS_TICKER_MS = 30_000L/);
+
+  // S17：重连关闭旧 client
+  must('S17 ConnectAttempt 携带被替换的旧 client', mqtt, /private data class ConnectAttempt\([\s\S]{0,400}val previous: MqttAsyncClient\? = null/);
+  must('S17 prepareConnectAttempt 保存 previous', mqtt, /val previous = client[\s\S]{0,500}client = mqttClient[\s\S]{0,200}ConnectAttempt\(gen, mqttClient, options, previous\)/);
+  must('S17 建连前关闭旧 client', mqtt, /attempt\.previous\?\.let \{ closeClientQuietly\(it\) \}/);
+
+  // S19：ack 显式 ok + published
+  must('S19 DeviceActionAck.ok 要求响应显式包含 ok 字段', apiClient, /if \(!json\.has\("ok"\)\)[\s\S]{0,500}BAD_RESPONSE/);
+  mustNot('S19 ok 不再默认 true', apiClient, /optBoolean\("ok", true\)/);
+  must('S19 TransportRouter 成功需 ok 且 published', router, /val succeeded = ack\.ok && ack\.published/);
+  must('S19 未发布明确提示尚未发布/稍后重试', router, /云端已受理但尚未发布/);
+
+  // S20：持久化 ack 队列 + 继续/汇总
+  check('S20 AckQueue.kt 持久化队列存在', fs.existsSync(path.join(v2Dir, 'AckQueue.kt')));
+  const ackQueue = v2Read('AckQueue.kt');
+  must('S20 AckQueue 使用 merge 去重并持久化（SharedPreferences）', ackQueue, /AckQueueRules\.merge\(all\(ctx\), eventIds\)[\s\S]{0,500}putString\(KEY_PENDING/);
+  must('S20 批量 ack 逐条继续（失败计数后继续循环，不 return）', alertCenter, /for \(eventId in batch\)[\s\S]{0,900}failed\+\+[\s\S]{0,300}catch \(_: Exception\) \{[\s\S]{0,120}failed\+\+/);
+  must('S20 批量上限 50 分批（不再 take(30)）', alertCenter, /AckQueueRules\.takeBatch\(pending, limit = 50\)/);
+  mustNot('S20 不再 take(30) 截断', alertCenter, /take\(30\)/);
+  must('S20 401 暂停并保留队列、回登录', alertCenter, /unauthorized = true[\s\S]{0,800}handleSessionExpired\(\)/);
+  must('S20 队列重试（onCreate/onResume 调 flushAckQueue）', alertCenter, /override fun onResume\(\)[\s\S]{0,350}flushAckQueue\(\)/);
+  must('S20 队列合并/分批 JVM 单测', read('app/src/test/java/com/kidscloud/app/v2/EventSyncRulesTest.kt'), /s20AckQueueMergeDedupAndBatch[\s\S]{0,900}MAX_QUEUE/);
+  must('S20 登出清空 ack 队列', mainActivity, /clearAccountScopedCaches\(\)[\s\S]{0,1600}AckQueue\.clear\(this\)/);
+} catch (e) {
+  bad('W. 批次3（S12/S13/S14/S15/S16/S17/S19/S20）检查', String(e.message || e));
 }
 
 // ---------------------------------------------------------------------------

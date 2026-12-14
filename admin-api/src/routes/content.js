@@ -13,7 +13,7 @@ import { actor, parseBody, parsePagination, parseQuery } from './helpers.js';
 const CONTENT_TYPES = ['quiz', 'app_catalog', 'template'];
 const STATUS_SCHEMA = z.enum(['draft', 'published', 'archived']);
 const VERSION_SCHEMA = z.string().regex(/^[0-9A-Za-z._-]{1,32}$/, 'version must be 1-32 chars [0-9A-Za-z._-]');
-const MAX_PAYLOAD_CHARS = 65536;
+const MAX_PAYLOAD_BYTES = 65536; // A23：UTF-8 字节（与 payload_size=octet_length 同口径）
 
 const listQuerySchema = z.object({
   type: z.enum(CONTENT_TYPES).optional(),
@@ -36,15 +36,22 @@ const patchSchema = z
   })
   .refine((value) => Object.keys(value).length > 0, { message: 'at least one field required' });
 
-function assertPayloadSize(payload) {
-  let payloadSize = 0;
+/**
+ * A23：payload 上限按 UTF-8 字节，且与列表/详情 payload_size（octet_length(payload::text)）同一口径：
+ * 用 PostgreSQL 对 jsonb 的规范化文本长度校验（jsonb 会在键后加空格，不能用 JSON.stringify 字符数近似）。
+ */
+async function assertPayloadSize(db, payload) {
+  let serialized;
   try {
-    payloadSize = JSON.stringify(payload)?.length ?? 0;
+    serialized = JSON.stringify(payload);
   } catch {
     throw new AppError(400, 'invalid_payload', { message: 'payload must be JSON serializable' });
   }
-  if (payloadSize > MAX_PAYLOAD_CHARS) {
-    throw new AppError(400, 'payload_too_large', { message: `payload must be <= ${MAX_PAYLOAD_CHARS} chars` });
+  if (serialized === undefined) throw new AppError(400, 'invalid_payload', { message: 'payload must be JSON serializable' });
+  const { rows } = await db.query('SELECT octet_length($1::jsonb::text)::int AS size', [serialized]);
+  const payloadSize = Number(rows[0].size ?? 0);
+  if (payloadSize > MAX_PAYLOAD_BYTES) {
+    throw new AppError(400, 'payload_too_large', { message: `payload must be <= ${MAX_PAYLOAD_BYTES} bytes (UTF-8)` });
   }
   return payloadSize;
 }
@@ -115,7 +122,7 @@ export function registerContentRoutes(app, deps) {
     if (!can(request.admin.role, 'content:write')) throw new AppError(403, 'forbidden');
     const body = parseBody(createSchema, request.body);
     if (body.payload === undefined) throw new AppError(400, 'invalid_payload', { message: 'payload is required' });
-    const payloadSize = assertPayloadSize(body.payload);
+    const payloadSize = await assertPayloadSize(db, body.payload);
 
     try {
       const result = await db.withTransaction(async (tx) => {
@@ -159,7 +166,7 @@ export function registerContentRoutes(app, deps) {
     const contentId = Number(request.params.id);
     if (!Number.isInteger(contentId) || contentId < 1) throw new AppError(400, 'invalid_request', { message: 'invalid_content_id' });
     const body = parseBody(patchSchema, request.body);
-    const payloadSize = body.payload === undefined ? null : assertPayloadSize(body.payload);
+    const payloadSize = body.payload === undefined ? null : await assertPayloadSize(db, body.payload);
 
     const result = await db.withTransaction(async (tx) => {
       const { rows } = await tx.query('SELECT * FROM content_banks WHERE id = $1 FOR UPDATE', [contentId]);

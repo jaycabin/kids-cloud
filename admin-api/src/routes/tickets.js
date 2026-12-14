@@ -29,6 +29,7 @@ const createSchema = z.object({
   order_id: z.number().int().min(1).optional(),
   source: z.enum(SOURCES).default('wechat'),
   subject: z.string().min(1).max(200),
+  assignee: z.string().max(64).nullable().optional(),
   content: z
     .string()
     .max(8000)
@@ -120,6 +121,7 @@ export function registerTicketRoutes(app, deps) {
   app.post('/api/admin/tickets', { preHandler: [requireAdmin, requireCsrf] }, async (request, reply) => {
     if (!can(request.admin.role, 'tickets:write')) throw new AppError(403, 'forbidden');
     const body = parseBody(createSchema, request.body);
+    const assignee = typeof body.assignee === 'string' && body.assignee.trim() ? body.assignee.trim() : null;
 
     let result = null;
     let lastError = null;
@@ -128,10 +130,10 @@ export function registerTicketRoutes(app, deps) {
       try {
         result = await db.withTransaction(async (tx) => {
           const { rows } = await tx.query(
-            `INSERT INTO tickets (ticket_no, family_id, device_id, order_id, source, subject, status, created_by)
-             VALUES ($1, $2, $3, $4, $5, $6, 'open', $7)
+            `INSERT INTO tickets (ticket_no, family_id, device_id, order_id, source, subject, status, assignee, created_by)
+             VALUES ($1, $2, $3, $4, $5, $6, 'open', $7, $8)
              RETURNING *`,
-            [ticketNo, body.family_id ?? null, body.device_id ?? null, body.order_id ?? null, body.source, body.subject, request.admin.id],
+            [ticketNo, body.family_id ?? null, body.device_id ?? null, body.order_id ?? null, body.source, body.subject, assignee, request.admin.id],
           );
           const ticket = rows[0];
           const firstReply = await tx.query(
@@ -151,6 +153,7 @@ export function registerTicketRoutes(app, deps) {
                 device_id: body.device_id ?? null,
                 order_id: body.order_id ?? null,
                 subject: body.subject,
+                assignee,
               },
             },
             tx,

@@ -23,6 +23,19 @@ class AlertRulesTest {
     )
 
     @Test
+    fun s15FallbackEventIdUsesExactSecondAndDataFingerprint() {
+        // 同一 10 分钟桶内不同秒/不同 data 的事件必须得到不同兜底 id（旧实现 ts/600 会碰撞）
+        val a = AlertRules.fallbackEventId("KIDS-TEST01", AlertRules.TYPE_NIGHT_CONNECT, 1765600001L, "mac=aa")
+        val b = AlertRules.fallbackEventId("KIDS-TEST01", AlertRules.TYPE_NIGHT_CONNECT, 1765600002L, "mac=aa")
+        val c = AlertRules.fallbackEventId("KIDS-TEST01", AlertRules.TYPE_NIGHT_CONNECT, 1765600001L, "mac=bb")
+        assertEquals(3, setOf(a, b, c).size)
+        // 同秒同 data 才视为同一兜底事件
+        assertEquals(a, AlertRules.fallbackEventId("KIDS-TEST01", AlertRules.TYPE_NIGHT_CONNECT, 1765600001L, "mac=aa"))
+        // 无指纹退化为精确秒（不再用 10 分钟桶）
+        assertEquals("KIDS-TEST01|night.connect|1765600001", AlertRules.fallbackEventId("KIDS-TEST01", AlertRules.TYPE_NIGHT_CONNECT, 1765600001L))
+    }
+
+    @Test
     fun titlesCoverP0Types() {
         assertEquals("深夜连接 WiFi", AlertRules.titleFor(AlertRules.TYPE_NIGHT_CONNECT))
         assertEquals("进入上网认证门户", AlertRules.titleFor(AlertRules.TYPE_PORTAL_ENTER))

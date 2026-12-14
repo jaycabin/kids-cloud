@@ -239,6 +239,7 @@ begin_test() {
 		MOCK_HTTP_FAIL_TOKEN MOCK_HTTP_FAIL_PAPER MOCK_HTTP_FAIL_REPORT MOCK_HTTP_FAIL_ALL \
 		MOCK_HTTP_REPORT_LOG \
 		MOCK_NTPD_RC KIDS_MONO_OVERRIDE AGENT_STDIN_FILE MOCK_ORDER_LOG EXAM_REMOTE_ADDR \
+		MOCK_DNSMASQ_LOG MOCK_DNSMASQ_RC KIDS_DNSMASQ_INIT BANK_FILE_A BANK_FILE_B ADMIN_REMOTE_ADDR \
 		TELEMETRY_ENABLED TELEMETRY_APPS_ENABLED TELEMETRY_CATEGORIES_ENABLED TELEMETRY_DOMAINS TELEMETRY_HASH_DOMAINS TELEMETRY_INTERVAL \
 		EVENT_ENABLED EVENT_NIGHT_START EVENT_NIGHT_END PARENT_MACS KIDS_EVENT_NOW_HHMM \
 		OTA_ENABLED OTA_PUBKEY_FILE OTA_WINDOW_START OTA_WINDOW_END OTA_CHECK_INTERVAL OTA_AUTO_INSTALL KIDS_OTA_FORCE_WINDOW \
@@ -1481,6 +1482,21 @@ run_test test_exam_attempt_client_isolation
 run_test test_exam_unlock_failure_retryable
 run_test test_local_api_cmd_lock_dedupe_reconcile
 run_test test_admin_cmd_lock_dedupe_reconcile
+
+# 2026-12 固件审计批次3：F03/F06/F07/F08/F09/F10/F12/F13/F18/F21/F22/F23/F24
+run_test test_unlock_reclock_after_clock_sync
+run_test test_block_failure_restores_ips_and_dnsmasq
+run_test test_block_resolver_ignores_dns_server
+run_test test_block_dnsmasq_reload
+run_test test_quiz_unlock_minutes_clamped_to_max
+run_test test_bank_gate_comparison_failure_fails_closed
+run_test test_exam_snapshot_rotation
+run_test test_exam_variable_question_count
+run_test test_quiz_extend_requires_minutes
+run_test test_admin_quiz_set_syncs_runtime_state
+run_test test_temp_files_use_pid_suffix
+run_test test_block_mono_expiry_unsynced
+run_test test_agent_busy_1004_deduped
 run_test test_tools_simulate_install
 run_test test_quiz_bank_import_tool
 run_test test_quiz_bank_import_atomic_write

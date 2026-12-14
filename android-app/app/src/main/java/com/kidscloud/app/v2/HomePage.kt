@@ -8,6 +8,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import com.kidscloud.app.R
+import com.kidscloud.app.lan.LanController
 import com.kidscloud.app.v2.widgets.ProgressView
 
 /**
@@ -67,6 +68,14 @@ object HomePage {
         row.addView(alertEntry(ctx, host))
         row.addView(V2.space(ctx, 8f))
         if (!DemoV2Data.isDemoMode) {
+            if (LanController.isPaired(ctx)) {
+                val lanCount = LanController.pairings(ctx).size
+                val lanChip = V2.chip(ctx, "局域网 " + lanCount + " 台", false) {
+                    host.openLanPairing()
+                }
+                row.addView(lanChip)
+                row.addView(V2.space(ctx, 8f))
+            }
             val refresh = V2.chip(ctx, "刷新", false) {
                 host.refreshDevicesForCurrentMode()
             }

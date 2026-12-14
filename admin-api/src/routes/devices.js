@@ -11,7 +11,7 @@
 import { z } from 'zod';
 
 import { AppError } from '../errors.js';
-import { ADMIN_DEVICE_ACTIONS, DEVICE_ACTIONS, can, canDeviceAction } from '../policy.js';
+import { ADMIN_DEVICE_ACTIONS, DEVICE_ACTIONS, MQTT_DEVICE_ACTIONS, can, canDeviceAction } from '../policy.js';
 import { actor, parseBody, parseIpv4Cidr, parsePagination, parseQuery } from './helpers.js';
 
 const listQuerySchema = z.object({
@@ -31,6 +31,13 @@ const paramsSchema = z.object({
 
 const patchDeviceSchema = z.object({
   display_name: z.string().max(64),
+});
+
+const batchActionSchema = z.object({
+  action: z.string().min(1).max(64),
+  device_ids: z.array(z.string().min(1).max(64)).min(1).max(200),
+  params: paramsSchema.optional(),
+  reason: z.string().min(2).max(200),
 });
 
 const actionSchema = z.object({
@@ -150,6 +157,70 @@ export function registerDeviceRoutes(app, deps) {
       recent_audit: recentAudit.rows,
       recent_actions: recentActions,
     });
+  });
+
+  // 批量动作（M5）：逐台发布到各自 topic、逐台审计；不允许广播/批量停用。
+  app.post('/api/admin/devices/batch-actions', { preHandler: [requireAdmin, requireCsrf] }, async (request, reply) => {
+    if (!can(request.admin.role, 'devices:action')) throw new AppError(403, 'forbidden');
+    const body = parseBody(batchActionSchema, request.body);
+    if (!DEVICE_ACTIONS.includes(body.action)) throw new AppError(400, 'invalid_action');
+    if (!MQTT_DEVICE_ACTIONS.includes(body.action)) {
+      throw new AppError(400, 'invalid_action', { message: 'batch_action_must_be_mqtt_action' });
+    }
+    if (!canDeviceAction(request.admin.role, body.action)) {
+      throw new AppError(403, 'forbidden', { message: `role_${request.admin.role}_cannot_${body.action}` });
+    }
+    const params = body.params ?? {};
+    if (MINUTES_ACTIONS.has(body.action) && params.minutes === undefined) {
+      throw new AppError(400, 'invalid_params', { message: 'minutes_required_1_240' });
+    }
+    if (body.action === 'net.whitelist.set') {
+      const cidr = parseIpv4Cidr(params.cidr);
+      if (!cidr) throw new AppError(400, 'invalid_params', { message: 'cidr_required_ipv4_cidr' });
+      params.cidr = cidr;
+    }
+    if (body.action === 'ota.update') {
+      if (!/^[A-Za-z0-9._-]{1,64}$/.test(String(params.manifest_id || '')) || !/^[A-Za-z0-9._-]{1,32}$/.test(String(params.version || ''))) {
+        throw new AppError(400, 'invalid_params', { message: 'manifest_id_and_version_required' });
+      }
+    }
+    const ids = [...new Set(body.device_ids)];
+    const { rows } = await db.query(
+      'SELECT device_id, status, owner_user FROM devices WHERE device_id = ANY($1::text[])',
+      [ids],
+    );
+    const byId = new Map(rows.map((row) => [row.device_id, row]));
+    const results = [];
+    for (const deviceId of ids) {
+      const device = byId.get(deviceId);
+      if (!device) { results.push({ device_id: deviceId, ok: false, error: 'device_not_found' }); continue; }
+      if (device.status !== 'active') { results.push({ device_id: deviceId, ok: false, error: 'device_disabled' }); continue; }
+      try {
+        const published = await commandPublisher.publish(deviceId, body.action, params);
+        const auditId = await audit.write({
+          ...actor(request),
+          action: 'device.action',
+          targetType: 'device',
+          targetId: deviceId,
+          result: 'ok',
+          detail: { action: body.action, params, reason: body.reason, batch: true, transport: published && published.transport },
+        });
+        results.push({ device_id: deviceId, ok: true, audit_id: auditId });
+      } catch (error) {
+        await audit.write({
+          ...actor(request),
+          action: 'device.action',
+          targetType: 'device',
+          targetId: deviceId,
+          result: 'failed',
+          detail: { action: body.action, params, reason: body.reason, batch: true, error: error && error.code ? error.code : 'publish_failed' },
+        }).catch(() => {});
+        results.push({ device_id: deviceId, ok: false, error: error && error.code ? error.code : 'publish_failed' });
+      }
+    }
+    const failed = results.filter((r) => !r.ok).length;
+    logger.info({ event: 'device.batch_action', action: body.action, count: ids.length, success: results.length - failed, failed }, 'batch device action');
+    return reply.send({ ok: true, action: body.action, count: ids.length, success: results.length - failed, failed, results });
   });
 
   // 设备别名：同型号/同固件批量到货时，商家必须有可读标识；只改 display_name，不改身份主键。

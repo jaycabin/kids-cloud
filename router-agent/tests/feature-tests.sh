@@ -892,7 +892,8 @@ test_ota_manifest_verify_and_install() {
 	run_module ota.sh ota_check force >/dev/null 2>&1
 	run_module ota.sh ota_install '' '1.3.1' >/dev/null 2>&1
 	local rc=$?
-	tassert_rc 0 "$rc" 'ota: install flow succeeds'	tassert_file_contains "$MOCK_OTA_LOG" 'sysupgrade-argv: [-q]' 'ota: sysupgrade -q preserves config'
+	tassert_rc 0 "$rc" 'ota: install flow succeeds'
+	tassert_file_contains "$MOCK_OTA_LOG" 'sysupgrade-argv: [-q]' 'ota: sysupgrade -q preserves config'
 	tassert_file_contains "$MOCK_OTA_LOG" "$_sha" 'ota: sysupgrade image sha256 matches'
 	tassert_file_exists "$KIDS_STATE_DIR/ota/pending" 'ota: pending marker written for health check'
 	tassert_file_contains "$MOCK_PUB_LOG" 'ota.result' 'ota: result event emitted'
@@ -1298,3 +1299,317 @@ test_agent_suback_then_retained_online() {
 	logger_has 'subscription failed before online publish' || tfail 'F02: subscription failure not logged as detectable'
 }
 
+
+# =============================================================================
+# 2026-12 固件审计批次3（docs/23 F03/F06/F07/F08/F09/F10/F12/F13/F18/F21/F22/F23/F24）
+# =============================================================================
+exam_make_paper_custom() { # outfile paper_id paper_token count letters score_each
+	node -e '
+		const crypto = require("crypto")
+		const fs = require("fs")
+		const [out, pid, ptok, countS, lettersS, eachS] = process.argv.slice(1)
+		const count = Number(countS), letters = lettersS.split(""), each = Number(eachS)
+		const qs = [], ans = {}
+		for (let i = 1; i <= count; i++) {
+			const id = "q" + i
+			qs.push({ id, score: each, type: "single", text: "第" + i + "题", options: ["甲", "乙", "丙", "丁"] })
+			ans[id] = letters[i - 1] || "A"
+		}
+		const key = crypto.randomBytes(32), iv = crypto.randomBytes(12)
+		const c = crypto.createCipheriv("aes-256-gcm", key, iv)
+		c.setAAD(Buffer.from(pid + "|KIDS-TEST01"))
+		const data = Buffer.concat([c.update(Buffer.from(JSON.stringify(ans))), c.final()])
+		fs.writeFileSync(out, JSON.stringify({
+			v: 1, paper_id: pid, paper_token: ptok, total_score: 100, pass_score: 60,
+			duration_sec: 1800, expires_at: 1765600000, questions: qs,
+			answers_cipher: { alg: "AES-256-GCM", iv: iv.toString("hex"), data: data.toString("hex"), tag: c.getAuthTag().toString("hex") },
+			answers_key: key.toString("hex")
+		}))
+	' "$1" "$2" "$3" "$4" "$5" "$6"
+}
+
+quiz_unlock_minutes_probe() {
+	quiz_config >/dev/null 2>&1
+	printf '%s' "$QUIZ_UNLOCK_MINUTES"
+}
+
+bank_gate_probe() {
+	QUIZ_ALLOW_DEFAULT_BANK=0
+	QUIZ_BANK_CUSTOMIZED=1
+	QUIZ_BANK_MODE=grade
+	QUIZ_BANK_FILE=$BANK_FILE_A
+	QUIZ_DEFAULT_BANK_FILE=$BANK_FILE_B
+	quiz_files_equal() { return 2; }
+	quiz_bank_gate
+	printf '%s %s' "$?" "$QUIZ_BANK_ERR"
+}
+
+# F03：未校时的 mono 解锁截止点，校时后按 mono 剩余重算 expires_at（不立即过期/长期不过期）
+test_unlock_reclock_after_clock_sync() {
+	enable_quiz_mode_state
+	export KIDS_CLOCK_SYNCED=0 KIDS_NOW_OVERRIDE=1000 KIDS_MONO_OVERRIDE=100
+	run_action quiz.unlock.sh --minutes 5
+	tassert_rc 0 "$ACTION_RC" 'F03: unsynced unlock ok'
+	state_load
+	tassert_eq 'unlocked' "$S_STATE" 'F03: unlocked (unsynced)'
+	tassert_eq '1300' "$S_EXPIRES_AT" 'F03: provisional wall expiry from unsynced RTC'
+	tassert_eq '400' "$S_EXPIRES_MONO" 'F03: mono deadline saved'
+	tassert_file_contains "$KIDS_STATE_FILE" '"expires_mono_at":100' 'F03: mono set-time saved'
+	# 校时：now 跳到 2025，mono=150 → 剩余 250s；旧 expires_at=1300 会被误判立即过期
+	export KIDS_CLOCK_SYNCED=1 KIDS_NOW_OVERRIDE=1765500000 KIDS_MONO_OVERRIDE=150
+	run_watchdog --once
+	tassert_rc 0 "$WD_RC" 'F03: watchdog tick after clock sync'
+	state_load
+	tassert_eq 'unlocked' "$S_STATE" 'F03: still unlocked after clock sync (not prematurely expired)'
+	tassert_eq '1765500250' "$S_EXPIRES_AT" 'F03: expires_at rebased from mono remaining'
+	# mono 到期后正常 relock
+	export KIDS_NOW_OVERRIDE=1765500251 KIDS_MONO_OVERRIDE=401
+	run_watchdog --once
+	state_load
+	tassert_eq 'locked' "$S_STATE" 'F03: relocks when mono deadline reached'
+	tassert_eq '1' "$S_QUIZ_ENABLED" 'F03: quiz_enabled preserved'
+}
+
+# F06：nft 失败回滚必须同时恢复 block-ips + 本地/已安装 dnsmasq 片段（DNS 与 nft 一致）
+test_block_failure_restores_ips_and_dnsmasq() {
+	cat >"$T/app-catalog.json" <<'JSON'
+{"v":1,"version":"1","apps":{"gamexxx":{"domains":["game.example.com"],"ips":["198.51.100.9/32"],"category":"game"},"chatxxx":{"domains":["chat.example.com"],"ips":["198.51.100.10/32"],"category":"social"}}}
+JSON
+	export APP_CATALOG_FILE="$T/app-catalog.json" KIDS_DNSMASQ_DIR="$T/dnsmasq.d"
+	mkdir -p "$KIDS_DNSMASQ_DIR"
+	export MOCK_NSLOOKUP_IP='203.0.113.77'
+	run_action app.block.sh --apps gamexxx --minutes 10
+	tassert_rc 0 "$ACTION_RC" 'F06: first block ok'
+	local ips_before dns_before inst_before active_before
+	ips_before=$(cat "$KIDS_STATE_DIR/block-ips.list" 2>/dev/null)
+	dns_before=$(cat "$KIDS_STATE_DIR/dnsmasq-block.conf" 2>/dev/null)
+	inst_before=$(cat "$KIDS_DNSMASQ_DIR/kids-remote-block.conf" 2>/dev/null)
+	active_before=$(cat "$KIDS_NFT_DIR/active.nft" 2>/dev/null)
+	[ -n "$ips_before" ] && [ -n "$inst_before" ] || tfail 'F06: setup missing block state'
+	# 第二次阻断 + nft 失败 → 全部回滚到第一次成功状态
+	export MOCK_NFT_RC=1
+	run_action app.block.sh --apps chatxxx --minutes 10
+	tassert_rc "$(code_exit_status 1005)" "$ACTION_RC" 'F06: nft failure fail-closed'
+	unset MOCK_NFT_RC 2>/dev/null || true
+	tassert_eq "$ips_before" "$(cat "$KIDS_STATE_DIR/block-ips.list" 2>/dev/null)" 'F06: block-ips restored to prior list'
+	tassert_eq "$dns_before" "$(cat "$KIDS_STATE_DIR/dnsmasq-block.conf" 2>/dev/null)" 'F06: local dnsmasq snippet restored'
+	tassert_eq "$inst_before" "$(cat "$KIDS_DNSMASQ_DIR/kids-remote-block.conf" 2>/dev/null)" 'F06: installed dnsmasq snippet restored'
+	tassert_eq "$active_before" "$(cat "$KIDS_NFT_DIR/active.nft" 2>/dev/null)" 'F06: nft active rules unchanged'
+	tassert_file_not_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'chat.example.com' 'F06: failed domain not left in dnsmasq'
+	tassert_file_not_contains "$KIDS_STATE_DIR/block-ips.list" '198.51.100.10' 'F06: failed app IP not left in nft list'
+	tassert_file_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'game.example.com' 'F06: prior domain still blackholed'
+}
+
+# F07：nslookup 的 Server/上游 DNS 地址不能进入阻断 IP 集合
+test_block_resolver_ignores_dns_server() {
+	cat >"$T/app-catalog.json" <<'JSON'
+{"v":1,"version":"1","apps":{"gamexxx":{"domains":["game.example.com"],"ips":[],"category":"game"}}}
+JSON
+	export APP_CATALOG_FILE="$T/app-catalog.json" KIDS_DNSMASQ_DIR="$T/dnsmasq.d"
+	mkdir -p "$KIDS_DNSMASQ_DIR"
+	# tests/mocks/nslookup 输出 Server: 192.0.2.1 / Address: 192.0.2.1#53 与 Answer 203.0.113.77
+	export MOCK_NSLOOKUP_IP='203.0.113.77'
+	run_action app.block.sh --apps gamexxx
+	tassert_rc 0 "$ACTION_RC" 'F07: block ok'
+	tassert_file_contains "$KIDS_STATE_DIR/block-ips.list" '203.0.113.77' 'F07: answer IP included'
+	tassert_file_not_contains "$KIDS_STATE_DIR/block-ips.list" '192.0.2.1' 'F07: DNS server IP excluded from block set'
+}
+
+# F08：dnsmasq 域名黑洞写入后必须 reload/restart，失败仅告警
+test_block_dnsmasq_reload() {
+	cat >"$T/app-catalog.json" <<'JSON'
+{"v":1,"version":"1","apps":{"gamexxx":{"domains":["game.example.com"],"ips":["198.51.100.9/32"],"category":"game"}}}
+JSON
+	export APP_CATALOG_FILE="$T/app-catalog.json" KIDS_DNSMASQ_DIR="$T/dnsmasq.d"
+	mkdir -p "$KIDS_DNSMASQ_DIR"
+	export KIDS_DNSMASQ_INIT="$ROOT/tests/mocks/dnsmasq-init" MOCK_DNSMASQ_LOG="$T/dnsmasq.log"
+	run_action app.block.sh --apps gamexxx
+	tassert_rc 0 "$ACTION_RC" 'F08: block ok'
+	tassert_file_contains "$MOCK_DNSMASQ_LOG" 'dnsmasq-init reload' 'F08: dnsmasq reloaded after rule install'
+	# 无变化不重复 reload
+	: >"$MOCK_DNSMASQ_LOG"
+	run_action app.block.sh --apps gamexxx
+	tassert_eq 0 "$(grep -c 'dnsmasq-init' "$MOCK_DNSMASQ_LOG" 2>/dev/null | tr -d ' ')" 'F08: unchanged rules do not reload'
+	# 解除阻断 → 内容变化 → 再 reload
+	run_action app.allow.sh --apps gamexxx
+	tassert_rc 0 "$ACTION_RC" 'F08: allow ok'
+	tassert_file_contains "$MOCK_DNSMASQ_LOG" 'dnsmasq-init reload' 'F08: dnsmasq reloaded after rule removal'
+}
+
+# F09：max_unlock_minutes<15 时回退值必须是 max（portal 发出的 minutes 才会被动作接受）
+test_quiz_unlock_minutes_clamped_to_max() {
+	enable_portal
+	set_uci max_unlock_minutes 5
+	set_uci quiz_unlock_minutes 15
+	local got
+	got=$(run_module quiz.sh quiz_unlock_minutes_probe)
+	tassert_eq '5' "$got" 'F09: invalid default minutes clamped to max (5)'
+	run_action quiz.unlock.sh --minutes 5
+	tassert_rc 0 "$ACTION_RC" 'F09: clamped minutes accepted by action'
+	# max>=15 时仍回落 15
+	set_uci max_unlock_minutes 240
+	set_uci quiz_unlock_minutes 999
+	got=$(run_module quiz.sh quiz_unlock_minutes_probe)
+	tassert_eq '15' "$got" 'F09: default remains 15 when max>=15'
+}
+
+# F10：题库比对工具缺失（rc=2）时 fail-closed（grade 模式不得当作不同题库放行）
+test_bank_gate_comparison_failure_fails_closed() {
+	export BANK_FILE_A="$T/bank-a.json" BANK_FILE_B="$T/bank-b.json"
+	printf '{"a":1}\n' >"$BANK_FILE_A"
+	printf '{"b":2}\n' >"$BANK_FILE_B"
+	local got
+	got=$(run_module quiz.sh bank_gate_probe)
+	tassert_eq '1 bank_unavailable' "$got" 'F10: comparison failure (rc=2) fails closed in grade mode'
+}
+
+# F12：attempt 快照绑定试卷；拉卷轮换/全局缓存变化时交卷仍用本 attempt 的卷与答案
+test_exam_snapshot_rotation() {
+	exam_setup
+	exam_make_paper_custom "$T/paperA.json" p_rot tokA_0123456789abcdef 10 AAAAAAAAAA 10
+	exam_cloud_on "$T/paperA.json"
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F12: paper A fetched'
+	local tokA dirA bodyA
+	tokA=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	dirA=$(exam_attempt_dir "$tokA")
+	bodyA="{\"paper_id\":\"p_rot\",\"paper_token\":\"$tokA\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"]}"
+	tassert_file_contains "$dirA/paper.json" '"paper_token":"tokA_0123456789abcdef"' 'F12: attempt A snapshot bound to paper A'
+	# 试卷轮换（同 paper_id 新 token、正确答案全 B）；清缓存模拟拉卷覆盖
+	exam_make_paper_custom "$T/paperB.json" p_rot tokB_0123456789abcdef 10 BBBBBBBBBB 10
+	rm -f "$KIDS_STATE_DIR/exam/paper.json" "$KIDS_STATE_DIR/exam/paper.meta"
+	export MOCK_HTTP_PAPER_FILE="$T/paperB.json"
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F12: rotated paper B fetched'
+	local tokB dirB
+	tokB=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	dirB=$(exam_attempt_dir "$tokB")
+	tassert_ne "$dirA" "$dirB" 'F12: rotated paper gets separate attempt'
+	tassert_file_contains "$dirA/paper.json" '"paper_token":"tokA_0123456789abcdef"' 'F12: rotating paper does not overwrite attempt A snapshot'
+	# A 用 A 的答案交卷：必须按 A 快照判 100，而不是用全局缓存 B 判 0
+	run_exam POST 'op=submit' "$bodyA"
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F12: submit A with rotated global cache'
+	tassert_contains "$EXAM_BODY" '"score":100' 'F12: scored against attempt A snapshot'
+	tassert_contains "$EXAM_BODY" '"passed":true' 'F12: attempt A passes'
+}
+
+# F13：云卷 1..20 题（非配置题数）应能交卷，响应 question_count 用真实题数
+test_exam_variable_question_count() {
+	exam_setup
+	exam_make_paper_custom "$T/paper5.json" p_five tok5_0123456789abcdef 5 AAAAA 20
+	exam_cloud_on "$T/paper5.json"
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F13: 5-question paper fetched'
+	local tok
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	tassert_contains "$EXAM_BODY" '"question_count":5' 'F13: response question_count = real count (5)'
+	local nq
+	nq=$(printf '%s' "$EXAM_BODY" | grep -o '"id":"q[0-9]*"' | wc -l | tr -d ' ')
+	tassert_eq 5 "$nq" 'F13: 5 questions rendered'
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_five\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\"]}"
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F13: 5-answer submit accepted (not forced to configured 10)'
+	tassert_contains "$EXAM_BODY" '"score":100' 'F13: score computed over 5 questions'
+	tassert_contains "$EXAM_BODY" '"passed":true' 'F13: passes'
+	state_load
+	tassert_eq 'unlocked' "$S_STATE" 'F13: unlock on pass'
+}
+
+# F18：quiz.extend 必须显式带 minutes（缺省不再静默按 15 分钟延长）；quiz.unlock 保持可选
+test_quiz_extend_requires_minutes() {
+	validate_payload "$(mk_payload d000000001 quiz.extend 1765500000 30 '{}')"
+	tassert_eq 1001 "$V_CODE" 'F18: quiz.extend without minutes rejected (1001)'
+	validate_payload "$(mk_payload d000000002 quiz.extend 1765500000 30 '{"minutes":10}')"
+	tassert_eq 0 "$V_CODE" 'F18: quiz.extend with minutes accepted'
+	validate_payload "$(mk_payload d000000003 quiz.unlock 1765500000 30 '{}')"
+	tassert_eq 0 "$V_CODE" 'F18: quiz.unlock default minutes unchanged'
+}
+
+# F21：admin quiz.set enabled 同步运行态 state/nft；quiz.get 以 state 为准（单一真相源）
+test_admin_quiz_set_syncs_runtime_state() {
+	run_action net.block.sh
+	tassert_rc 0 "$ACTION_RC" 'F21: net.block setup'
+	printf 'admintoken-0123456789abcdef\n' >"$T/pair.token"
+	chmod 600 "$T/pair.token"
+	export KIDS_PAIR_TOKEN_FILE="$T/pair.token" ADMIN_REMOTE_ADDR='192.0.2.72'
+	local auth='Bearer admintoken-0123456789abcdef'
+	run_admin POST 'op=quiz.set' '{"enabled":1}' "$auth"
+	tassert_eq 'Status: 200' "$ADMIN_STATUS" 'F21: quiz.set enabled=1 200'
+	tassert_contains "$ADMIN_BODY" '"applied":true' 'F21: enabled=1 applied'
+	state_load
+	tassert_eq 'answering' "$S_STATE" 'F21: runtime state answering (not just UCI)'
+	tassert_eq '1' "$S_QUIZ_ENABLED" 'F21: runtime quiz_enabled=1'
+	tassert_eq '1' "$(uci -q get kids-remote.main.quiz_enabled 2>/dev/null)" 'F21: UCI persisted enabled=1'
+	run_admin GET 'op=quiz.get' '' "$auth"
+	tassert_eq 'Status: 200' "$ADMIN_STATUS" 'F21: quiz.get 200'
+	tassert_contains "$ADMIN_BODY" '"enabled":1' 'F21: quiz.get enabled matches runtime'
+	# 运行态为真相源：UCI 被外部改写为 0 时，quiz.get 仍报告 state 的 1
+	set_uci quiz_enabled 0
+	run_admin GET 'op=quiz.get' '' "$auth"
+	tassert_contains "$ADMIN_BODY" '"enabled":1' 'F21: quiz.get uses runtime state, not stale UCI'
+	# 关闭：同步回 unlocked + quiz_enabled=0
+	run_admin POST 'op=quiz.set' '{"enabled":0}' "$auth"
+	tassert_eq 'Status: 200' "$ADMIN_STATUS" 'F21: quiz.set enabled=0 200'
+	state_load
+	tassert_eq 'unlocked' "$S_STATE" 'F21: runtime state unlocked'
+	tassert_eq '0' "$S_QUIZ_ENABLED" 'F21: runtime quiz_enabled=0'
+	tassert_eq '0' "$(uci -q get kids-remote.main.quiz_enabled 2>/dev/null)" 'F21: UCI persisted enabled=0'
+	run_admin GET 'op=quiz.get' '' "$auth"
+	tassert_contains "$ADMIN_BODY" '"enabled":0' 'F21: quiz.get enabled=0 after disable'
+}
+
+# F22：临时文件/回滚备份名必须带 $$，并发写不得共享同一临时路径
+test_temp_files_use_pid_suffix() {
+	local f bad
+	for f in "$LIB/state.sh" "$LIB/block.sh"; do
+		if grep -nE '(\.tmp\.|\.rollback\.)\$"' "$f" >/dev/null 2>&1; then
+			tfail "F22: literal \$.tmp suffix in $f"
+		fi
+	done
+	grep -q 'state_wg_version_file).tmp\.\$\$' "$LIB/state.sh" || tfail 'F22: state wg version temp missing $$'
+	grep -q '\.rollback\.\$\$' "$LIB/block.sh" || tfail 'F22: block rollback dir missing $$'
+	grep -q '_tmp="\$_f\.tmp\.\$\$"' "$LIB/block.sh" || tfail 'F22: block_set temp missing $$'
+}
+
+# F23：未校时 app/category 临时阻断按 mono 到期点判定；墙钟跳变不误解/漏解
+test_block_mono_expiry_unsynced() {
+	cat >"$T/app-catalog.json" <<'JSON'
+{"v":1,"version":"1","apps":{"gamexxx":{"domains":["game.example.com"],"ips":["198.51.100.9/32"],"category":"game"}}}
+JSON
+	export APP_CATALOG_FILE="$T/app-catalog.json" KIDS_DNSMASQ_DIR="$T/dnsmasq.d"
+	mkdir -p "$KIDS_DNSMASQ_DIR"
+	export MOCK_NSLOOKUP_IP='203.0.113.77'
+	export KIDS_CLOCK_SYNCED=0 KIDS_NOW_OVERRIDE=1000 KIDS_MONO_OVERRIDE=100
+	run_action app.block.sh --apps gamexxx --minutes 2
+	tassert_rc 0 "$ACTION_RC" 'F23: block while unsynced'
+	tassert_eq 'gamexxx 1120 220 100' "$(cat "$KIDS_STATE_DIR/blocks/apps" 2>/dev/null)" 'F23: wall + mono expiry saved'
+	# 墙钟跳到很久以后但 mono 仅 150（未到期）→ 仍阻断
+	export KIDS_NOW_OVERRIDE=999999 KIDS_MONO_OVERRIDE=150
+	run_watchdog --once
+	tassert_eq 'gamexxx 1120 220 100' "$(cat "$KIDS_STATE_DIR/blocks/apps" 2>/dev/null)" 'F23: wall jump does not expire while mono not reached'
+	tassert_file_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'game.example.com' 'F23: dnsmasq still blocked'
+	# mono 到达 220 → 到期清理
+	export KIDS_NOW_OVERRIDE=1000000 KIDS_MONO_OVERRIDE=221
+	run_watchdog --once
+	tassert_eq '' "$(grep -v '^[[:space:]]*$' "$KIDS_STATE_DIR/blocks/apps" 2>/dev/null)" 'F23: expires at mono deadline'
+	tassert_file_not_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'game.example.com' 'F23: dnsmasq rule removed'
+}
+
+# F24：agent 动作锁 busy(1004) 也落 dedupe；QoS1 重投在锁释放后不会被执行
+test_agent_busy_1004_deduped() {
+	config_load
+	mkdir -p "$KIDS_RUN_DIR/action.lock"
+	printf '%s\n' "$(now_epoch)" >"$KIDS_RUN_DIR/action.lock/started"
+	printf '%s\n' "$$" >"$KIDS_RUN_DIR/action.lock/pid"
+	write_msg_file "$(agent_cmd_msg 8f3c2a1b9d4e4c31 quiz.unlock 1765500000 30 '{"minutes":5}')"
+	run_agent --once
+	json_has "$(pub_payload 'kids/KIDS-TEST01/cmd/result')" '"code":1004' 'F24: first busy -> 1004'
+	tassert_file_contains "$KIDS_RUN_DIR/recent_ids" '8f3c2a1b9d4e4c31' 'F24: busy result stored in dedupe'
+	# 锁释放后 QoS1 重投同 id：回放 1004，不执行解锁
+	rm -rf "$KIDS_RUN_DIR/action.lock"
+	write_msg_file "$(agent_cmd_msg 8f3c2a1b9d4e4c31 quiz.unlock 1765500000 30 '{"minutes":5}')"
+	run_agent --once
+	json_has "$(pub_payload 'kids/KIDS-TEST01/cmd/result')" '"code":1004' 'F24: redelivery after lock release replays busy 1004'
+	state_load
+	tassert_eq 'locked' "$S_STATE" 'F24: redelivery did not execute action'
+	logger_has 'duplicate' || tfail 'F24: duplicate replay not logged'
+}

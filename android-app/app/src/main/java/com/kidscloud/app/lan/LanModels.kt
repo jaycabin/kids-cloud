@@ -69,6 +69,61 @@ data class RoutedCommandResult(
     val fallbackFromLan: Boolean = false,
 )
 
+/** 单台路由器的局域网配对凭据（T63/M3 多配对）。 */
+data class LanPairing(
+    val token: String,
+    val deviceId: String,
+    val baseHost: String,
+    val enabled: Boolean,
+)
+
+/**
+ * 多设备 LAN 配对簿（M3）：按 deviceId 独立保存 token/host/开关，并记录当前选中的 active 设备。
+ * 纯逻辑（JVM 单测）：旧单配对迁移为 1 条记录；换设备不丢其他配对；S07 严格按 deviceId 选取。
+ */
+data class LanPairingBook(
+    val pairings: List<LanPairing> = emptyList(),
+    val activeDeviceId: String? = null,
+) {
+    fun active(): LanPairing? =
+        pairings.firstOrNull { it.deviceId == activeDeviceId } ?: pairings.firstOrNull()
+
+    fun byDevice(deviceId: String): LanPairing? =
+        pairings.firstOrNull { it.deviceId == deviceId }
+
+    fun upsert(pairing: LanPairing, makeActive: Boolean = false): LanPairingBook {
+        val clean = pairing.copy(
+            token = pairing.token.trim(),
+            deviceId = pairing.deviceId.trim(),
+            baseHost = pairing.baseHost.trim(),
+        )
+        if (clean.deviceId.isBlank() || clean.token.isBlank() || clean.baseHost.isBlank()) return this
+        val merged = listOf(clean) + pairings.filterNot { it.deviceId == clean.deviceId }
+        val nextActive = when {
+            makeActive -> clean.deviceId
+            activeDeviceId == null || byDevice(activeDeviceId) == null -> clean.deviceId
+            else -> activeDeviceId
+        }
+        return LanPairingBook(merged, nextActive)
+    }
+
+    fun select(deviceId: String): LanPairingBook =
+        if (byDevice(deviceId) != null) copy(activeDeviceId = deviceId) else this
+
+    fun remove(deviceId: String): LanPairingBook {
+        val remaining = pairings.filterNot { it.deviceId == deviceId }
+        val nextActive = if (activeDeviceId == deviceId) remaining.firstOrNull()?.deviceId else activeDeviceId
+        return LanPairingBook(remaining, nextActive)
+    }
+
+    fun setEnabled(deviceId: String, enabled: Boolean): LanPairingBook =
+        copy(pairings = pairings.map { if (it.deviceId == deviceId) it.copy(enabled = enabled) else it })
+
+    fun hasEnabled(): Boolean = pairings.any { it.enabled }
+
+    fun enabledCount(): Int = pairings.count { it.enabled }
+}
+
 object LanAddressRules {
 
     fun normalizeHost(input: String): String {
@@ -76,8 +131,10 @@ object LanAddressRules {
         if (value.startsWith("http://", ignoreCase = true)) value = value.substring(7)
         if (value.startsWith("https://", ignoreCase = true)) value = value.substring(8)
         value = value.substringBefore('/').substringBefore('?').substringBefore('#')
+        // [IPv6]:port 或 [IPv6]
+        if (value.startsWith("[")) return value.substringAfter('[').substringBefore(']').trim()
         if (value.count { it == ':' } == 1) value = value.substringBefore(':') // IPv4:port
-        return value.trim().removeSurrounding("[", "]")
+        return value.trim()
     }
 
     fun isPrivateIpv4(host: String): Boolean {
@@ -97,12 +154,37 @@ object LanAddressRules {
         }
     }
 
+    private val IPV6_LITERAL = Regex("^[0-9a-fA-F:]{2,}$")
+
+    /**
+     * S08：只接受 **IPv6 字面量**（先做严格字符/冒号校验，杜绝把 fc.example.com 等域名当私网），
+     * 再按 InetAddress/字节判断回环、链路本地、IPv4 私有映射与 fc00::/7（ULA）。
+     * 不做 DNS 解析：字符串含非 hex/冒号直接拒绝。
+     */
     fun isPrivateIpv6(host: String): Boolean {
-        val h = host.lowercase()
-        if (h == "::1") return true
-        if (h.startsWith("fe80:") || h.startsWith("fc") || h.startsWith("fd")) return true
-        // IPv4-mapped IPv6（::ffff:192.168.x.x）
-        if (h.startsWith("::ffff:")) return isPrivateIpv4(h.removePrefix("::ffff:"))
+        val h = host.trim().removeSurrounding("[", "]")
+        val literal = h.substringBefore('%')
+        if (!literal.contains(':')) return false
+        if (literal.startsWith("::ffff:", ignoreCase = true)) {
+            return isPrivateIpv4(literal.substring(7))
+        }
+        if (!IPV6_LITERAL.matches(literal)) return false
+        val address = try {
+            java.net.InetAddress.getByName(literal)
+        } catch (_: Exception) {
+            return false
+        }
+        if (address is java.net.Inet4Address) {
+            return address.isLoopbackAddress || address.isSiteLocalAddress || address.isLinkLocalAddress
+        }
+        if (address.isLoopbackAddress || address.isLinkLocalAddress || address.isSiteLocalAddress) return true
+        val bytes = address.address
+        if (bytes.size == 16) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if ((b0 and 0xFE) == 0xFC) return true // fc00::/7
+            if (b0 == 0xFE && (b1 and 0xC0) == 0x80) return true // fe80::/10
+        }
         return false
     }
 
@@ -123,7 +205,8 @@ object LanAddressRules {
     fun baseUrl(host: String, port: Int = 8080): String {
         val normalized = normalizeHost(host)
         val safePort = if (port in 1..65535) port else 8080
-        return "http://" + normalized + ":" + safePort
+        val hostText = if (normalized.contains(':')) "[" + normalized + "]" else normalized
+        return "http://" + hostText + ":" + safePort
     }
 }
 
@@ -189,8 +272,8 @@ object LanFallbackPolicy {
         LanErrorKind.TIMEOUT,
         LanErrorKind.UNAVAILABLE,
         LanErrorKind.BAD_RESPONSE,
+        LanErrorKind.UNAUTHORIZED, // S09：令牌失效先清该设备配对，再允许回退云端
         -> true
-        LanErrorKind.UNAUTHORIZED,
         LanErrorKind.FORBIDDEN,
         LanErrorKind.RATE_LIMITED,
         LanErrorKind.BAD_REQUEST,

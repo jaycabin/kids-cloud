@@ -9,6 +9,8 @@ import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.BuildConfig
+import com.kidscloud.app.net.ApiErrorKind
+import com.kidscloud.app.net.ApiException
 import com.kidscloud.app.R
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -31,15 +33,18 @@ class AlertCenterActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         AlertStore.init(this)
+        V2RealRepository.init(this)
         window.statusBarColor = V2.color(this, R.color.v2_bg)
         render()
         syncFromCloud()
+        flushAckQueue()
     }
 
     override fun onResume() {
         super.onResume()
         render()
         syncFromCloud()
+        flushAckQueue()
     }
 
     /** T50b：打开告警中心时补齐云端事件（1 分钟节流；read 取 acked，不伪造已读）。 */
@@ -49,11 +54,21 @@ class AlertCenterActivity : AppCompatActivity() {
         if (now - lastSyncMs < 60_000L) return
         lastSyncMs = now
         lifecycleScope.launch {
-            val page = EventSyncClient(this@AlertCenterActivity).fetch(AlertPrefs.lastEventSinceIso(this@AlertCenterActivity))
+            // S14：不再吞 401/429/5xx；401 清会话回登录，其余提示并保留 cursor。
+            val outcome = EventSyncClient(this@AlertCenterActivity).fetchOutcome(AlertPrefs.lastEventSinceIso(this@AlertCenterActivity))
+            val page = outcome.page
             if (page.events.isNotEmpty()) {
                 page.events.forEach { event -> AlertStore.add(event) }
             }
             AlertPrefs.setLastEventSinceIso(this@AlertCenterActivity, page.nextSince)
+            if (outcome.error == EventSyncRules.EventSyncError.UNAUTHORIZED) {
+                handleSessionExpired()
+                return@launch
+            }
+            if (outcome.error != null) {
+                if (outcome.error != EventSyncRules.EventSyncError.RATE_LIMITED) lastSyncMs = 0L
+                EventSyncRules.notice(outcome.error)?.let { V2.toast(this@AlertCenterActivity, it) }
+            }
             render()
         }
     }
@@ -102,8 +117,10 @@ class AlertCenterActivity : AppCompatActivity() {
         actionRow.addView(V2.chip(this, "全部已读", false) {
             val unreadIds = AlertStore.list(AlertRules.FILTER_ALL).filter { !it.read }.map { it.eventId }
             AlertStore.markAllRead()
+            // S20：先落本地已读 + 持久化入队，再批量 ack（失败保留待重试）
+            AckQueue.enqueue(this, unreadIds)
             render()
-            ackRemoteBatch(unreadIds)
+            flushAckQueue()
         })
         actionRow.addView(V2.space(this, 8f))
         actionRow.addView(V2.chip(this, "通知设置", false) {
@@ -171,37 +188,73 @@ class AlertCenterActivity : AppCompatActivity() {
         card.setOnClickListener {
             if (!event.read) {
                 AlertStore.markRead(event.eventId)
+                AckQueue.enqueue(this, listOf(event.eventId))
                 render()
-                ackRemote(event.eventId)
+                flushAckQueue()
             }
         }
         return card
     }
 
-    /** T58：已读 ack（失败降级为仅本地已读，不阻塞用户）。 */
-    private fun ackRemote(eventId: String) {
+    /**
+     * S20：刷新已读 ack 队列。逐条处理、单条失败继续后续；401 暂停保留队列；本轮最多 50 条，
+     * 剩余下次重试；结束时按结果汇总提示（不再首个失败即丢后续/仅 30 条）。
+     */
+    private fun flushAckQueue() {
         if (DemoV2Data.isDemoMode || DemoV2Data.demoSession) return
         lifecycleScope.launch {
-            val success = runCatching { V2RealRepository.ackEvent(eventId) }.isSuccess
-            if (EventSyncRules.ackMode(success) == EventSyncRules.AckMode.LOCAL_FALLBACK) {
-                V2.toast(this@AlertCenterActivity, "云端已读同步失败，已按本地已读处理")
+            val pending = AckQueue.all(this@AlertCenterActivity)
+            if (pending.isEmpty()) return@launch
+            val (batch, _) = EventSyncRules.AckQueueRules.takeBatch(pending, limit = 50)
+            var failed = 0
+            var unauthorized = false
+            for (eventId in batch) {
+                try {
+                    V2RealRepository.ackEvent(eventId)
+                    AckQueue.remove(this@AlertCenterActivity, eventId)
+                } catch (e: ApiException) {
+                    if (e.kind == ApiErrorKind.UNAUTHORIZED) {
+                        unauthorized = true
+                        break
+                    }
+                    failed++
+                } catch (_: Exception) {
+                    failed++
+                }
             }
+            val remaining = AckQueue.all(this@AlertCenterActivity)
+            if (unauthorized) {
+                handleSessionExpired()
+                return@launch
+            }
+            val notice = when {
+                remaining.isNotEmpty() && failed > 0 -> "云端已读同步失败 " + failed + " 条，已保留待重试（本地已读）"
+                remaining.isNotEmpty() -> "已同步部分已读，剩余 " + remaining.size + " 条待重试"
+                failed > 0 -> "云端已读同步失败 " + failed + " 条，已保留待重试（本地已读）"
+                else -> null
+            }
+            if (notice != null) V2.toast(this@AlertCenterActivity, notice)
         }
     }
 
-    /** 批量 ack（全部已读）；单条失败即停止，避免离线时连续请求。 */
-    private fun ackRemoteBatch(eventIds: List<String>) {
-        if (DemoV2Data.isDemoMode || DemoV2Data.demoSession) return
-        if (eventIds.isEmpty()) return
-        lifecycleScope.launch {
-            for (eventId in eventIds.take(30)) {
-                val success = runCatching { V2RealRepository.ackEvent(eventId) }.isSuccess
-                if (!success) {
-                    V2.toast(this@AlertCenterActivity, "云端已读同步失败（后续将重试），已按本地已读处理")
-                    return@launch
-                }
-            }
-        }
+    /** S14/S20：告警页遇到 401（事件同步或 ack）→ 清账号缓存/会话 → 强制回登录页（不自动 goMain）。 */
+    private fun handleSessionExpired() {
+        DemoV2Data.demoSession = false
+        DemoV2Data.realDevices = emptyList()
+        DemoV2Data.realSummary = null
+        DemoV2Data.realSummaryError = null
+        DemoV2Data.realRecords.clear()
+        AlertStore.clear()
+        AlertPrefs.resetEventCursor(this)
+        AckQueue.clear(this)
+        V2RealRepository.logout(this)
+        startActivity(
+            Intent(this, LoginActivity::class.java).apply {
+                putExtra(MainActivity.EXTRA_FORCE_LOGIN, true)
+                addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
+            },
+        )
+        finish()
     }
 
     private fun backBar(title: String): View {

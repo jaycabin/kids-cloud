@@ -1,0 +1,14 @@
+{
+  "name": "kids-status-bridge",
+  "private": true,
+  "version": "0.1.0",
+  "description": "生产 status bridge：订阅 kids/+/status 并写入 devices_admin_meta/devices（来源：生产 kids-status-bridge.mjs）",
+  "type": "module",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "mqtt": "5.14.1",
+    "pg": "8.23.1"
+  }
+}

@@ -95,6 +95,58 @@ class ResultMatcherTest {
     }
 
     @Test
+    fun `S12 重试时旧等待的 finally 不删除新 deferred`() = runBlocking {
+        val matcher = ResultMatcher(timeoutMs = 1_000L)
+        matcher.register(deviceId, commandId, "net.block")
+        val firstWait = async(start = CoroutineStart.UNDISPATCHED) {
+            matcher.awaitResult(deviceId, commandId)
+        }
+        // 同 id 重试：替换等待者（旧 deferred 被取消）
+        matcher.register(deviceId, commandId, "net.block")
+        assertNull(firstWait.await())
+        assertEquals(1, matcher.pendingCount())
+        // 旧等待 finally 若误删新登记，这里 complete 会返回 false
+        assertTrue(matcher.complete(result(code = CommandResult.CODE_BUSY)))
+        assertEquals(CommandResult.CODE_BUSY, matcher.awaitResult(deviceId, commandId)?.code)
+        assertEquals(0, matcher.pendingCount())
+    }
+
+    @Test
+    fun `S13 cancel 返回 null 而非抛取消`() = runBlocking {
+        val matcher = ResultMatcher(timeoutMs = 1_000L)
+        matcher.register(deviceId, commandId, "net.block")
+        val waiting = async(start = CoroutineStart.UNDISPATCHED) {
+            matcher.awaitResult(deviceId, commandId)
+        }
+        matcher.cancel(deviceId, commandId)
+        assertNull(waiting.await())
+        assertEquals(0, matcher.pendingCount())
+        assertFalse(matcher.complete(result()))
+    }
+
+    @Test
+    fun `S13 cancelAll 与 expireOverdue 返回 null`() = runBlocking {
+        var now = 0L
+        val matcher = ResultMatcher(timeoutMs = 100L, clock = { now })
+        matcher.register(deviceId, commandId, "net.block")
+        val cancelAllWait = async(start = CoroutineStart.UNDISPATCHED) {
+            matcher.awaitResult(deviceId, commandId)
+        }
+        matcher.cancelAll()
+        assertNull(cancelAllWait.await())
+        assertEquals(0, matcher.pendingCount())
+
+        matcher.register(deviceId, commandId, "net.block")
+        val expireWait = async(start = CoroutineStart.UNDISPATCHED) {
+            matcher.awaitResult(deviceId, commandId)
+        }
+        now = 101L
+        assertEquals(1, matcher.expireOverdue())
+        assertNull(expireWait.await())
+        assertEquals(0, matcher.pendingCount())
+    }
+
+    @Test
     fun `未登记的回执不会被接受`() {
         val matcher = ResultMatcher(timeoutMs = 1_000L)
         assertFalse(matcher.complete(result(id = "0123456789abcdef")))

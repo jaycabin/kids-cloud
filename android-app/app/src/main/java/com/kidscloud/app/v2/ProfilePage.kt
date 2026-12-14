@@ -140,12 +140,16 @@ object ProfilePage {
         card.addView(V2.divider(ctx))
         LanController.init(ctx)
         val pairing = LanController.currentPairing(ctx)
+        val lanAll = LanController.pairings(ctx)
         card.addView(
             realEntryRow(
                 ctx,
                 "局域网直连",
-                if (pairing != null) "已配对 · " + pairing.deviceId + " · " + if (pairing.enabled) "已开启" else "已关闭"
-                else "家庭 Wi-Fi 内直连路由器（无需云端服务器）",
+                if (pairing != null) {
+                    "已配对 " + lanAll.size + " 台 · 当前 " + pairing.deviceId + " · " + if (pairing.enabled) "已开启" else "已关闭"
+                } else {
+                    "家庭 Wi-Fi 内直连路由器（无需云端服务器）"
+                },
             ) { host.openLanPairing() },
         )
         return card

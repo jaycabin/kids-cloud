@@ -158,7 +158,7 @@ chmod 755 "$${_R}/run/kids-remote"
 chmod 600 "$${_R}/etc/config/kids-remote" 2>/dev/null
 # sysupgrade 保留：/etc/config/ 本身默认保留；/etc/kids-remote/（CA 链 + 状态 + 题库/key）需登记。
 # 等价的手动命令见 README「sysupgrade 保留」。
-for _p in /etc/kids-remote /etc/config/kids-remote; do
+for _p in /etc/config/kids-remote /etc/kids-remote/client-ca.crt /etc/kids-remote/ota.pub /etc/kids-remote/pair_key /etc/kids-remote/pair.token /etc/kids-remote/quiz.key /etc/kids-remote/questions.json /etc/kids-remote/banks/ /etc/kids-remote/grades.map /etc/kids-remote/ota/ /etc/kids-remote/state.json /etc/kids-remote/whitelist.txt /etc/kids-remote/walled-garden.list /etc/kids-remote/block-ips.list /etc/kids-remote/dnsmasq-block.conf /etc/kids-remote/blocks/ /etc/kids-remote/exam/; do
 	grep -qxF "$$_p" "$${_R}/etc/sysupgrade.conf" 2>/dev/null || echo "$$_p" >> "$${_R}/etc/sysupgrade.conf"
 done
 # 本地答题页运行条件（quiz.key 随机生成 600、题库 600、目录权限）：幂等脚本，

@@ -36,7 +36,7 @@ ota_http() { # method url token bodyfile outfile
 	[ -n "$_url" ] || return 2
 	if command -v uclient-fetch >/dev/null 2>&1; then
 		if [ "$_m" = POST ]; then
-			uclient-fetch -q -T 30 -O "$_of" --header "Authorization: Bearer $_tok" --post-file "$_bf" "$_url" >/dev/null 2>&1
+			uclient-fetch -q -T 30 -O "$_of" --header "Authorization: Bearer $_tok" --header "Content-Type: application/json" --post-file "$_bf" "$_url" >/dev/null 2>&1
 		else
 			uclient-fetch -q -T 30 -O "$_of" --header "Authorization: Bearer $_tok" "$_url" >/dev/null 2>&1
 		fi
@@ -44,7 +44,7 @@ ota_http() { # method url token bodyfile outfile
 	fi
 	command -v curl >/dev/null 2>&1 || return 127
 	if [ "$_m" = POST ]; then
-		curl -fsS --max-time 30 -o "$_of" -H "Authorization: Bearer $_tok" --data-binary @"$_bf" "$_url" >/dev/null 2>&1
+		curl -fsS --max-time 30 -o "$_of" -H "Authorization: Bearer $_tok" -H "Content-Type: application/json" --data-binary @"$_bf" "$_url" >/dev/null 2>&1
 	else
 		curl -fsS --max-time 30 -o "$_of" -H "Authorization: Bearer $_tok" "$_url" >/dev/null 2>&1
 	fi
@@ -64,7 +64,7 @@ ota_token() {
 	fi
 	ota_ensure || return 1
 	_b="$OTA_TMP/token.body.$$"; _o="$OTA_TMP/token.out.$$"
-	printf '{"device_id":"%s","secret":"%s"}' "$(json_escape "$DEVICE_ID")" "$(json_escape "$MQTT_SECRET")" >"$_b" 2>/dev/null || return 1
+	printf '{"device_id":"%s","secret":"%s","aud":"ota"}' "$(json_escape "$DEVICE_ID")" "$(json_escape "$MQTT_SECRET")" >"$_b" 2>/dev/null || return 1
 	chmod 600 "$_b" 2>/dev/null || true
 	ota_http POST "${OTA_BASE%/}/api/device/token" '' "$_b" "$_o" || { rm -f "$_b" "$_o"; return 1; }
 	rm -f "$_b" 2>/dev/null
@@ -161,6 +161,8 @@ ota_fetch_manifest() { # -> manifest file; sets OTA_FETCH_RC
 }
 
 ota_check() { # [force]
+	# config_load 可能在 source 之后执行；每次调用时重新取 API base。
+	OTA_BASE=${EXAM_API_BASE:-$OTA_BASE}
 	[ "${OTA_ENABLED:-0}" = 1 ] || return 0
 	[ -n "${OTA_BASE:-}" ] || return 0
 	ota_ensure || return 1
@@ -189,6 +191,7 @@ ota_emit() { # type data
 }
 
 ota_install() { # [manifest_id version]
+	OTA_BASE=${EXAM_API_BASE:-$OTA_BASE}
 	[ "${OTA_ENABLED:-0}" = 1 ] || return 1
 	ota_ensure || return 1
 	[ -s "$OTA_MANIFEST" ] || { ota_check force >/dev/null 2>&1 || true; }
@@ -196,7 +199,9 @@ ota_install() { # [manifest_id version]
 	ota_manifest_verify "$OTA_MANIFEST"
 	_rc=$?
 	[ "$_rc" -eq 0 ] || { ota_emit ota.result "{\"ok\":false,\"reason\":\"verify_rc_$_rc\"}"; return 1; }
-	[ -n "${1:-}" ] && [ "$1" != "$OTA_M_VERSION" ] && { ota_emit ota.result '{"ok":false,"reason":"manifest_id_mismatch"}'; return 1; }
+	# F17：manifest_id 是商家固件记录 id，不在签名 manifest 中，不能用它和 version 比较。
+	# 真正的版本校验只看第 2 参数（version）；第 1 参数仅作任务关联，必须为数字/短标识但不参与验签。
+	case "${1:-}" in *[!A-Za-z0-9._-]*) ota_emit ota.result '{"ok":false,"reason":"manifest_id_invalid"}'; return 1 ;; esac
 	[ -n "${2:-}" ] && [ "$2" != "$OTA_M_VERSION" ] && { ota_emit ota.result '{"ok":false,"reason":"version_mismatch"}'; return 1; }
 	ota_in_window || { ota_emit ota.result '{"ok":false,"reason":"outside_window"}'; return 2; }
 	# 空间：>= 镜像 2 倍（manifest size 可选；默认要求 16MB）

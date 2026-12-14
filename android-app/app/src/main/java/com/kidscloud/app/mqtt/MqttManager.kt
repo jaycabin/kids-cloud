@@ -451,6 +451,8 @@ object MqttManager {
         val generation: Int,
         val client: MqttAsyncClient,
         val options: MqttConnectOptions,
+        /** S17：被本次重连替换的旧 client，需在建立新连接前关闭，避免线程/连接累积。 */
+        val previous: MqttAsyncClient? = null,
     )
 
     /** 在锁内装配新连接并递增 generation（旧连接的回调/消息自动失效）。 */
@@ -465,16 +467,19 @@ object MqttManager {
         // 契约 §2.1：clientid = app:{user_id}:{8–32 位随机}，避免同账号多端互踢。
         val clientId = CLIENT_ID_PREFIX + user + ":" + randomClientSuffix()
         Logx.i("MQTT 默认端口=" + BuildConfig.MQTT_PORT + "（可在「服务器设置」覆盖）")
+        val previous = client
         val mqttClient = MqttAsyncClient(currentBrokerUrl(), clientId, MemoryPersistence())
         val options = buildConnectOptions(user)
         client = mqttClient
-        ConnectAttempt(gen, mqttClient, options)
+        ConnectAttempt(gen, mqttClient, options, previous)
     }
 
     private suspend fun connectAndSubscribe() {
         val attempt = prepareConnectAttempt()
         val mqttClient = attempt.client
         val gen = attempt.generation
+        // S17：正常断线重连路径先关闭被替换的旧 client（原实现直接覆盖 client 导致泄漏）。
+        attempt.previous?.let { closeClientQuietly(it) }
 
         mqttClient.setCallback(createCallback(gen))
         _state.value = MqttState.Connecting

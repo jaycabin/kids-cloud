@@ -337,13 +337,30 @@ validate_payload() { # payload
 	}
 
 	case "$_action" in
-		quiz.unlock | quiz.extend)
+		quiz.unlock)
 			params_schema_ok 'minutes' "$_params" || {
 				_invalid 1001 'params schema violation'
 				return 1
 			}
 			_min=$(jf_get "$_payload" '@.params.minutes')
 			[ -n "$_min" ] || _min=${QUIZ_UNLOCK_MINUTES:-15}
+			valid_uint_range "$_min" 1 "${MAX_UNLOCK_MINUTES:-240}" || {
+				_invalid 1001 'minutes out of range'
+				return 1
+			}
+			V_MINUTES=$_min
+			;;
+		quiz.extend)
+			# F18：extend 必须显式 minutes，不再静默补默认（避免误延长 15 分钟）
+			params_schema_ok 'minutes' "$_params" || {
+				_invalid 1001 'params schema violation'
+				return 1
+			}
+			_min=$(jf_get "$_payload" '@.params.minutes')
+			[ -n "$_min" ] || {
+				_invalid 1001 'minutes required for quiz.extend'
+				return 1
+			}
 			valid_uint_range "$_min" 1 "${MAX_UNLOCK_MINUTES:-240}" || {
 				_invalid 1001 'minutes out of range'
 				return 1

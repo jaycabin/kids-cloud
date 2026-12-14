@@ -1,6 +1,6 @@
 /**
  * routes/ota-jobs.js — OTA 任务台（docs/15 §2.1）。
- * 规则：firmware 必须存在；target type all/model/devices（model 需 model；devices 需设备存在）；
+ * 规则：firmware 必须存在且 status=published（A12：draft/archived 不可建任务）；target type all/model/devices（model 需 model；devices 需设备存在）；
  * rollout_percent 1–100；创建后 status=queued（不真正下发：路由器 OTA 未实现，标 stub）；
  * cancel 仅 queued/running，否则 409。
  */
@@ -82,8 +82,11 @@ export function registerOtaJobRoutes(app, deps) {
     if (!can(request.admin.role, 'ota:write')) throw new AppError(403, 'forbidden');
     const body = parseBody(createSchema, request.body);
 
-    const firmwareResult = await db.query('SELECT id, version, model FROM firmware WHERE id = $1', [body.firmware_id]);
+    const firmwareResult = await db.query('SELECT id, version, model, status FROM firmware WHERE id = $1', [body.firmware_id]);
     if (!firmwareResult.rows[0]) throw new AppError(404, 'firmware_not_found');
+    if (firmwareResult.rows[0].status !== 'published') {
+      throw new AppError(400, 'firmware_not_published', { message: `firmware_status_${firmwareResult.rows[0].status}_not_published` });
+    }
 
     // 目标校验（契约 §2.1）
     let target = body.target;

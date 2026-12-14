@@ -51,6 +51,33 @@ class EventSyncRulesTest {
     }
 
     @Test
+    fun s14ErrorClassificationAndNotice() {
+        assertEquals(EventSyncRules.EventSyncError.UNAUTHORIZED, EventSyncRules.errorFor("UNAUTHORIZED"))
+        assertEquals(EventSyncRules.EventSyncError.RATE_LIMITED, EventSyncRules.errorFor("RATE_LIMITED"))
+        assertEquals(EventSyncRules.EventSyncError.SERVER, EventSyncRules.errorFor("SERVER_ERROR"))
+        assertEquals(EventSyncRules.EventSyncError.NETWORK, EventSyncRules.errorFor("TIMEOUT"))
+        assertEquals(EventSyncRules.EventSyncError.NETWORK, EventSyncRules.errorFor("NETWORK"))
+        assertEquals(EventSyncRules.EventSyncError.TLS, EventSyncRules.errorFor("TLS"))
+        assertEquals(EventSyncRules.EventSyncError.OTHER, EventSyncRules.errorFor("UNKNOWN"))
+        assertEquals(null, EventSyncRules.notice(null))
+        assertTrue(EventSyncRules.notice(EventSyncRules.EventSyncError.UNAUTHORIZED)!!.contains("重新登录"))
+        assertTrue(EventSyncRules.notice(EventSyncRules.EventSyncError.RATE_LIMITED)!!.contains("频繁"))
+        assertTrue(EventSyncRules.notice(EventSyncRules.EventSyncError.SERVER)!!.contains("重试"))
+    }
+
+    @Test
+    fun s20AckQueueMergeDedupAndBatch() {
+        val merged = EventSyncRules.AckQueueRules.merge(listOf("e1", "e2", "e1"), listOf("e3", " ", "e2"))
+        assertEquals(listOf("e1", "e2", "e3"), merged)
+        val (batch, rest) = EventSyncRules.AckQueueRules.takeBatch(listOf("e1", "e2", "e3"), limit = 2)
+        assertEquals(listOf("e1", "e2"), batch)
+        assertEquals(listOf("e3"), rest)
+        // 去重保序 + 上限
+        val many = (1..600).map { "id" + it }
+        assertEquals(EventSyncRules.AckQueueRules.MAX_QUEUE, EventSyncRules.AckQueueRules.merge(emptyList(), many).size)
+    }
+
+    @Test
     fun mergeEmptyPagesHasNoNextSince() {
         val merged = EventSyncRules.mergePages(emptyList())
         assertTrue(merged.events.isEmpty())

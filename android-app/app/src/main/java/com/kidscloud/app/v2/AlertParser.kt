@@ -39,7 +39,8 @@ object AlertParser {
         val title = json.optString("title", "").trim().ifBlank { AlertRules.titleFor(type) }
         val body = json.optString("body", "").trim().ifBlank { AlertRules.bodyFor(type, name, mac) }
         val acked = json.optBoolean("acked", false)
-        val fallbackId = deviceId + "|" + type + "|" + (ts / 600)
+        // S15：兜底 id 用精确秒 + data 指纹，避免同设备/同类型 10 分钟内不同事件碰撞。
+        val fallbackId = AlertRules.fallbackEventId(deviceId, type, ts, dataFingerprint(data))
         return AlertEvent(
             eventId = eventId.ifBlank { fallbackId },
             deviceId = deviceId,
@@ -51,6 +52,15 @@ object AlertParser {
             childName = name,
             read = acked,
         )
+    }
+
+    /** data 规范化指纹（键排序 + 字符串值；不依赖 JSON 键顺序），用于缺 event_id 时的兜底去重。 */
+    private fun dataFingerprint(data: JSONObject?): String {
+        if (data == null) return ""
+        val keys = data.keys().asSequence().toList().sorted()
+        if (keys.isEmpty()) return ""
+        val canonical = keys.joinToString("&") { key -> key + "=" + data.opt(key)?.toString().orEmpty() }
+        return Integer.toHexString(canonical.hashCode())
     }
 
     /** critical→high、warning→normal、info→low；未知默认 normal。 */

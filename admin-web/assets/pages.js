@@ -12,7 +12,7 @@
  * 不使用内联事件处理器（CSP 友好）；会话不写入 localStorage/sessionStorage。
  */
 
-import { ApiError, api } from './api.js?v=2.5.3';
+import { ApiError, api } from './api.js?v=2.5.6';
 
 export { ApiError, api };
 
@@ -148,11 +148,13 @@ export function fmtNumber(value) {
   }
 }
 
-/** 剩余天数（向上取整，负数=已过期）。 */
+/** 剩余天数（未到期向上取整；已过期返回负数，不足 24h 记 -1，避免显示“今天到期/剩 0 天”）。 */
 export function daysLeft(value) {
   const ts = toTs(value);
   if (ts === null) return null;
-  return Math.ceil((ts - Date.now()) / DAY_MS);
+  const diff = ts - Date.now();
+  if (diff > 0) return Math.ceil(diff / DAY_MS);
+  return -Math.max(1, Math.ceil(-diff / DAY_MS));
 }
 
 export function daysLeftText(value) {
@@ -166,6 +168,7 @@ export function daysLeftText(value) {
 export function daysLeftTone(value) {
   const d = daysLeft(value);
   if (d === null) return 'muted';
+  if (d < 0) return 'danger';
   if (d <= 7) return 'danger';
   if (d <= 30) return 'warn';
   return 'success';
@@ -1458,7 +1461,12 @@ export async function renderDevices(app) {
   const statusSelect = view.querySelector('[data-filter-status]');
   const onlineSelect = view.querySelector('[data-filter-online]');
   let lastItems = [];
+  const selected = new Set();
   view.querySelector('[data-act="export-devices"]').addEventListener('click', () => exportDevicesCsv(lastItems));
+  const batchActionOptions = [
+    ['net.block', '断网'], ['net.allow', '限时放行'], ['quiz.enable', '开启答题'],
+    ['quiz.disable', '关闭答题'], ['config.resend', '重发配置'], ['ota.check', '检查 OTA'],
+  ];
 
   async function load() {
     showLoading(list, 7);
@@ -1500,8 +1508,21 @@ export async function renderDevices(app) {
       return;
     }
 
-    list.innerHTML = `<div class="card">${dataTable({
+    for (const id of [...selected]) if (!page.items.some((row) => row.device_id === id)) selected.delete(id);
+    const batchBar = `<div class="batch-bar" data-batch-bar>
+      <label class="batch-check"><input type="checkbox" data-act="batch-all" /> 全选本页</label>
+      <select class="select input-sm" data-batch-action>${batchActionOptions.map(([v, l]) => `<option value="${v}">${l}</option>`).join('')}</select>
+      <button class="btn btn-primary btn-sm" type="button" data-act="batch-submit" disabled>批量执行</button>
+      <span class="batch-count" data-batch-count>已选 0 台</span>
+      <span class="batch-hint">逐台下发到各自设备 topic，不广播；逐台审计</span>
+    </div>`;
+    list.innerHTML = `<div class="card">${batchBar}${dataTable({
       columns: [
+        {
+          label: '',
+          class: 'batch-col',
+          render: (row) => `<input type="checkbox" data-act="select-row" data-id="${esc(row.device_id)}" ${selected.has(row.device_id) ? 'checked' : ''} aria-label="选择设备 ${esc(row.device_id)}" />`,
+        },
         {
           label: '设备 ID',
           render: (row) => `<div class="cell-main mono">${esc(row.device_id || '—')}</div>
@@ -1550,6 +1571,27 @@ export async function renderDevices(app) {
       },
     });
     bindActs(list, {
+      'select-row': (el, event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        const id = el.dataset.id;
+        if (selected.has(id)) selected.delete(id); else selected.add(id);
+        el.checked = selected.has(id);
+        syncBatchBar();
+      },
+      'batch-all': (el, event) => {
+        event.preventDefault();
+        const ids = page.items.map((row) => row.device_id);
+        const all = ids.every((id) => selected.has(id));
+        ids.forEach((id) => (all ? selected.delete(id) : selected.add(id)));
+        list.querySelectorAll('[data-act="select-row"]').forEach((box) => { box.checked = selected.has(box.dataset.id); });
+        syncBatchBar();
+      },
+      'batch-submit': () => {
+        if (selected.size === 0) { toast('请先勾选设备', { type: 'error' }); return; }
+        const action = list.querySelector('[data-batch-action]')?.value || 'net.block';
+        openBatchActionModal(app, [...selected], action, batchActionOptions, load);
+      },
       row: (el) => openDeviceDrawer(app, el.dataset.id, load),
       detail: (el, event) => {
         event.stopPropagation();
@@ -1560,6 +1602,21 @@ export async function renderDevices(app) {
         app.navigate(`#/families/${encodeURIComponent(el.dataset.id)}`);
       },
     });
+    syncBatchBar();
+  }
+
+  function syncBatchBar() {
+    const bar = list.querySelector('[data-batch-bar]');
+    if (!bar) return;
+    const boxes = [...list.querySelectorAll('[data-act="select-row"]')];
+    const countEl = bar.querySelector('[data-batch-count]');
+    const submit = bar.querySelector('[data-act="batch-submit"]');
+    const all = bar.querySelector('[data-act="batch-all"]');
+    const ids = boxes.map((box) => box.dataset.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selected.has(id));
+    if (countEl) countEl.textContent = `已选 ${selected.size} 台`;
+    if (submit) submit.disabled = selected.size === 0;
+    if (all) all.checked = allChecked;
   }
 
   function resetFilters() {
@@ -1832,6 +1889,43 @@ function isValidIpv4Cidr(value) {
   return octets.every((n) => n >= 0 && n <= 255) && prefix >= 0 && prefix <= 32;
 }
 
+/** 批量动作弹窗：确认影响台数 + 逐台结果；后端按 deviceId 逐台发布。 */
+export function openBatchActionModal(app, deviceIds, actionId, options, onDone) {
+  const label = (options.find(([id]) => id === actionId) || [actionId, actionId])[1];
+  const fields = [];
+  if (actionId === 'net.allow') {
+    fields.push(formField({ label: '时长（分钟，1–240）', name: 'minutes', type: 'number', value: '30', required: true, min: 1, max: 240 }));
+  }
+  fields.push(formField({ label: '操作原因', name: 'reason', type: 'textarea', required: true, placeholder: '必填，将写入每台设备的审计日志' }));
+  return formModal({
+    title: `批量执行：${label}`,
+    subtitle: `将影响 ${deviceIds.length} 台设备`,
+    bodyHtml: `<div class="banner warn">${icon('alertTriangle', 16)}将逐台向各自设备 topic 下发，不会广播；每台单独审计。请确认设备清单。</div>
+      <div class="batch-targets mono">${deviceIds.map(esc).join('、')}</div>
+      <div class="form-grid" style="grid-template-columns:1fr">${fields.join('')}</div>`,
+    submitText: `确认执行（${deviceIds.length} 台）`,
+    danger: actionId === 'net.block' || actionId === 'quiz.disable',
+    validate: (values) => {
+      const errors = {};
+      if (String(values.reason || '').trim().length < 2) errors.reason = '请填写至少 2 个字符的操作原因';
+      if (actionId === 'net.allow') {
+        const m = Number(values.minutes);
+        if (!Number.isInteger(m) || m < 1 || m > 240) errors.minutes = '时长需为 1–240 的整数分钟';
+      }
+      return errors;
+    },
+    onSubmit: async (values) => {
+      const params = actionId === 'net.allow' ? { minutes: Number(values.minutes) } : {};
+      const result = await app.api.batchDeviceActions({ action: actionId, device_ids: deviceIds, params, reason: String(values.reason).trim() });
+      const rows = (result.results || []).map((r) => `<div class="batch-result-row ${r.ok ? 'ok' : 'fail'}">${r.ok ? '✓' : '✗'} <span class="mono">${esc(r.device_id)}</span> <span>${r.ok ? '已提交' : esc(r.error || '失败')}</span></div>`).join('');
+      openDrawer({ title: '批量执行结果', subtitle: `${label} · 成功 ${result.success || 0} / 失败 ${result.failed || 0}`, bodyHtml: `<div class="batch-results">${rows || '<div class="cell-muted">无结果</div>'}</div>` });
+      toast(`批量动作完成：成功 ${result.success || 0} 台，失败 ${result.failed || 0} 台`);
+      if (onDone) await onDone();
+      return result;
+    },
+  });
+}
+
 /** 设备别名弹窗：同型号/同固件批量设备的人类可读标识（不改变 device_id）。 */
 export function openDeviceAliasModal(app, deviceId, currentName, onDone) {
   return formModal({
@@ -2056,6 +2150,21 @@ export async function renderFamilies(app) {
         app.navigate(`#/families/${encodeURIComponent(el.dataset.id)}`);
       },
     });
+    syncBatchBar();
+  }
+
+  function syncBatchBar() {
+    const bar = list.querySelector('[data-batch-bar]');
+    if (!bar) return;
+    const boxes = [...list.querySelectorAll('[data-act="select-row"]')];
+    const countEl = bar.querySelector('[data-batch-count]');
+    const submit = bar.querySelector('[data-act="batch-submit"]');
+    const all = bar.querySelector('[data-act="batch-all"]');
+    const ids = boxes.map((box) => box.dataset.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selected.has(id));
+    if (countEl) countEl.textContent = `已选 ${selected.size} 台`;
+    if (submit) submit.disabled = selected.size === 0;
+    if (all) all.checked = allChecked;
   }
 
   function resetFilters() {
@@ -2420,6 +2529,21 @@ export async function renderOrders(app) {
         app.navigate(`#/families/${encodeURIComponent(el.dataset.id)}`);
       },
     });
+    syncBatchBar();
+  }
+
+  function syncBatchBar() {
+    const bar = list.querySelector('[data-batch-bar]');
+    if (!bar) return;
+    const boxes = [...list.querySelectorAll('[data-act="select-row"]')];
+    const countEl = bar.querySelector('[data-batch-count]');
+    const submit = bar.querySelector('[data-act="batch-submit"]');
+    const all = bar.querySelector('[data-act="batch-all"]');
+    const ids = boxes.map((box) => box.dataset.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selected.has(id));
+    if (countEl) countEl.textContent = `已选 ${selected.size} 台`;
+    if (submit) submit.disabled = selected.size === 0;
+    if (all) all.checked = allChecked;
   }
 
   function resetFilters() {
@@ -2639,7 +2763,7 @@ export async function renderCodes(app) {
           label: '',
           class: 'actions',
           render: (row) =>
-            app.can('codes:write') && row.status !== 'revoked'
+            app.can('codes:write') && row.status === 'unused'
               ? `<button class="btn btn-danger btn-sm" type="button" data-act="revoke" data-code="${esc(row.code || '')}">作废</button>`
               : '',
         },
@@ -2669,6 +2793,21 @@ export async function renderCodes(app) {
         app.navigate(`#/families/${encodeURIComponent(el.dataset.id)}`);
       },
     });
+    syncBatchBar();
+  }
+
+  function syncBatchBar() {
+    const bar = list.querySelector('[data-batch-bar]');
+    if (!bar) return;
+    const boxes = [...list.querySelectorAll('[data-act="select-row"]')];
+    const countEl = bar.querySelector('[data-batch-count]');
+    const submit = bar.querySelector('[data-act="batch-submit"]');
+    const all = bar.querySelector('[data-act="batch-all"]');
+    const ids = boxes.map((box) => box.dataset.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selected.has(id));
+    if (countEl) countEl.textContent = `已选 ${selected.size} 台`;
+    if (submit) submit.disabled = selected.size === 0;
+    if (all) all.checked = allChecked;
   }
 
   function resetFilters() {
@@ -2696,7 +2835,7 @@ export async function renderCodes(app) {
   });
   bindActs(view.querySelector('.page-head'), {
     generate: () => openGenerateCodesModal(app, () => load()),
-    export: () => exportCodes(app, state.batch),
+    export: () => exportCodes(app, state.batch, state.status),
     refresh: () => load(),
   });
   bindActs(view.querySelector('.toolbar'), { refresh: load, reset: resetFilters });
@@ -2704,9 +2843,9 @@ export async function renderCodes(app) {
   await load();
 }
 
-async function exportCodes(app, batch) {
+async function exportCodes(app, batch, status) {
   try {
-    const result = await app.api.exportActivationCodes(batch || undefined);
+    const result = await app.api.exportActivationCodes(batch || undefined, status || undefined);
     toast(`已导出 ${result.filename || 'CSV'}${result.size ? `（${Math.max(1, Math.round(result.size / 1024))} KB）` : ''}`);
   } catch (error) {
     toastApiError(error, '导出失败');
@@ -2904,11 +3043,11 @@ export async function renderService(app) {
         { label: '到期时间', render: (row) => fmtDate(row.service_expires_at) },
         {
           label: '剩余',
-          render: (row) =>
-            badge(
-              row.days_left === undefined || row.days_left === null ? daysLeftText(row.service_expires_at) : `剩余 ${row.days_left} 天`,
-              daysLeftTone(row.service_expires_at),
-            ),
+          render: (row) => {
+            const left = row.days_left === undefined || row.days_left === null ? daysLeft(row.service_expires_at) : Number(row.days_left);
+            const text = left === null ? '—' : row.expired || left < 0 ? `已过期 ${Math.abs(left)} 天` : left === 0 ? '今天到期' : `剩余 ${left} 天`;
+            return badge(text, daysLeftTone(row.service_expires_at));
+          },
         },
         { label: '状态', render: (row) => serviceStatusBadge(row.status) },
         {
@@ -4122,8 +4261,8 @@ async function openCreateOtaModal(app, onDone) {
       updatePreview();
       void (async () => {
         try {
-          const page = normalizePage(await app.api.devices({ page: 1, page_size: 200, status: 'active' }));
-          activeDevices = page.items;
+          // A16：active 设备同样循环分页（page_size 上限 100），避免 >100 台时目标数被截断
+          activeDevices = await fetchAllDeviceRows(app, { status: 'active' });
         } catch {
           activeDevices = [];
         }
@@ -4627,6 +4766,21 @@ export async function renderTickets(app) {
       reset: () => resetFilters(),
       'create-ticket': () => openCreateTicketModal(app, () => load()),
     });
+    syncBatchBar();
+  }
+
+  function syncBatchBar() {
+    const bar = list.querySelector('[data-batch-bar]');
+    if (!bar) return;
+    const boxes = [...list.querySelectorAll('[data-act="select-row"]')];
+    const countEl = bar.querySelector('[data-batch-count]');
+    const submit = bar.querySelector('[data-act="batch-submit"]');
+    const all = bar.querySelector('[data-act="batch-all"]');
+    const ids = boxes.map((box) => box.dataset.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selected.has(id));
+    if (countEl) countEl.textContent = `已选 ${selected.size} 台`;
+    if (submit) submit.disabled = selected.size === 0;
+    if (all) all.checked = allChecked;
   }
 
   function resetFilters() {
@@ -6479,12 +6633,25 @@ export function deviceActionText(action) {
   return DEVICE_ACTION_LABELS[action] || action || '—';
 }
 
-/** 设备基础信息映射（在线/家庭/型号）：一次拉取设备列表用于各云的关联列。 */
+/** 循环分页拉取设备（A16：后端 page_size 上限 100，不能一次拉 200；最多 100 页/1 万台保护）。 */
+async function fetchAllDeviceRows(app, params = {}) {
+  const rows = [];
+  let total = Infinity;
+  for (let pageNo = 1; pageNo <= 100; pageNo += 1) {
+    const page = normalizePage(await app.api.devices({ page: pageNo, page_size: 100, ...params }));
+    rows.push(...page.items);
+    total = Number(page.total) || rows.length;
+    if (page.items.length === 0 || rows.length >= total || page.items.length < 100) break;
+  }
+  return rows;
+}
+
+/** 设备基础信息映射（在线/家庭/型号）：分页拉全量设备列表用于各云的关联列。 */
 async function fetchDeviceMap(app) {
   const map = new Map();
   try {
-    const page = normalizePage(await app.api.devices({ page: 1, page_size: 200 }));
-    for (const row of page.items) map.set(row.device_id, row);
+    const rows = await fetchAllDeviceRows(app);
+    for (const row of rows) map.set(row.device_id, row);
   } catch {
     /* 关联信息缺失时列显示 — */
   }
@@ -6931,6 +7098,21 @@ export async function renderEvents(app) {
       },
       reset: resetFilters,
     });
+    syncBatchBar();
+  }
+
+  function syncBatchBar() {
+    const bar = list.querySelector('[data-batch-bar]');
+    if (!bar) return;
+    const boxes = [...list.querySelectorAll('[data-act="select-row"]')];
+    const countEl = bar.querySelector('[data-batch-count]');
+    const submit = bar.querySelector('[data-act="batch-submit"]');
+    const all = bar.querySelector('[data-act="batch-all"]');
+    const ids = boxes.map((box) => box.dataset.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selected.has(id));
+    if (countEl) countEl.textContent = `已选 ${selected.size} 台`;
+    if (submit) submit.disabled = selected.size === 0;
+    if (all) all.checked = allChecked;
   }
 
   function resetFilters() {
@@ -7119,6 +7301,21 @@ export async function renderCommands(app) {
       },
       reset: resetFilters,
     });
+    syncBatchBar();
+  }
+
+  function syncBatchBar() {
+    const bar = list.querySelector('[data-batch-bar]');
+    if (!bar) return;
+    const boxes = [...list.querySelectorAll('[data-act="select-row"]')];
+    const countEl = bar.querySelector('[data-batch-count]');
+    const submit = bar.querySelector('[data-act="batch-submit"]');
+    const all = bar.querySelector('[data-act="batch-all"]');
+    const ids = boxes.map((box) => box.dataset.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selected.has(id));
+    if (countEl) countEl.textContent = `已选 ${selected.size} 台`;
+    if (submit) submit.disabled = selected.size === 0;
+    if (all) all.checked = allChecked;
   }
 
   function resetFilters() {
@@ -7320,6 +7517,21 @@ export async function renderOta(app) {
       },
       reset: resetFilters,
     });
+    syncBatchBar();
+  }
+
+  function syncBatchBar() {
+    const bar = list.querySelector('[data-batch-bar]');
+    if (!bar) return;
+    const boxes = [...list.querySelectorAll('[data-act="select-row"]')];
+    const countEl = bar.querySelector('[data-batch-count]');
+    const submit = bar.querySelector('[data-act="batch-submit"]');
+    const all = bar.querySelector('[data-act="batch-all"]');
+    const ids = boxes.map((box) => box.dataset.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selected.has(id));
+    if (countEl) countEl.textContent = `已选 ${selected.size} 台`;
+    if (submit) submit.disabled = selected.size === 0;
+    if (all) all.checked = allChecked;
   }
 
   function resetFilters() {
@@ -7558,6 +7770,21 @@ export async function renderAppVersions(app) {
         }
       },
     });
+    syncBatchBar();
+  }
+
+  function syncBatchBar() {
+    const bar = list.querySelector('[data-batch-bar]');
+    if (!bar) return;
+    const boxes = [...list.querySelectorAll('[data-act="select-row"]')];
+    const countEl = bar.querySelector('[data-batch-count]');
+    const submit = bar.querySelector('[data-act="batch-submit"]');
+    const all = bar.querySelector('[data-act="batch-all"]');
+    const ids = boxes.map((box) => box.dataset.id);
+    const allChecked = ids.length > 0 && ids.every((id) => selected.has(id));
+    if (countEl) countEl.textContent = `已选 ${selected.size} 台`;
+    if (submit) submit.disabled = selected.size === 0;
+    if (all) all.checked = allChecked;
   }
 
   function resetFilters() {

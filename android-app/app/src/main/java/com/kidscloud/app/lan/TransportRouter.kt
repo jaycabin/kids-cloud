@@ -33,7 +33,8 @@ object TransportRouter {
         val lanParams = params ?: cloudRequest?.let { cloudRequestToParams(it) }
         if (LanController.canAttempt(context, deviceId)) {
             try {
-                val ack = LanController.execute(context, action, lanParams, commandId)
+                // S07：显式传目标 deviceId，仅匹配该设备的配对
+                val ack = LanController.execute(context, deviceId, action, lanParams, commandId)
                 when {
                     ack.code == 0 -> return@withContext RoutedCommandResult(
                         via = LanTransport.LAN,
@@ -60,7 +61,20 @@ object TransportRouter {
                 }
             } catch (e: LanApiException) {
                 if (e.kind == LanErrorKind.UNAUTHORIZED) {
-                    LanController.onTokenInvalid(context)
+                    // S09：401 只清目标设备配对（不影响其他 LAN 设备/云端），随后回退云端；无机端则提示重配
+                    LanController.onTokenInvalid(context, deviceId)
+                    val cloud = executeCloud(context, deviceId, action, params, cloudRequest, commandId)
+                    return@withContext cloud?.copy(
+                        fallbackFromLan = true,
+                        message = "局域网令牌失效，已清除该设备配对并回退云端：" + cloud.message,
+                    ) ?: RoutedCommandResult(
+                        via = LanTransport.LAN,
+                        succeeded = false,
+                        code = 0,
+                        commandId = commandId,
+                        message = "局域网令牌失效，已清除该设备配对，请重新配对；且未登录云端",
+                        fallbackFromLan = true,
+                    )
                 }
                 if (!LanFallbackPolicy.shouldFallback(e.kind)) {
                     return@withContext RoutedCommandResult(
@@ -132,12 +146,19 @@ object TransportRouter {
         return try {
             if (cloudRequest != null && cloudRequest.action in CloudActionCatalog.PARENT_CLOUD_ACTIONS) {
                 val ack = V2RealRepository.deviceAction(deviceId, cloudRequest)
+                // S19：成功必须 ok=true 且已发布（published=true）；仅受理未发布 → 未成功并明确提示稍后重试
+                val succeeded = ack.ok && ack.published
+                val message = when {
+                    !ack.ok -> "云端拒绝该动作"
+                    ack.published -> "云端已受理并已发布（" + ack.status + "）"
+                    else -> "云端已受理但尚未发布（设备可能离线），请稍后重试（" + ack.status + "）"
+                }
                 RoutedCommandResult(
                     via = LanTransport.CLOUD,
-                    succeeded = ack.ok,
+                    succeeded = succeeded,
                     code = 0,
                     commandId = ack.commandId.ifBlank { commandId },
-                    message = if (ack.ok) "云端已受理（" + ack.status + "）" else "云端拒绝该动作",
+                    message = message,
                 )
             } else {
                 val execution = MqttManager.executeCommand(deviceId, action, params, commandId = commandId)
@@ -175,9 +196,14 @@ object TransportRouter {
         return params
     }
 
-    fun label(context: Context): String = when {
-        LanController.canAttempt(context, LanController.cachedStatus()?.deviceId ?: LanController.currentPairing(context)?.deviceId ?: "") ->
-            "局域网直连"
+    /** 状态标识；传 deviceId 时按该设备是否 LAN 可用来判定（云端多设备互不影响）。 */
+    fun label(context: Context, deviceId: String? = null): String = when {
+        deviceId != null -> when {
+            LanController.canAttempt(context, deviceId) -> "局域网直连"
+            V2RealRepository.hasSession(context) -> "云端"
+            else -> "未连接"
+        }
+        LanController.anyCanAttempt(context) -> "局域网直连"
         V2RealRepository.hasSession(context) -> "云端"
         else -> "未连接"
     }

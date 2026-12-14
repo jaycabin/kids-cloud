@@ -1683,3 +1683,21 @@ body { background: linear-gradient(180deg, #F7F9FC 0%, #F2F5F9 100%); }
   .page-head-actions .btn { flex: 0 0 auto; min-height: 38px; }
   .page-head-actions .btn-sm { padding-left: 14px; padding-right: 14px; }
 }
+
+/* M5 批量动作：勾选本页 + 逐台结果；不广播 */
+.batch-bar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 10px 14px; border-bottom: 1px solid var(--border); background: var(--bg); border-radius: 14px 14px 0 0; }
+.batch-check { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--t2); white-space: nowrap; }
+.batch-col { width: 36px; }
+.batch-col input, .batch-check input { width: 16px; height: 16px; accent-color: var(--brand); }
+.batch-count { font-size: 12px; color: var(--t2); }
+.batch-hint { font-size: 11px; color: var(--t3); margin-left: auto; }
+.batch-targets { font-size: 12px; color: var(--t2); background: var(--bg); border: 1px solid var(--border); border-radius: 10px; padding: 9px 11px; margin-bottom: 10px; word-break: break-all; max-height: 96px; overflow: auto; }
+.batch-results { display: flex; flex-direction: column; gap: 8px; }
+.batch-result-row { display: flex; align-items: center; gap: 8px; padding: 9px 11px; border-radius: 10px; border: 1px solid var(--border); font-size: 13px; }
+.batch-result-row.ok { background: #F2FBF6; border-color: #BFE8D3; color: #116A44; }
+.batch-result-row.fail { background: #FFF6F6; border-color: #F7C9C9; color: #9B1C1C; }
+@media (max-width: 760px) {
+  .batch-hint { width: 100%; margin-left: 0; }
+  .batch-bar .select { flex: 1 1 130px; }
+  .batch-bar .btn { flex: 0 0 auto; }
+}

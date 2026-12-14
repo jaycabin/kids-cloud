@@ -35,7 +35,13 @@ const configSchema = z
 
 const createSchema = z.object({ name: z.string().min(1).max(64), grade: GRADE, subject: SUBJECT, config: configSchema });
 const patchSchema = z
-  .object({ name: z.string().min(1).max(64).optional(), config: configSchema.optional() })
+  .object({
+    name: z.string().min(1).max(64).optional(),
+    // A10：模板编辑表单含年级/学科，PATCH 不得静默丢弃（草稿可改；已发布仍拒绝）
+    grade: GRADE.optional(),
+    subject: SUBJECT.optional(),
+    config: configSchema.optional(),
+  })
   .refine((value) => Object.keys(value).length > 0, { message: 'at least one field required' });
 const publishSchema = z.object({ gray_percent: z.number().int().min(0).max(100).default(100) });
 const graySchema = z.object({ gray_percent: z.number().int().min(0).max(100) });
@@ -128,6 +134,14 @@ export function registerExamTemplateRoutes(app, deps) {
       if (body.name !== undefined) {
         values.push(body.name);
         sets.push(`name = $${values.length}`);
+      }
+      if (body.grade !== undefined) {
+        values.push(body.grade);
+        sets.push(`grade = $${values.length}`);
+      }
+      if (body.subject !== undefined) {
+        values.push(body.subject);
+        sets.push(`subject = $${values.length}`);
       }
       if (body.config !== undefined) {
         values.push(JSON.stringify(body.config));

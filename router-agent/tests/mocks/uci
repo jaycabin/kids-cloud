@@ -22,6 +22,40 @@ while [[ $# -gt 0 ]]; do
 	esac
 done
 
+# set / commit：最小写入支持（供 admin quiz.set 等本地管理接口测试）
+if [[ "${args[0]:-}" == "set" ]]; then
+	kv="${args[1]:-}"
+	key="${kv%%=*}"
+	val="${kv#*=}"
+	rest="${key#kids-remote.}"
+	section="${rest%%.*}"
+	option="${rest#*.}"
+	[ -n "${option:-}" ] || exit 1
+	[ -f "$cfg" ] || exit 1
+	tmp="${cfg}.tmp.$"
+	awk -v sec="$section" -v opt="$option" -v val="$val" '
+		BEGIN { done = 0; insec = 0 }
+		$1 == "config" {
+			if (insec && !done) { printf "\toption %s \047%s\047\n", opt, val; done = 1 }
+			name = $3; gsub(/\047/, "", name)
+			insec = (name == sec)
+			print; next
+		}
+		insec && $1 == "option" && $2 == opt {
+			if (!done) { printf "\toption %s \047%s\047\n", opt, val; done = 1 }
+			next
+		}
+		{ print }
+		END {
+			if (insec && !done) { printf "\toption %s \047%s\047\n", opt, val }
+		}
+	' "$cfg" >"$tmp" && mv -f "$tmp" "$cfg"
+	exit $?
+fi
+if [[ "${args[0]:-}" == "commit" ]]; then
+	exit 0
+fi
+
 [[ "${args[0]:-}" == "get" ]] || {
 	((quiet)) || printf 'mock-uci: only "get" is implemented\n' >&2
 	exit 1

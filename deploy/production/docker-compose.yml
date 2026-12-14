@@ -1,0 +1,161 @@
+# =============================================================================
+# kids-edge · 生产边缘服务 compose（EMQX + bind-api + status-bridge）
+#
+# 背景：生产（8.213.238.8 / 1Panel v2.6）的 postgres 与 admin-api 已由现有
+#   /opt/1panel/docker/compose/kids-admin/docker-compose.yml 管理；EMQX、bind-api、
+#   status-bridge 目前是手工 `docker run` 容器，本文件把它们固化为可重建的编排。
+#
+# 设计约束（不破坏现网）：
+#   - 复用现有网络 kids_admin_net（external）与既有容器名/端口/别名；
+#   - 不触碰 postgres/admin 容器与数据卷；
+#   - EMQX 数据/日志从匿名卷迁移为命名卷（见 README「EMQX 状态迁移」）；
+#   - EMQX 节点名由容器 IP 生成（mnesia 现有 emqx@172.21.0.2/.4/.5 等），固定 IP 保持节点名稳定；
+#     默认值取 2026-12-15 01:1x 实际 IP：emqx=.4、bind=.3、bridge=.5（admin=.2、postgres=.6 不在本项目）。
+#     容器重建可能使 IP 漂移；执行前先用 `docker inspect` 复核，不一致时改 .env 的 *_IP 或删除固定 IP。
+#   - 密钥只从同目录 .env 读取（600；由 scripts/extract-env.sh 从现网容器提取，绝不入库）。
+#
+# 使用：见 deploy/production/README.md；不要直接在本机 docker compose up。
+# =============================================================================
+name: kids-edge
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  emqx:
+    image: emqx/emqx:5.8.9
+    container_name: kids-emqx
+    restart: unless-stopped
+    init: true
+    environment:
+      TZ: ${TZ:-Asia/Shanghai}
+      # 敏感项只由 env 注入（配置文件内不写密码/cookie）
+      EMQX_DASHBOARD__DEFAULT_PASSWORD: ${EMQX_DASHBOARD__DEFAULT_PASSWORD:?缺少 EMQX_DASHBOARD__DEFAULT_PASSWORD}
+      EMQX_NODE__COOKIE: ${EMQX_NODE__COOKIE:?缺少 EMQX_NODE__COOKIE}
+    volumes:
+      - kids_edge_emqx_data:/opt/emqx/data
+      - kids_edge_emqx_log:/opt/emqx/log
+      - ./emqx/emqx.conf:/opt/emqx/etc/emqx.conf:ro
+      - ./emqx/certs:/opt/emqx/etc/certs:ro
+    ports:
+      # 只发布 TLS 8883；明文 1883 仅容器内监听（status-bridge 使用），不发布到宿主
+      - "8883:8883"
+      # Dashboard 仅回环（SSH 隧道访问）：ssh -L 18083:127.0.0.1:18083 root@8.213.238.8
+      - "127.0.0.1:18083:18083"
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/emqx/bin/emqx ctl status"]
+      interval: 15s
+      timeout: 10s
+      retries: 8
+      start_period: 30s
+    mem_limit: 512m
+    cpus: 0.70
+    stop_grace_period: 30s
+    logging: *default-logging
+    networks:
+      kids_admin_net:
+        ipv4_address: ${EMQX_IP:-172.21.0.4}
+        aliases:
+          - kids-emqx
+          - emqx
+
+  bind-api:
+    # 生产现用镜像 tag 为 :test（由仓库 bind-api/ 构建）；后续维护窗口可按 commit 重新
+    # 构建并改为固定 tag/digest（见 README「镜像固定」）。此处不强制重建，仅纳入编排。
+    image: ${BIND_API_IMAGE:-kids-cloud/bind-api:test}
+    container_name: kids-bind-api
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: "3000"
+      TZ: ${TZ:-Asia/Shanghai}
+      PG_HOST: kids-admin-postgres
+      PG_PORT: "5432"
+      PG_DATABASE: ${POSTGRES_DB:-kids}
+      PG_APP_USER: ${DB_APP_USER:-kids_app}
+      DB_APP_PASSWORD: ${DB_APP_PASSWORD:?缺少 DB_APP_PASSWORD}
+      API_TOKEN_SECRET: ${API_TOKEN_SECRET:?缺少 API_TOKEN_SECRET}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?缺少 INTERNAL_TOKEN}
+      EMQX_API_URL: http://kids-emqx:18083
+      EMQX_API_KEY: ${EMQX_API_KEY:?缺少 EMQX_API_KEY}
+      EMQX_API_SECRET: ${EMQX_API_SECRET:?缺少 EMQX_API_SECRET}
+      INGEST_MQTT_PASSWORD: ${INGEST_MQTT_PASSWORD:?缺少 INGEST_MQTT_PASSWORD}
+      MQTT_CALLBACK_ALLOW_CIDR: ${MQTT_CALLBACK_ALLOW_CIDR:-172.16.0.0/12}
+      TRUST_PROXY: ${TRUST_PROXY:-127.0.0.1,172.16.0.0/12}
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      emqx:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    mem_limit: 192m
+    cpus: 0.40
+    stop_grace_period: 15s
+    logging: *default-logging
+    networks:
+      kids_admin_net:
+        ipv4_address: ${BIND_IP:-172.21.0.3}
+        aliases:
+          # EMQX 回调与其它容器用 http://bind-api:3000（现网手工容器即带此别名）
+          - bind-api
+
+  status-bridge:
+    # 原手工容器把业务脚本挂在 agent 工作区 ingest-worker/node_modules 上；
+    # 这里改为仓库/部署目录内固定路径（status-bridge.mjs + 本目录 node_modules）。
+    image: node:22-alpine
+    container_name: kids-status-bridge
+    restart: unless-stopped
+    init: true
+    command: ["node", "/app/status-bridge.mjs"]
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-Asia/Shanghai}
+      PGHOST: kids-admin-postgres
+      PGPORT: "5432"
+      PGDATABASE: ${POSTGRES_DB:-kids}
+      PGUSER: ${DB_APP_USER:-kids_app}
+      PGPASSWORD: ${DB_APP_PASSWORD:?缺少 DB_APP_PASSWORD}
+      MQTT_URL: mqtt://kids-emqx:1883
+      MQTT_USERNAME: ${INGEST_MQTT_USERNAME:-svc:ingest}
+      MQTT_PASSWORD: ${INGEST_MQTT_PASSWORD:?缺少 INGEST_MQTT_PASSWORD}
+    volumes:
+      - ./status-bridge/status-bridge.mjs:/app/status-bridge.mjs:ro
+      - ./status-bridge/node_modules:/app/node_modules:ro
+    depends_on:
+      emqx:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "pidof node >/dev/null 2>&1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s
+    mem_limit: 64m
+    cpus: 0.10
+    stop_grace_period: 10s
+    logging: *default-logging
+    networks:
+      kids_admin_net:
+        ipv4_address: ${BRIDGE_IP:-172.21.0.5}
+
+networks:
+  kids_admin_net:
+    external: true
+    name: kids_admin_net
+
+volumes:
+  # 新建命名卷；首次切换前用 README「EMQX 状态迁移」从旧匿名卷复制数据。
+  kids_edge_emqx_data:
+    name: kids-edge_emqx_data
+  kids_edge_emqx_log:
+    name: kids-edge_emqx_log

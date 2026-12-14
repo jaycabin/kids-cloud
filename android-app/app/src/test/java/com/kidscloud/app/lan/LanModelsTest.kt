@@ -32,6 +32,63 @@ class LanModelsTest {
     }
 
     @Test
+    fun s08DomainLookalikesAreNotPrivate() {
+        // S08：fc/fd/fe80 前缀域名绝不能被当成私网地址
+        assertFalse(LanAddressRules.isPrivateHost("fc.example.com"))
+        assertFalse(LanAddressRules.isPrivateHost("fd.example.com"))
+        assertFalse(LanAddressRules.isPrivateHost("fe80.example.com"))
+        assertFalse(LanAddressRules.isPrivateHost("fc00.local"))
+        assertFalse(LanAddressRules.isPrivateHost("fd-router.lan"))
+        assertTrue(LanAddressRules.isPrivateHost("fd00::1"))
+        assertTrue(LanAddressRules.isPrivateHost("[fe80::1]"))
+        assertFalse(LanAddressRules.isPrivateHost("2001:4860:4860::8888"))
+    }
+
+    @Test
+    fun ipv6BaseUrlIsBracketed() {
+        assertEquals("http://[fd00::1]:8080", LanAddressRules.baseUrl("fd00::1"))
+        assertEquals("http://[fe80::1]:8080", LanAddressRules.baseUrl("http://[fe80::1]/cgi-bin/api"))
+        assertEquals("fd00::1", LanAddressRules.normalizeHost("[fd00::1]:8080"))
+    }
+
+    @Test
+    fun pairingBookUpsertsAndSelectsByDevice() {
+        val a = LanPairing("a".repeat(32), "KIDS-AAA", "192.168.1.1", true)
+        val b = LanPairing("b".repeat(32), "KIDS-BBB", "192.168.2.1", true)
+        var book = LanPairingBook().upsert(a, makeActive = true)
+        book = book.upsert(b, makeActive = true)
+        assertEquals(2, book.pairings.size)
+        assertEquals("KIDS-BBB", book.active()?.deviceId)
+        // S07：按目标精确取，未配对返回 null（不回退到其他设备）
+        assertEquals("KIDS-AAA", book.byDevice("KIDS-AAA")?.deviceId)
+        assertEquals(null, book.byDevice("KIDS-CCC"))
+        // 切换当前不丢其他配对/token
+        book = book.select("KIDS-AAA")
+        assertEquals("KIDS-AAA", book.active()?.deviceId)
+        assertEquals("b".repeat(32), book.byDevice("KIDS-BBB")?.token)
+        // 停用/解除不影响其他设备；解除当前设备自动回退
+        book = book.setEnabled("KIDS-BBB", false)
+        assertTrue(book.byDevice("KIDS-AAA")?.enabled == true)
+        assertFalse(book.byDevice("KIDS-BBB")?.enabled == true)
+        book = book.remove("KIDS-AAA")
+        assertEquals("KIDS-BBB", book.active()?.deviceId)
+        assertEquals(1, book.pairings.size)
+    }
+
+    @Test
+    fun legacySinglePairingUpsertKeepsTokenAndDeduplicates() {
+        val legacy = LanPairing("c".repeat(32), "KIDS-OLD", "10.0.0.1", true)
+        val migrated = LanPairingBook().upsert(legacy, makeActive = true)
+        assertEquals(1, migrated.pairings.size)
+        assertEquals("c".repeat(32), migrated.active()?.token)
+        val again = migrated.upsert(legacy.copy(enabled = false), makeActive = false)
+        assertEquals(1, again.pairings.size)
+        assertEquals("c".repeat(32), again.active()?.token)
+        assertEquals("10.0.0.1", again.active()?.baseHost)
+        assertFalse(again.active()?.enabled == true)
+    }
+
+    @Test
     fun normalizeAndBaseUrl() {
         assertEquals("192.168.1.1", LanAddressRules.normalizeHost("http://192.168.1.1:8080/cgi-bin/api?op=status"))
         assertEquals("192.168.1.1", LanAddressRules.normalizeHost(" 192.168.1.1 "))
@@ -74,7 +131,8 @@ class LanModelsTest {
         assertTrue(LanFallbackPolicy.shouldFallback(LanErrorKind.TIMEOUT))
         assertTrue(LanFallbackPolicy.shouldFallback(LanErrorKind.UNAVAILABLE))
         assertTrue(LanFallbackPolicy.shouldFallback(LanErrorKind.BAD_RESPONSE))
-        assertFalse(LanFallbackPolicy.shouldFallback(LanErrorKind.UNAUTHORIZED))
+        // S09：401 清该设备配对后允许回退云端
+        assertTrue(LanFallbackPolicy.shouldFallback(LanErrorKind.UNAUTHORIZED))
         assertFalse(LanFallbackPolicy.shouldFallback(LanErrorKind.FORBIDDEN))
         assertFalse(LanFallbackPolicy.shouldFallback(LanErrorKind.RATE_LIMITED))
         assertFalse(LanFallbackPolicy.shouldFallback(LanErrorKind.BAD_REQUEST))

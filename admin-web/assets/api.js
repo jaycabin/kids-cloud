@@ -302,6 +302,9 @@ export const api = {
   deviceAction(deviceId, payload) {
     return request('POST', `/api/admin/devices/${enc(deviceId)}/actions`, { body: payload });
   },
+  batchDeviceActions(payload) {
+    return request('POST', '/api/admin/devices/batch-actions', { body: payload });
+  },
   updateDeviceAlias(deviceId, displayName) {
     return request('PATCH', `/api/admin/devices/${enc(deviceId)}`, { body: { display_name: displayName } });
   },
@@ -339,10 +342,10 @@ export const api = {
   revokeActivationCode(code) {
     return request('POST', `/api/admin/activation-codes/${enc(code)}/revoke`, { body: undefined });
   },
-  exportActivationCodes(batch) {
+  exportActivationCodes(batch, status) {
     return downloadFile('/api/admin/activation-codes/export', {
-      query: batch ? { batch } : {},
-      filename: batch ? `activation-codes-${batch}.csv` : 'activation-codes.csv',
+      query: { ...(batch ? { batch } : {}), ...(status ? { status } : {}) },
+      filename: batch ? `activation-codes-${batch}${status ? `-${status}` : ''}.csv` : 'activation-codes.csv',
     });
   },
 

@@ -201,8 +201,14 @@ class LoginActivity : AppCompatActivity() {
         val pwd = password.text?.toString().orEmpty()
         Validators.userIdError(userId)?.let { showError(it); return }
         Validators.passwordError(pwd)?.let { showError(it); return }
-        // 登录前先保存服务器设置（若用户已修改）。
-        if (ServerSettings.isCustomized(this) || apiBase.text?.toString()?.trim() != ServerSettings.apiBaseUrl(this)) {
+        // S11：登录前比较 API / MQTT host / MQTT port 三个字段，任意变化即保存（首次只改 MQTT 也生效）。
+        val apiText = apiBase.text?.toString()?.trim().orEmpty()
+        val mqttHostText = mqttHost.text?.toString()?.trim().orEmpty()
+        val mqttPortText = mqttPort.text?.toString()?.trim().orEmpty()
+        val settingsChanged = apiText != ServerSettings.apiBaseUrl(this) ||
+            mqttHostText != ServerSettings.mqttHost(this) ||
+            mqttPortText != ServerSettings.mqttPort(this).toString()
+        if (ServerSettings.isCustomized(this) || settingsChanged) {
             saveSettings()?.let { showError(it); return }
         }
         hideError()
