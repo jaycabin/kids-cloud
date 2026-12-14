@@ -342,6 +342,14 @@ cp -a "$HERE/files/." "$STAGE/"
 if [[ -d "$HERE/image-files" ]]; then cp -a "$HERE/image-files/." "$STAGE/"; fi
 # 版本注入：脚本/包内默认值可能滞后，镜像以构建参数 FW_VERSION 为准
 mkdir -p "$STAGE/etc/kids-remote"
+
+if [[ -n "${CLI_OTA_PUBKEY:-}" ]]; then
+  cp -f "$CLI_OTA_PUBKEY" "$STAGE/etc/kids-remote/ota.pub"
+  chmod 644 "$STAGE/etc/kids-remote/ota.pub"
+  OTA_PUBKEY_SHA256="$(sha256sum "$STAGE/etc/kids-remote/ota.pub" | cut -d' ' -f1)"
+  log "OTA 公钥已写入镜像：/etc/kids-remote/ota.pub (sha256=${OTA_PUBKEY_SHA256:0:16}…)"
+fi
+export OTA_PUBKEY_SHA256
 printf "%s\n" "$FW_VERSION" >"$STAGE/etc/kids-remote/version"
 chmod 644 "$STAGE/etc/kids-remote/version"
 mkdir -p "$STAGE/etc/kids-remote"
@@ -520,13 +528,6 @@ with open(out, "w") as fh:
     json.dump(doc, fh, indent=2, sort_keys=True)
     fh.write("\n")
 PY
-if [[ -n "${CLI_OTA_PUBKEY:-}" ]]; then
-  cp -f "$CLI_OTA_PUBKEY" "$STAGE/etc/kids-remote/ota.pub"
-  chmod 644 "$STAGE/etc/kids-remote/ota.pub"
-  OTA_PUBKEY_SHA256="$(sha256sum "$STAGE/etc/kids-remote/ota.pub" | cut -d' ' -f1)"
-  log "OTA 公钥已写入镜像：/etc/kids-remote/ota.pub (sha256=${OTA_PUBKEY_SHA256:0:16}…)"
-fi
-export OTA_PUBKEY_SHA256
 
 SBOM_SHA="$(sha256sum "$SBOM_FILE" | cut -d' ' -f1)"
 
