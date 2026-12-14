@@ -915,7 +915,7 @@ test_ota_reject_cases() {
 	out=$(OTA_PUBKEY_FILE="$T/ota.pub" DEVICE_MODEL=test-model KIDS_VERSION=1.3.0 run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_manifest_verify "$1"; echo rc=$?' _ "$T/m.json" 2>&1)
 	tassert_contains "$out" 'rc=0' 'ota.reject: valid baseline'
 	# 篡改签名
-	node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync(process.argv[1]));m.signature=m.signature.replace(/^./,"0");fs.writeFileSync(process.argv[2],JSON.stringify(m))' "$T/m.json" "$T/m.bad.json"
+	node -e 'const fs=require("fs");const m=JSON.parse(fs.readFileSync(process.argv[1]));m.signature=(m.signature[0]==="0"?"1":"0")+m.signature.slice(1);fs.writeFileSync(process.argv[2],JSON.stringify(m))' "$T/m.json" "$T/m.bad.json"
 	out=$(OTA_PUBKEY_FILE="$T/ota.pub" DEVICE_MODEL=test-model KIDS_VERSION=1.3.0 run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_manifest_verify "$1"; echo rc=$?' _ "$T/m.bad.json" 2>&1)
 	tassert_contains "$out" 'rc=4' 'ota.reject: forged signature rejected'
 	# 机型不符
