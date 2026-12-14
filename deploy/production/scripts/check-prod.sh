@@ -21,7 +21,7 @@ EMQX_CERT="/opt/1panel/docker/compose/kids-cloud/emqx/certs/fullchain.pem"
 
 echo "== 1) 容器 =="
 if have docker; then
-  declare -A EXPECT=( [kids-admin-postgres]="healthy" [kids-admin-api]="healthy" [kids-bind-api]="healthy" [kids-emqx]="running" [kids-status-bridge]="running" )
+  declare -A EXPECT=( [kids-admin-postgres]="healthy" [kids-admin-api]="healthy" [kids-bind-api]="healthy" [kids-emqx]="running" [kids-status-bridge]="running" [kids-ingest-worker]="healthy" )
   for c in "${!EXPECT[@]}"; do
     st="$(docker inspect -f '{{.State.Status}} {{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}' "$c" 2>/dev/null || echo 'missing missing')"
     [[ "$st" == *missing* ]] && { fail "容器 $c 不存在"; continue; }
@@ -43,6 +43,8 @@ elif [[ "$code2" == 403 ]]; then warn "https://${ADMIN_HOST}/api/admin/health = 
 else fail "https://${ADMIN_HOST}/api/admin/health = $code2"; fi
 code3="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:3000/healthz 2>/dev/null || echo 000)"
 [[ "$code3" == 200 ]] && pass "127.0.0.1:3000/healthz = 200" || warn "127.0.0.1:3000/healthz = $code3"
+code4="$(curl -sS -o /dev/null -w '%{http_code}' --max-time 5 http://127.0.0.1:3003/healthz 2>/dev/null || echo 000)"
+[[ "$code4" == 200 ]] && pass "127.0.0.1:3003/healthz (ingest-worker) = 200" || warn "127.0.0.1:3003/healthz = $code4"
 
 echo "== 3) MQTT TLS 与证书 =="
 if have openssl; then

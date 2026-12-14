@@ -12,7 +12,7 @@
  * 不使用内联事件处理器（CSP 友好）；会话不写入 localStorage/sessionStorage。
  */
 
-import { ApiError, api } from './api.js?v=2.5.6';
+import { ApiError, api } from './api.js?v=2.5.7';
 
 export { ApiError, api };
 
@@ -258,7 +258,13 @@ export function alertStatusBadge(status) {
   return badge(ALERT_STATUS_LABELS[status] || status || '未知', ALERT_STATUS_TONES[status] || 'muted');
 }
 export function auditResultBadge(result) {
-  return result === 'ok' ? badge('成功', 'success') : badge(result || '异常', 'danger');
+  const value = String(result || '').trim();
+  if (['ok', 'sent', 'done', '已发送', '已完成', '成功'].includes(value)) return badge(value === 'ok' ? '成功' : value, 'success');
+  if (['pending', 'queued', 'expired', 'cancelled', 'offline', '待发送', '已过期', '已取消', '离线待发'].includes(value)) {
+    return badge(value === 'pending' ? '待发送' : value, 'warning');
+  }
+  if (['failed', 'error', '失败'].includes(value)) return badge('失败', 'danger');
+  return badge(value || '异常', 'neutral');
 }
 
 // ---------- 1.4 通用 UI 原语 ----------
@@ -1741,11 +1747,16 @@ function deviceDetailHtml(app, data) {
     ? dataTable({
         columns: [
           { label: '时间', render: (row) => fmtDateTime(row.ts || row.created_at) },
-          { label: '动作', render: (row) => `<span class="mono small">${esc(row.action || '—')}</span>` },
+          { label: '动作', render: (row) => {
+            const id = row.detail && row.detail.action ? row.detail.action : row.action;
+            const known = DEVICE_ACTIONS.find((a) => a.id === id);
+            return `<span class="small">${esc(known ? known.label : (id || '—'))}</span>${row.detail && row.detail.params && Object.keys(row.detail.params).length ? `<div class="cell-sub mono">${esc(JSON.stringify(row.detail.params))}</div>` : ''}`;
+          } },
+          { label: '来源', render: (row) => row.source === 'parent_app' ? badge('手机端', 'info') : (row.source ? badge(row.source === 'admin_console' ? '商家后台' : row.source, 'neutral') : '—') },
           { label: '操作员', render: (row) => esc(row.operator_name || row.operator || '—') },
           { label: '结果', render: (row) => auditResultBadge(row.result || 'ok') },
         ],
-        rows: recentActions.slice(0, 6),
+        rows: recentActions.slice(0, 12),
       })
     : emptyStateHtml({ iconName: 'play', title: '暂无动作记录' });
 
