@@ -195,3 +195,5 @@ docker exec kids-admin-postgres psql -U kids -d kids -c 'select count(*) from de
 - `bind-api` 发布器已接线：家长动作 `/api/device/actions` 现在立即 `published:true`（EMQX REST `/api/v5/publish`），不再固定 202 pending；ingest-worker 仍兜底离线/发布失败重试。
 - 备份已实跑：`/var/backups/kids-cloud/kids-20261214T205138Z.dump`（120K，pg_restore --list 通过）。
 - 证书检查：api 站点与 `kids-admin/emqx-prod-certs` 已最新；新 compose 路径 `kids-cloud/emqx/certs` 尚未创建。
+
+- 2026-12-15 05:40：磁盘清理后可用 3.9GB（90%）；`check-prod` PASS=23/WARN=3/FAIL=0。已清理旧 openclaw compose 备份（815MB）、旧 1Panel 安装目录、旧 btmp 与 journal；保留 app 备份。
