@@ -26,3 +26,7 @@ luci-app-firewall
 luci-theme-material
 luci-i18n-base-zh-cn
 luci-i18n-firewall-zh-cn
+luci-i18n-package-manager-zh-cn
+luci-i18n-commands-zh-cn
+luci-i18n-dashboard-zh-cn
+luci-i18n-uhttpd-zh-cn

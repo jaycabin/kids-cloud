@@ -1,0 +1,3 @@
+config core 'main'
+	option lang 'zh_cn'
+	option resourcebase '/luci-static/resources'

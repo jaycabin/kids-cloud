@@ -12,6 +12,8 @@
 | `kidscloud-app-release.apk` | 2,283,726 B | `d2563e7c4b09b7f25e7e81241cd70b84156f0fc4865e50abab55dd431bd6b6aa` | **正式版内测 APK 1.1.0**：5 Tab + 告警/统计/应用阻断/升级 + 局域网直连；R8 混淆，本地测试签名（不可上架） |
 | `firmware-1.3.1-console/openwrt-24.10.5-x86-64-generic-squashfs-combined-efi.img.gz` | 15,476,146 B | `a1c5c5a8dfe4321a456749598c2903a48c209593f4436731d86976dde6a9f875` | **1.3.1 魔改管理台版 x86/64（UEFI）**：自研管理台 + LuCI 高级设置 + 16 动作本地 API（APP 直连）+ portal；测试构建未签名 |
 | `firmware-1.3.1-console/openwrt-24.10.5-x86-64-generic-squashfs-combined.img.gz` | 15,282,066 B | `b96087f8ca4e0bbabfe652c3f09c749343573539c81712a9c6920de14d392e74` | **1.3.1 魔改管理台版 x86/64（Legacy BIOS）**；与 UEFI 版同源 |
+| `firmware-1.3.1-zh/openwrt-24.10.5-x86-64-generic-squashfs-combined-efi.img.gz` | 15,488,381 B | `ac3c4a8a9dbe156dcfba7b4ca264c675c9744f093a46bbf83afd45aab8933fda` | **1.3.1 全汉化魔改版（UEFI）**：LuCI 默认 zh_cn + 六组中文语言包 + 自研中文管理台 + APP 16 动作 API |
+| `firmware-1.3.1-zh/openwrt-24.10.5-x86-64-generic-squashfs-combined.img.gz` | 15,293,337 B | `709fd65d49b676d6ac8bf9ce3b66e4dc96427ff0968ff95ab747faa514982cd4` | **1.3.1 全汉化魔改版（Legacy BIOS）** |
 | `kids-remote_1.3.0-1_all.ipk` | 88,876 B | `50afcaf8a44659aa064a8166b9850985d4630f77dea16d3932b753b145f5bdcd` | OpenWrt「答题上网」插件 v1.3.0（架构 all，16 动作：答题/断网/应用/类别/域名/考试/OTA；CNA 门户/遥测/事件；适用 OpenWrt 23.05.x） |
 | `openwrt-23.05.5-x86-64-generic-squashfs-combined-efi.img.gz` | 10,671,304 B | `e5300e3cb4c32029c3eec5cf8e85ac99222233a231b35e2175608badb10a7638` | x86/64 通用固件（UEFI 启动） |
 | `openwrt-23.05.5-x86-64-generic-squashfs-combined.img.gz` | 10,485,443 B | `788a786a7c2692cce1ac8922b71c4030958cb8ddd7f6b507fbba79c757a04fdf` | x86/64 通用固件（Legacy BIOS 启动） |

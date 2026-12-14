@@ -1,7 +1,7 @@
 # 22 · APK ↔ 固件 内网直连控制对接清单（给固件 Agent 执行）
 
 > 目的：让家长 APP 在**家庭局域网内**直接控制路由器（不走云端、不走公网），同时保留云端 MQTT 作为外网回退。
-> 现状结论（2026-12-14 晚更新）：**固件 1.3.1 已完成 A1/A2/A4/A5/A10**（本地 API 独立于门户、pair_key 首启注入、status 字段齐全、16 动作分发；VM 实测 pair/status/15 动作 code=0，ota.update 因未启用 OTA 返回业务码 1005，未知动作 1002）。APK 侧 T63 双模式已完成；APK 与 1.3.1 的 C 节联调仍待做。魔改管理台已并入 1.3.1（独立 `/cgi-bin/admin`，不动 APP 的 `/cgi-bin/api`）。
+> 现状结论（2026-12-14 晚更新）：**固件 1.3.1 已完成 A1/A2/A4/A5/A10**（本地 API 独立于门户、pair_key 首启注入、status 字段齐全、16 动作分发；VM 实测 pair/status/15 动作 code=0，ota.update 因未启用 OTA 返回业务码 1005，未知动作 1002）。APK 侧 T63 双模式已完成；APK 与 1.3.1 的 C 节联调仍待做。魔改管理台已并入 1.3.1（独立 `/cgi-bin/admin`，不动 APP 的 `/cgi-bin/api`）；LuCI/管理台默认 **zh_cn 全汉化**。
 > 基线：`main` `4996fd1`；固件参考 `router-agent/files/usr/share/kids-remote/cgi-bin/api`；旧文档 `docs/local-api-v1.md`。
 
 ---
