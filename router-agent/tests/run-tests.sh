@@ -1271,7 +1271,7 @@ test_status_publish() {
 	)
 	tassert_rc 0 $? 'pub_status online exits 0'
 	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"online":true' 'online payload'
-	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"fw":"1.3.0"' 'status fw field'
+	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"fw":"1.3.1"' 'status fw field'
 	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"model":"test-model"' 'status model field'
 	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"capabilities":["exam.v1"' 'status capabilities field'
 	json_has "$(pub_payload 'kids/KIDS-TEST01/status')" '"telemetry.v1"' 'status telemetry capability'

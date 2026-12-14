@@ -212,7 +212,10 @@ if [ "$op" = 'status' ]; then
 	state_load 2>/dev/null
 	grade=$(uci -q get kids-remote.main.quiz_default_grade 2>/dev/null)
 	[ -n "$grade" ] || grade=g5
-	reply 200 "{\"ok\":true,\"device_id\":\"$(json_escape "${DEVICE_ID:-}")\",\"state\":$(state_summary_json),\"grade_default\":\"$(json_escape "$grade")\",\"fw\":\"$(json_escape "${KIDS_VERSION:-}")\"}"
+	_model=${DEVICE_MODEL:-unknown}
+	_lan_ip=$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{print $2; exit}')
+	[ -n "$_lan_ip" ] || _lan_ip=$(uci -q get network.lan.ipaddr 2>/dev/null)
+	reply 200 "{\"ok\":true,\"device_id\":\"$(json_escape "${DEVICE_ID:-}")\",\"state\":$(state_summary_json),\"grade_default\":\"$(json_escape "$grade")\",\"fw\":\"$(json_escape "${KIDS_VERSION:-}")\",\"model\":\"$(json_escape "$_model")\",\"capabilities\":$(capabilities_json),\"lan_ip\":\"$(json_escape "$_lan_ip")\",\"portal_enabled\":${QUIZ_PORTAL_ENABLED:-0},\"local_api_enabled\":${LOCAL_API_ENABLED:-1},\"server_time\":$(now_epoch)}"
 fi
 
 [ "$op" = 'cmd' ] || reply 400 '{"ok":false,"code":"invalid_op"}'
@@ -252,6 +255,30 @@ case "$V_ACTION" in
 		;;
 	net.whitelist.set)
 		"$D/net.whitelist.set.sh" --cidr "$V_CIDR"
+		;;
+	app.block)
+		"$D/app.block.sh" --apps "$V_APPS" --minutes "${V_MINUTES:-0}"
+		;;
+	app.allow)
+		"$D/app.allow.sh" --apps "$V_APPS"
+		;;
+	category.block)
+		"$D/category.block.sh" --categories "$V_CATEGORIES" --minutes "${V_MINUTES:-0}"
+		;;
+	category.allow)
+		"$D/category.allow.sh" --categories "$V_CATEGORIES"
+		;;
+	net.domain.block)
+		"$D/net.domain.block.sh" --domain "$V_DOMAIN" --minutes "${V_MINUTES:-0}"
+		;;
+	net.domain.allow)
+		"$D/net.domain.allow.sh" --domain "$V_DOMAIN"
+		;;
+	exam.begin)
+		"$D/exam.begin.sh" --paper-id "$V_PAPER_ID" --duration-sec "$V_DURATION" --paper-token "$V_PAPER_TOKEN"
+		;;
+	ota.update)
+		"$D/ota.update.sh" --manifest-id "$V_MANIFEST_ID" --version "$V_VERSION"
 		;;
 	*)
 		reply 200 "$(result_json "$V_ID" 1002)"

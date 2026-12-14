@@ -1,18 +1,15 @@
 # 22 · APK ↔ 固件 内网直连控制对接清单（给固件 Agent 执行）
 
 > 目的：让家长 APP 在**家庭局域网内**直接控制路由器（不走云端、不走公网），同时保留云端 MQTT 作为外网回退。
-> 现状结论（2026-12-14 更新）：**固件侧已有本地 API；APK 侧 T63 已实现双模式（LAN 直连 + 云端回退）。** 但固件侧 16 动作/独立启动/pair_key 注入（A1/A2/A5/A10）未完成，**真机端到端尚未验收**；当前 APK 可对已开 portal、已注入 pair_key 的固件用 8 个旧动作直连。
+> 现状结论（2026-12-14 晚更新）：**固件 1.3.1 已完成 A1/A2/A4/A5/A10**（本地 API 独立于门户、pair_key 首启注入、status 字段齐全、16 动作分发；VM 实测 pair/status/15 动作 code=0，ota.update 因未启用 OTA 返回业务码 1005，未知动作 1002）。APK 侧 T63 双模式已完成；APK 与 1.3.1 的 C 节联调仍待做。魔改管理台已并入 1.3.1（独立 `/cgi-bin/admin`，不动 APP 的 `/cgi-bin/api`）。
 > 基线：`main` `4996fd1`；固件参考 `router-agent/files/usr/share/kids-remote/cgi-bin/api`；旧文档 `docs/local-api-v1.md`。
 
 ---
 
 ## 0. 一句话结论
 
-- **能直连，且 APK 侧已实现；固件侧仍有 4 个待办**：固件有 `POST/GET /cgi-bin/api?op=...`（pair/status/cmd，token 鉴权）；APK 已有 `com.kidscloud.app.lan` 双模式客户端。剩余：
-  1. 本地 API 只随**答题门户 uhttpd（8080）**启动；门户关闭则 API 不可达（A1）；
-  2. `pair_key` 默认空，未量产注入时配对被禁用（A2）；
-  3. 本地 `cmd` 目前只分发 8 个旧动作，应用/类别/域名/考试/OTA 这 8 个新动作会返回 `1002`（A5）；
-  4. 真机/VM 联调未跑（C），且 LAN 明文是 v1 过渡（A12 量产前升级 HTTPS）。
+- **固件 1.3.1 已补齐直连主链路**：`pair/status/cmd` 16 动作、API 独立启动、pair_key 首启注入、status 新字段均完成；VM 已实证。剩余 A6（cmd 限速/更严格并发）与 A12（HTTPS/TOFU），以及和真机/APK 的 C 节联调。
+- 魔改管理台（自研页面 + LuCI 高级设置）已并入该镜像：管理台走独立 `/cgi-bin/admin`，APP 仍走 `/cgi-bin/api`，互不影响。
 - 改造分两队：**A 固件侧（另一个 Agent）**、**B APK 侧（我方 Android Agent）**；C 为联调验收。
 
 ---
@@ -70,7 +67,7 @@ Authorization: Bearer <token>
 ```json
 {"ok":true,"device_id":"KIDS-XXXX",
  "state":{"state":"locked","quiz_enabled":1,"expires_at":0,"updated_at":1765600000},
- "grade_default":"g5","fw":"1.3.0"}
+ "grade_default":"g5","fw":"1.3.1"}
 ```
 
 **需要固件侧补充（APP 需要）**：`model`、`capabilities[]`（与 MQTT status 的 capabilities 一致）、`lan_ip`、`portal_enabled`、`local_api_enabled`、`server_time`。旧字段不得删除。
@@ -107,16 +104,16 @@ Content-Type: application/json
 
 ## 3. A. 固件侧任务清单（另一个 Agent 执行）
 
-- [ ] **A1. 本地 API 独立启动**：`local_api_enabled=1` 时，即使 `quiz_portal_enabled=0` 也要有 uhttpd 实例提供 `/cgi-bin/api`；推荐用独立的 uhttpd 实例/端口（如 8081）或明确“本地 API 跟随门户 8080，门户必须开”。二选一写进文档，避免 APP 配好却 404。
-- [ ] **A2. pair_key 注入与展示**：首启/工装生成 16–32 hex `pair_key`（`chmod 600`），提供读取命令给产线贴码/二维码；明确 reset/rotate 流程（rotate 后旧 token 失效）。测试镜像可预置测试 key，正式镜像不得使用固定 key。
+- [x] **A1. 本地 API 独立启动**：`local_api_enabled=1` 时，即使 `quiz_portal_enabled=0` 也要有 uhttpd 实例提供 `/cgi-bin/api`；推荐用独立的 uhttpd 实例/端口（如 8081）或明确“本地 API 跟随门户 8080，门户必须开”。二选一写进文档，避免 APP 配好却 404。
+- [x] **A2. pair_key 注入与展示**：首启/工装生成 16–32 hex `pair_key`（`chmod 600`），提供读取命令给产线贴码/二维码；明确 reset/rotate 流程（rotate 后旧 token 失效）。测试镜像可预置测试 key，正式镜像不得使用固定 key。
 - [ ] **A3. 配对接口回归**：`op=pair` 正确/错误 key、空 key、`pair_disabled`、5 次/600s 限速、token 持久化（重启/升级保留）、`Cache-Control: no-store`。
-- [ ] **A4. status 字段补齐**：`model/capabilities/lan_ip/portal_enabled/local_api_enabled/server_time`；`state` 字段与 MQTT status 语义一致。
-- [ ] **A5. cmd 分发 16 动作**：按 §2.4 补齐 8 个新动作；参数/结果封装与 `actions.d` 的 MQTT 路径完全一致；未知动作 `1002`，参数错误 `1001`。
+- [x] **A4. status 字段补齐**：`model/capabilities/lan_ip/portal_enabled/local_api_enabled/server_time`；`state` 字段与 MQTT status 语义一致。
+- [x] **A5. cmd 分发 16 动作**：按 §2.4 补齐 8 个新动作；参数/结果封装与 `actions.d` 的 MQTT 路径完全一致；未知动作 `1002`，参数错误 `1001`。
 - [ ] **A6. 失败与限速**：本地 API 增加每 token/IP 的 cmd 限速（建议 60/min）、并发串行化、`id` 去重（同 id 重放返回同一回执）；超时/`busy` 回执明确。
 - [ ] **A7. LAN-only 边界**：确认 8080/8081 仅 LAN 可达（WAN drop）；不把端口暴露到 WAN；`local_api_enabled=0` 时全部 403。
 - [ ] **A8. 发现地址**：提供默认网关 IP（APP 自动用 `ConnectivityManager` 网关）；可选提供 mDNS 主机名/`lan_ip` 字段；不要求 APP 硬编码 IP。
 - [ ] **A9. 文档与测试**：更新 `docs/local-api-v1.md`（16 动作、status 新字段、错误码、curl 示例）；在 `router-agent/tests` 增加 pair/status/cmd 16 动作/限速/重放测试；run-tests ≥ 现有 125。
-- [ ] **A10. VM 实证**：x86 镜像 + VM，给出以下证据（命令 + 输出）：
+- [x] **A10. VM 实证**：x86 镜像 + VM，给出以下证据（命令 + 输出）：
   - 配好 pair_key 后 `op=pair` 200；错误 key 403；无 token 401；
   - `op=status` 200（字段齐全）；
   - `op=cmd` 对 16 个动作各返回 `code=0`（或明确前置条件失败的业务码）；
@@ -179,22 +176,22 @@ Content-Type: application/json
 
 | 项 | 现状 | 阻塞 |
 |---|---|---|
-| 固件本地 API | 已有 pair/status/cmd，仅 8 动作，随门户 uhttpd 启动 | 需 A1/A4/A5/A10 |
+| 固件本地 API | **1.3.1：16 动作、status 新字段、独立于门户启动、pair_key 首启注入；VM 已实测** | A6/A12 及真机联调 |
 | APK 本地客户端 | **已实现**（T63：LanApiClient/LanController/TransportRouter/LanPairActivity） | 仅 C 联调 |
 | APK 明文策略 | 全局 `usesCleartextTraffic=false` 保持；LAN 用原始 Socket + 运行时私网/Wi-Fi/用户开启三重校验 | 安全评审确认 v1 例外；v2 升级 HTTPS |
-| pair_key | 默认空，未注入则配对禁用 | 需 A2 |
+| pair_key | **首启自动生成 16 hex 并写 0600；VM pair 成功** | 产线贴码流程 |
 | HTTPS 方案 | 无（v2） | A12 再做 |
 | 云端回退 | **已实现**（LAN 传输失败/离开 Wi-Fi 回退 MQTT；同 commandId） | 真机联调验证 |
 
-**结论：APK 侧双模式已实现并通过 JVM/contract/构建；固件 A1/A2/A5/A10 完成后，按 C 做真机联调即可直连。**
+**结论：固件 1.3.1 已具备 16 动作/独立 API/status 字段；APK 侧双模式已完成，按 C 做真机联调即可验收。**
 
 ---
 
 ## 8. 下一步顺序
 
-1. 产品/安全确认 §1 的“v1 LAN 原始 Socket + 私网例外”（或直接选 v2 HTTPS）。
-2. 固件 Agent 按 A1/A2/A5/A10 完成并回传测试 pair_key/VM IP/curl 证据。
-3. APK 侧 T63 已完成 B1–B9（JVM 97/contract 523/debug-demo-release 构建）；固件 A 完成后按 C 联调。
+1. 用 1.3.1 镜像与 APK 按 C 节跑真机/VM 联调（pair_key 已在 VM 验证）。
+2. 补 A6 cmd 限速/并发与 A12 HTTPS/TOFU（量产前）。
+3. 魔改管理台已并入 1.3.1，后续只维护一条镜像线。
 4. 按 C 通过后把“局域网直连”写入 docs/108 验收附录与 docs/17 试销配置说明。
 
 ## 9. B 部分执行记录（APK 侧，2026-12-14）

@@ -688,7 +688,7 @@ run_module() { # module command...（config_load 后回放测试显式 env 覆�
 		if [ -n "$_ov_EXAM_API_BASE" ]; then EXAM_API_BASE=$_ov_EXAM_API_BASE; fi
 		if [ -n "$_ov_MQTT_SECRET" ]; then MQTT_SECRET=$_ov_MQTT_SECRET; fi
 		if [ -n "$_ov_DEVICE_MODEL" ]; then DEVICE_MODEL=$_ov_DEVICE_MODEL; fi
-		if [ -n "$_ov_KIDS_VERSION" ]; then KIDS_VERSION=$_ov_KIDS_VERSION; fi
+		if [ -n "$_ov_KIDS_VERSION" ]; then KIDS_VERSION=$_ov_KIDS_VERSION; export KIDS_VERSION; fi
 		if [ -n "$_ov_APP_CATALOG_FILE" ]; then APP_CATALOG_FILE=$_ov_APP_CATALOG_FILE; fi
 		if [ -n "$_ov_KIDS_DNSMASQ_DIR" ]; then KIDS_DNSMASQ_DIR=$_ov_KIDS_DNSMASQ_DIR; fi
 		if [ -n "$_ov_DEVICE_ID" ]; then DEVICE_ID=$_ov_DEVICE_ID; fi
@@ -725,7 +725,7 @@ test_telemetry_frame_seq_and_privacy() {
 	tassert_contains "$p1" '"traffic":{"rx_bytes":123456' 'telemetry: traffic counters'
 	tassert_contains "$p1" '"apps":{"com.tencent.mm":1200' 'telemetry: apps map'
 	tassert_contains "$p1" '"categories":{"game":900' 'telemetry: categories map'
-	tassert_contains "$p1" '"fw":"1.3.0"' 'telemetry: fw field'
+	tassert_contains "$p1" '"fw":"1.3.1"' 'telemetry: fw field'
 	case "$p1" in *url* | *chat* | *http*) tfail 'telemetry: must not contain URL/chat fields' ;; esac
 	s1=$(printf '%s' "$p1" | sed -n 's/.*"seq":\([0-9]*\).*/\1/p')
 	s2=$(printf '%s' "$p2" | sed -n 's/.*"seq":\([0-9]*\).*/\1/p')
@@ -888,7 +888,7 @@ test_ota_manifest_verify_and_install() {
 	printf '{"token":"mock-jwt-token-abc123","expires_in":900}\n' >"$T/http.token.json"
 	export MOCK_HTTP_TOKEN_FILE="$T/http.token.json"
 	export MOCK_HTTP_OTA_MANIFEST_FILE="$T/manifest.json" MOCK_HTTP_OTA_IMAGE_FILE="$T/ota.img"
-	export MOCK_OTA_LOG="$T/ota.log" KIDS_OTA_FORCE_WINDOW=1 OTA_ENABLED=1 OTA_PUBKEY_FILE="$T/ota.pub" EXAM_API_BASE='https://api.example.test' MQTT_SECRET='placeholder-secret-for-tests-000000000000000000000000000000000000' DEVICE_MODEL='test-model'
+	export MOCK_OTA_LOG="$T/ota.log" KIDS_OTA_FORCE_WINDOW=1 KIDS_VERSION=1.3.0 OTA_ENABLED=1 OTA_PUBKEY_FILE="$T/ota.pub" EXAM_API_BASE='https://api.example.test' MQTT_SECRET='placeholder-secret-for-tests-000000000000000000000000000000000000' DEVICE_MODEL='test-model'
 	run_module ota.sh ota_check force >/dev/null 2>&1
 	run_module ota.sh ota_install '' '1.3.1' >/dev/null 2>&1
 	local rc=$?

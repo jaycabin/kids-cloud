@@ -16,7 +16,12 @@
 LC_ALL=C
 export LC_ALL
 
-KIDS_VERSION="1.3.0"
+KIDS_VERSION="${KIDS_VERSION:-1.3.1}"
+# 镜像构建可用 /etc/kids-remote/version 注入实际发布版本
+if [ -r /etc/kids-remote/version ]; then
+	_v=$(tr -d " \r\n" </etc/kids-remote/version 2>/dev/null)
+	[ -n "$_v" ] && KIDS_VERSION=$_v
+fi
 KIDS_PROTO_VERSION=1
 # v1.8 能力协商（docs/02 §3.2）：新固件统一上报；云端取交集下发
 KIDS_CAPABILITIES_DEFAULT="exam.v1 telemetry.v1 event.v1 app.block.v1 category.block.v1 ota.v1"

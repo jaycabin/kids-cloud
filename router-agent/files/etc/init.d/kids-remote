@@ -61,15 +61,17 @@ start_service() {
 		procd_close_instance
 	fi
 
-	# 本地答题页：独立 uhttpd 实例（仅 portal_enabled=1 时启动；不动系统 uhttpd 配置）。
+	# 本地答题页 / 本地 API：独立 uhttpd 实例。local_api_enabled=1 时即使
+	# portal_enabled=0 也要启动（A1：APP 配好不能 404）；独立进程/端口，不动系统 uhttpd。
 	# docroot 内 cgi-bin/quiz 是固定 exec 到 /usr/share/kids-remote/cgi-bin/quiz 的包装脚本。
 	# 监听地址来自 UCI quiz_portal_bind（默认 0.0.0.0）。
 	# 注意：OpenWrt 24.10 的 uhttpd 用 `-c <生成配置>` 会报 "No sockets bound"
 	# （23.05 正常），故统一用命令行参数；-S/-N/-t/-T 对齐原配置的
 	# no_symlinks/max_connections/script_timeout/network_timeout。
-	local portal_enabled portal_port portal_bind listen_addr
+	local portal_enabled local_api_enabled portal_port portal_bind listen_addr
 	config_get_bool portal_enabled main quiz_portal_enabled 0
-	if [ "$portal_enabled" = 1 ]; then
+	config_get_bool local_api_enabled main local_api_enabled 1
+	if [ "$portal_enabled" = 1 ] || [ "$local_api_enabled" = 1 ]; then
 		config_get portal_port main quiz_portal_port 8080
 		case "$portal_port" in
 			'' | *[!0-9]*) portal_port=8080 ;;
@@ -89,7 +91,7 @@ start_service() {
 		esac
 		mkdir -p /var/run/kids-remote 2>/dev/null
 		# 提示：默认 0.0.0.0 会监听所有接口；建议改 LAN IP 或仅放行 LAN→设备端口
-		logger -t kids-remote "quiz portal bind=$listen_addr docroot=/usr/share/kids-remote/www"
+		logger -t kids-remote "local api/portal bind=$listen_addr docroot=/usr/share/kids-remote/www portal=$portal_enabled api=$local_api_enabled"
 		procd_open_instance portal
 		procd_set_param command /usr/sbin/uhttpd -f -p "$listen_addr" \
 			-h /usr/share/kids-remote/www -x /cgi-bin -I index.html \
@@ -99,9 +101,9 @@ start_service() {
 		procd_set_param stderr 1
 		procd_set_param file /etc/config/kids-remote
 		procd_close_instance
-		logger -t kids-remote "quiz portal enabled on $listen_addr (standalone uhttpd)"
+		logger -t kids-remote "local api/portal enabled on $listen_addr (standalone uhttpd; portal=$portal_enabled api=$local_api_enabled)"
 	else
-		logger -t kids-remote "quiz portal disabled by UCI (quiz_portal_enabled=$portal_enabled)"
+		logger -t kids-remote "local api/portal disabled by UCI (quiz_portal_enabled=$portal_enabled local_api_enabled=$local_api_enabled)"
 	fi
 }
 

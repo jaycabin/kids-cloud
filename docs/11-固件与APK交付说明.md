@@ -10,6 +10,8 @@
 | `kidscloud-app-debug.apk` | 7,894,043 B | `ca6e766fafb9a9f02281addc11a7086341c38b7ef5fd6db9c45903c57584408e` | Android 调试 APK（1.1.0 + 局域网直连，minSdk 24 / targetSdk 34） |
 | `kidscloud-app-demo.apk` | 6,361,362 B | `7f847df4acb77fdaef885289ca892c12b2bf6bb4fc8f35d743ef6b619a346849` | **新 UI 演示版 APK**：跳过登录、本地演示数据（5 Tab 同正式版），不联网（不可分发） |
 | `kidscloud-app-release.apk` | 2,283,726 B | `d2563e7c4b09b7f25e7e81241cd70b84156f0fc4865e50abab55dd431bd6b6aa` | **正式版内测 APK 1.1.0**：5 Tab + 告警/统计/应用阻断/升级 + 局域网直连；R8 混淆，本地测试签名（不可上架） |
+| `firmware-1.3.1-console/openwrt-24.10.5-x86-64-generic-squashfs-combined-efi.img.gz` | 15,476,146 B | `a1c5c5a8dfe4321a456749598c2903a48c209593f4436731d86976dde6a9f875` | **1.3.1 魔改管理台版 x86/64（UEFI）**：自研管理台 + LuCI 高级设置 + 16 动作本地 API（APP 直连）+ portal；测试构建未签名 |
+| `firmware-1.3.1-console/openwrt-24.10.5-x86-64-generic-squashfs-combined.img.gz` | 15,282,066 B | `b96087f8ca4e0bbabfe652c3f09c749343573539c81712a9c6920de14d392e74` | **1.3.1 魔改管理台版 x86/64（Legacy BIOS）**；与 UEFI 版同源 |
 | `kids-remote_1.3.0-1_all.ipk` | 88,876 B | `50afcaf8a44659aa064a8166b9850985d4630f77dea16d3932b753b145f5bdcd` | OpenWrt「答题上网」插件 v1.3.0（架构 all，16 动作：答题/断网/应用/类别/域名/考试/OTA；CNA 门户/遥测/事件；适用 OpenWrt 23.05.x） |
 | `openwrt-23.05.5-x86-64-generic-squashfs-combined-efi.img.gz` | 10,671,304 B | `e5300e3cb4c32029c3eec5cf8e85ac99222233a231b35e2175608badb10a7638` | x86/64 通用固件（UEFI 启动） |
 | `openwrt-23.05.5-x86-64-generic-squashfs-combined.img.gz` | 10,485,443 B | `788a786a7c2692cce1ac8922b71c4030958cb8ddd7f6b507fbba79c757a04fdf` | x86/64 通用固件（Legacy BIOS 启动） |

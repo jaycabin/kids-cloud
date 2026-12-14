@@ -340,6 +340,10 @@ log "packages(${#PKG_ARRAY[@]}): $PKGS"
 # ---- 文件层/题库/身份（与原逻辑一致） ----
 cp -a "$HERE/files/." "$STAGE/"
 if [[ -d "$HERE/image-files" ]]; then cp -a "$HERE/image-files/." "$STAGE/"; fi
+# 版本注入：脚本/包内默认值可能滞后，镜像以构建参数 FW_VERSION 为准
+mkdir -p "$STAGE/etc/kids-remote"
+printf "%s\n" "$FW_VERSION" >"$STAGE/etc/kids-remote/version"
+chmod 644 "$STAGE/etc/kids-remote/version"
 mkdir -p "$STAGE/etc/kids-remote"
 
 BANKS_DIR="$HERE/quiz-bank/banks"
