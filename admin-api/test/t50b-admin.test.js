@@ -21,9 +21,26 @@ let operator;
 let support;
 let viewer;
 let stubPublisher;
+let publishBehavior = 'ok';
+let publishDelayMs = 0;
+
+function testCommandPublisher() {
+  return {
+    enabled: false,
+    transport: 'test',
+    async publish() {
+      if (publishDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, publishDelayMs));
+      if (publishBehavior === 'throw') throw new Error('publish_failed');
+      return { submitted: true, transport: 'test' };
+    },
+    async kickUsername() {
+      return { ok: true, skipped: false, kicked: 1 };
+    },
+  };
+}
 
 before(async () => {
-  h = await createTestApp();
+  h = await createTestApp({ commandPublisher: testCommandPublisher() });
   await seedAdmin(h.db, { username: 'root', password: 'RootPass123', role: 'superadmin' });
   await seedAdmin(h.db, { username: 'oper', password: 'OperPass123', role: 'operator' });
   await seedAdmin(h.db, { username: 'supp', password: 'SuppPass123', role: 'support' });
@@ -118,6 +135,39 @@ describe('命令列表 / 重试', () => {
     assert.equal((await as(support, 'POST', '/api/admin/commands/abcd0001/retry', {})).statusCode, 403);
     assert.equal((await as(operator, 'POST', '/api/admin/commands/ffff0000/retry', {})).statusCode, 404);
   });
+
+  test('命令重试发布失败：保留并递增 attempts（不重置为 0）', async () => {
+    await h.db.query(
+      "INSERT INTO command_jobs (id, caller_type, caller_id, device_id, action, params, status, attempts, expires_at) VALUES ('abcd0003','parent','u10001','KIDS-T50A','net.block','{}','failed',2, now() + interval '1 hour')",
+    );
+    publishBehavior = 'throw';
+    const failed = await as(operator, 'POST', '/api/admin/commands/abcd0003/retry', {});
+    publishBehavior = 'ok';
+    assert.equal(failed.statusCode, 200, failed.body);
+    assert.equal(failed.json().published, false);
+    assert.equal(failed.json().status, 'failed');
+    assert.equal(failed.json().attempts, 3, '失败也保留 attempts 并递增');
+    const row = await h.db.query("SELECT status, attempts FROM command_jobs WHERE id = 'abcd0003'");
+    assert.equal(row.rows[0].status, 'failed');
+    assert.equal(row.rows[0].attempts, 3);
+  });
+
+  test('命令重试并发：行锁认领，仅一次发布（另一次 409）', async () => {
+    await h.db.query(
+      "INSERT INTO command_jobs (id, caller_type, caller_id, device_id, action, params, status, attempts, expires_at) VALUES ('abcd0004','parent','u10001','KIDS-T50A','net.allow','{}','failed',0, now() + interval '1 hour')",
+    );
+    publishDelayMs = 120;
+    const [first, second] = await Promise.all([
+      as(operator, 'POST', '/api/admin/commands/abcd0004/retry', {}),
+      as(operator, 'POST', '/api/admin/commands/abcd0004/retry', {}),
+    ]);
+    publishDelayMs = 0;
+    const statuses = [first.statusCode, second.statusCode].sort();
+    assert.deepEqual(statuses, [200, 409]);
+    const row = await h.db.query("SELECT status, attempts FROM command_jobs WHERE id = 'abcd0004'");
+    assert.equal(row.rows[0].status, 'sent');
+    assert.equal(row.rows[0].attempts, 1, '并发只认领一次');
+  });
 });
 
 describe('OTA 执行器', () => {
@@ -151,6 +201,74 @@ describe('OTA 执行器', () => {
     assert.ok((await countAudit(h.db, 'ota.execute')) >= 1);
     assert.ok((await countAudit(h.db, 'ota.pause')) >= 1);
     assert.equal((await as(support, 'POST', `/api/admin/ota-jobs/${job.rows[0].id}/execute`, {})).statusCode, 403);
+  });
+
+  test('OTA execute 幂等：重复执行 409，命令数不增加；running/failed 不可执行', async () => {
+    const firmware = await h.db.query(
+      "INSERT INTO firmware (version, model, url, sha256, status) VALUES ('1.2.8','KIDS-R1','https://cdn/fw-1.2.8.bin', repeat('c',64), 'published') RETURNING id",
+    );
+    const job = await h.db.query(
+      "INSERT INTO ota_jobs (firmware_id, target_json, rollout_percent, status) VALUES ($1, '{\"type\":\"all\"}'::jsonb, 100, 'queued') RETURNING id",
+      [firmware.rows[0].id],
+    );
+    const before = await h.db.query("SELECT count(*)::int AS c FROM command_jobs WHERE action = 'ota.update'");
+    const first = await as(operator, 'POST', `/api/admin/ota-jobs/${job.rows[0].id}/execute`, {});
+    assert.equal(first.statusCode, 200, first.body);
+    const afterFirst = await h.db.query("SELECT count(*)::int AS c FROM command_jobs WHERE action = 'ota.update'");
+    assert.equal(afterFirst.rows[0].c, before.rows[0].c + 2);
+
+    const duplicate = await as(operator, 'POST', `/api/admin/ota-jobs/${job.rows[0].id}/execute`, {});
+    assert.equal(duplicate.statusCode, 409);
+    assert.equal(duplicate.json().error.code, 'ota_job_not_executable');
+    const afterDuplicate = await h.db.query("SELECT count(*)::int AS c FROM command_jobs WHERE action = 'ota.update'");
+    assert.equal(afterDuplicate.rows[0].c, afterFirst.rows[0].c, '重复执行不得新插命令');
+    const otaDevices = await h.db.query('SELECT count(*)::int AS c FROM ota_devices WHERE job_id = $1', [job.rows[0].id]);
+    assert.equal(otaDevices.rows[0].c, 2);
+
+    await h.db.query("UPDATE ota_jobs SET status = 'failed' WHERE id = $1", [job.rows[0].id]);
+    const failed = await as(operator, 'POST', `/api/admin/ota-jobs/${job.rows[0].id}/execute`, {});
+    assert.equal(failed.statusCode, 409);
+  });
+
+  test('OTA execute 并发：同一 queued 任务仅一次成功（另一次 409），命令不重复', async () => {
+    const firmware = await h.db.query(
+      "INSERT INTO firmware (version, model, url, sha256, status) VALUES ('1.2.9','KIDS-R1','https://cdn/fw-1.2.9.bin', repeat('d',64), 'published') RETURNING id",
+    );
+    const job = await h.db.query(
+      "INSERT INTO ota_jobs (firmware_id, target_json, rollout_percent, status) VALUES ($1, '{\"type\":\"all\"}'::jsonb, 100, 'queued') RETURNING id",
+      [firmware.rows[0].id],
+    );
+    const before = await h.db.query("SELECT count(*)::int AS c FROM command_jobs WHERE action = 'ota.update'");
+    const [first, second] = await Promise.all([
+      as(operator, 'POST', `/api/admin/ota-jobs/${job.rows[0].id}/execute`, {}),
+      as(operator, 'POST', `/api/admin/ota-jobs/${job.rows[0].id}/execute`, {}),
+    ]);
+    const statuses = [first.statusCode, second.statusCode].sort();
+    assert.deepEqual(statuses, [200, 409]);
+    const after = await h.db.query("SELECT count(*)::int AS c FROM command_jobs WHERE action = 'ota.update'");
+    assert.equal(after.rows[0].c, before.rows[0].c + 2, '并发下只生成一轮命令');
+    const otaDevices = await h.db.query('SELECT count(*)::int AS c FROM ota_devices WHERE job_id = $1', [job.rows[0].id]);
+    assert.equal(otaDevices.rows[0].c, 2);
+  });
+
+  test('OTA execute 无目标设备：409 且事务回滚（无命令/进度残留）', async () => {
+    const firmware = await h.db.query(
+      "INSERT INTO firmware (version, model, url, sha256, status) VALUES ('1.2.10','NO-SUCH-MODEL','https://cdn/fw.bin', repeat('e',64), 'published') RETURNING id",
+    );
+    const job = await h.db.query(
+      "INSERT INTO ota_jobs (firmware_id, target_json, rollout_percent, status) VALUES ($1, '{\"type\":\"model\",\"model\":\"NO-SUCH-MODEL\"}'::jsonb, 100, 'queued') RETURNING id",
+      [firmware.rows[0].id],
+    );
+    const beforeCommands = await h.db.query("SELECT count(*)::int AS c FROM command_jobs WHERE action = 'ota.update'");
+    const response = await as(operator, 'POST', `/api/admin/ota-jobs/${job.rows[0].id}/execute`, {});
+    assert.equal(response.statusCode, 409);
+    assert.equal(response.json().error.code, 'no_target_devices');
+    const afterCommands = await h.db.query("SELECT count(*)::int AS c FROM command_jobs WHERE action = 'ota.update'");
+    assert.equal(afterCommands.rows[0].c, beforeCommands.rows[0].c);
+    const devices = await h.db.query('SELECT count(*)::int AS c FROM ota_devices WHERE job_id = $1', [job.rows[0].id]);
+    assert.equal(devices.rows[0].c, 0);
+    const jobRow = await h.db.query('SELECT status FROM ota_jobs WHERE id = $1', [job.rows[0].id]);
+    assert.equal(jobRow.rows[0].status, 'queued', '回滚后仍为 queued');
   });
 });
 

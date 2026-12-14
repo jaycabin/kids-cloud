@@ -397,21 +397,38 @@ exam_score() { # paper_file chosen_file answers_plain_file
 	printf '%s' "$_total"
 }
 
-exam_attempt_path() { printf '%s' "$EXAM_ATTEMPTS_DIR/$(printf '%s' "$1" | sha256sum | cut -c1-32)"; }
+exam_attempt_path() { # paper_token：按「token + 客户端 IP」隔离（F11：同卷多考生互不共享/刷新不重置）
+	printf '%s' "$EXAM_ATTEMPTS_DIR/$(printf '%s|%s' "$1" "${QUIZ_IP:-unknown}" | sha256sum | cut -c1-32)"
+}
 
-exam_attempt_create() { # paper_token paper_id -> prints attempt dir
-	_tok=$1
-	_pid=$2
-	_d=$(exam_attempt_path "$_tok")
-	[ -d "$_d" ] && rm -rf "$_d" 2>/dev/null
-	mkdir -p "$_d" 2>/dev/null || return 1
-	chmod 700 "$_d" 2>/dev/null || true
+exam_attempt_create() { # paper_token paper_id -> prints attempt dir（F11：客户端隔离 + 未过期复用）
+	_ctok=$1
+	_cpid=$2
+	_dir=$(exam_attempt_path "$_ctok")
+	# 已有未过期且同卷 attempt：直接复用（刷新不重置 started/expires）；过期/异卷/损坏才重建
+	if [ -d "$_dir" ]; then
+		if exam_attempt_load "$_dir" && [ "$_pid" = "$_cpid" ] && [ "$(exam_now)" -le "$_expires" ]; then
+			if [ ! -s "$_dir/paper.json" ] && [ -s "$EXAM_PAPER_CACHE" ]; then
+				cp "$EXAM_PAPER_CACHE" "$_dir/paper.json" 2>/dev/null && chmod 600 "$_dir/paper.json" 2>/dev/null || true
+			fi
+			printf '%s' "$_dir"
+			return 0
+		fi
+		rm -rf "$_dir" 2>/dev/null || true
+	fi
+	mkdir -p "$_dir" 2>/dev/null || return 1
+	chmod 700 "$_dir" 2>/dev/null || true
 	_now=$(exam_now)
-	printf '%s\n' "$_now" >"$_d/started" 2>/dev/null || return 1
-	printf '%s\n' "$((_now + EXAM_DURATION_SEC))" >"$_d/expires" 2>/dev/null || return 1
-	printf '%s\n' "$_pid" >"$_d/paper_id" 2>/dev/null || return 1
-	chmod 600 "$_d"/* 2>/dev/null || true
-	printf '%s' "$_d"
+	printf '%s\n' "$_now" >"$_dir/started" 2>/dev/null || return 1
+	printf '%s\n' "$((_now + EXAM_DURATION_SEC))" >"$_dir/expires" 2>/dev/null || return 1
+	printf '%s\n' "$_cpid" >"$_dir/paper_id" 2>/dev/null || return 1
+	printf '%s\n' "${QUIZ_IP:-unknown}" >"$_dir/client" 2>/dev/null || true
+	# 试卷/答案密钥快照绑定 attempt：并发交卷/全局缓存删除后仍可判分；consume 时随 attempt 清除
+	if [ -s "$EXAM_PAPER_CACHE" ]; then
+		cp "$EXAM_PAPER_CACHE" "$_dir/paper.json" 2>/dev/null || { rm -rf "$_dir"; return 1; }
+	fi
+	chmod 600 "$_dir"/* 2>/dev/null || true
+	printf '%s' "$_dir"
 	return 0
 }
 
@@ -425,11 +442,13 @@ exam_attempt_load() { # dir -> sets _started/_expires/_pid
 	return 0
 }
 
-exam_attempt_consume() { # dir
+exam_attempt_consume() { # dir（F11/F14：先移除答案快照再归档，used 中不留 key/cipher）
 	_d=$1
 	[ -d "$_d" ] || return 1
+	rm -f "$_d/paper.json" 2>/dev/null || true
 	rm -rf "$EXAM_USED_DIR/$(basename "$_d")" 2>/dev/null
 	mv -f "$_d" "$EXAM_USED_DIR/" 2>/dev/null || return 1
+	rm -f "$EXAM_USED_DIR/$(basename "$_d")/paper.json" 2>/dev/null || true
 	return 0
 }
 
@@ -536,6 +555,15 @@ exam_handle_submit() {
 		rm -f "$_body" 2>/dev/null
 		exam_error 409 'replay'
 	}
+	# F11/F12：判分优先使用 attempt 绑定的试卷快照；旧 attempt 无快照时用全局缓存补齐（升级兼容）
+	_paperf="$_adir/paper.json"
+	if [ ! -s "$_paperf" ] && [ -s "$EXAM_PAPER_CACHE" ]; then
+		cp "$EXAM_PAPER_CACHE" "$_paperf" 2>/dev/null && chmod 600 "$_paperf" 2>/dev/null || true
+	fi
+	[ -s "$_paperf" ] || {
+		rm -f "$_body" 2>/dev/null
+		exam_error 503 'paper_invalid'
+	}
 	if [ "$_now" -gt "$_expires" ]; then
 		exam_attempt_consume "$_adir" >/dev/null 2>&1 || true
 		rm -f "$_body" 2>/dev/null
@@ -559,7 +587,7 @@ exam_handle_submit() {
 	}
 	# 解密答案（浏览器/日志/遥测永远拿不到 key/cipher）
 	_ans_plain="$EXAM_TMP_DIR/answers.$$"
-	exam_decrypt_answers "$EXAM_PAPER_CACHE" "$_ans_plain"
+	exam_decrypt_answers "$_paperf" "$_ans_plain"
 	_rc=$?
 	if [ "$_rc" -eq 2 ] || [ "$_rc" -eq 3 ]; then
 		rm -f "$_body" "$_ans_plain" 2>/dev/null
@@ -568,39 +596,51 @@ exam_handle_submit() {
 	# 把浏览器 answers[] 写到临时行文件，交给 exam_score（与 qids 顺序一致）
 	_leadf="$EXAM_TMP_DIR/chosen.$$"
 	jsonfilter -i "$_body" -e '@.answers[*]' 2>/dev/null >"$_leadf" || true
-	_score=$(exam_score "$EXAM_PAPER_CACHE" "$_leadf" "$_ans_plain")
+	_score=$(exam_score "$_paperf" "$_leadf" "$_ans_plain")
 	is_uint "$_score" || _score=0
 	[ "$_score" -le "$EXAM_TOTAL_SCORE" ] || _score=0
-	exam_attempt_consume "$_adir" >/dev/null 2>&1 || true
-	exam_daily_inc >/dev/null 2>&1 || true
 	rm -f "$_body" "$_ans_plain" "$_leadf" 2>/dev/null
-	# 交卷即删答案缓存（含 key/cipher）：防止后续重放/落盘
-	rm -f "$EXAM_PAPER_CACHE" "$EXAM_PAPER_META" 2>/dev/null
 	_pass=0
-	_attempts_used=$(exam_daily_count)
-	_attempts_left=$((EXAM_MAX_ATTEMPTS_PER_DAY - _attempts_used))
 	[ "$_score" -ge "$EXAM_PASS_SCORE" ] && _pass=1
-	exam_report_result "$_pid" "$_score" "$_pass" >/dev/null 2>&1 || true
-	if [ -r "$KIDS_LIB_DIR/event.sh" ]; then
-		if [ "$_pass" -eq 1 ]; then
-			event_emit exam.pass low "{\"paper_id\":\"$(json_escape "$_pid")\",\"score\":$_score}" "exam.$_pid" >/dev/null 2>&1 || true
-		else
+
+	if [ "$_pass" -ne 1 ]; then
+		# 未通过：消费 attempt + 当日计数 + 清缓存 + 上报/冷却（与既有语义一致）
+		exam_attempt_consume "$_adir" >/dev/null 2>&1 || true
+		exam_daily_inc >/dev/null 2>&1 || true
+		rm -f "$EXAM_PAPER_CACHE" "$EXAM_PAPER_META" 2>/dev/null
+		_attempts_used=$(exam_daily_count)
+		_attempts_left=$((EXAM_MAX_ATTEMPTS_PER_DAY - _attempts_used))
+		exam_report_result "$_pid" "$_score" 0 >/dev/null 2>&1 || true
+		if [ -r "$KIDS_LIB_DIR/event.sh" ]; then
 			event_emit exam.fail low "{\"paper_id\":\"$(json_escape "$_pid")\",\"score\":$_score}" "exam.$_pid" >/dev/null 2>&1 || true
 		fi
-	fi
-	if [ "$_pass" -ne 1 ]; then
 		exam_set_cooldown $((EXAM_COOLDOWN_MINUTES * 60)) >/dev/null 2>&1 || true
 		exam_attempt_cleanup_old
 		exam_reply 200 "{\"ok\":false,\"code\":\"not_passed\",\"score\":$_score,\"required\":$EXAM_PASS_SCORE,\"cooldown_seconds\":$((EXAM_COOLDOWN_MINUTES * 60)),\"attempts_left\":$_attempts_left}"
 	fi
+
+	# F14：通过时先解锁，解锁成功后才消费 attempt / 计数 / 删缓存 / 上报。
+	# 解锁失败（net.block 导致 quiz_enabled=0、动作锁 busy、nft 失败等）保留 attempt 与答案快照，
+	# 请求方可用同一 paper_token 重试（不会出现“已通过但未放行且不可重试”）。
 	# 本地权威判分通过：动作内原子校验 quiz_enabled=1 && state∈{locked,answering}
 	sh "$KIDS_ACTION_DIR/quiz.unlock.sh" --from-portal --minutes "$EXAM_UNLOCK_MINUTES" >/dev/null 2>&1
 	_arc=$?
 	if [ "$_arc" -eq 236 ] || [ "$_arc" -eq 238 ]; then
-		exam_reply 409 "{\"ok\":false,\"code\":\"unlock_denied\",\"score\":$_score,\"required\":$EXAM_PASS_SCORE}"
+		exam_reply 409 "{\"ok\":false,\"code\":\"unlock_denied\",\"score\":$_score,\"required\":$EXAM_PASS_SCORE,\"retryable\":true}"
 	fi
 	if [ "$_arc" -ne 0 ]; then
-		exam_reply 500 "{\"ok\":false,\"code\":\"unlock_failed\",\"score\":$_score}"
+		exam_reply 500 "{\"ok\":false,\"code\":\"unlock_failed\",\"score\":$_score,\"retryable\":true}"
+	fi
+
+	# 解锁成功：消费 attempt（快照随 used 清除）、计数、清答案缓存、上报/事件
+	exam_attempt_consume "$_adir" >/dev/null 2>&1 || log_warn 'exam: unlock succeeded but attempt consume failed (replay will be rejected by state)'
+	exam_daily_inc >/dev/null 2>&1 || true
+	rm -f "$EXAM_PAPER_CACHE" "$EXAM_PAPER_META" 2>/dev/null
+	_attempts_used=$(exam_daily_count)
+	_attempts_left=$((EXAM_MAX_ATTEMPTS_PER_DAY - _attempts_used))
+	exam_report_result "$_pid" "$_score" 1 >/dev/null 2>&1 || true
+	if [ -r "$KIDS_LIB_DIR/event.sh" ]; then
+		event_emit exam.pass low "{\"paper_id\":\"$(json_escape "$_pid")\",\"score\":$_score}" "exam.$_pid" >/dev/null 2>&1 || true
 	fi
 	exam_clear_cooldown
 	exam_attempt_cleanup_old

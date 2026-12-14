@@ -20,7 +20,6 @@ class AppDetailActivity : DemoBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!com.kidscloud.app.BuildConfig.DEMO_MODE) return
         if (!DemoV2Data.isDemoMode) {
             renderDemoOnlyEmpty("应用详情", "需要服务端应用分类/规则接口", "应用管控")
             return

@@ -12,7 +12,7 @@
  * 不使用内联事件处理器（CSP 友好）；会话不写入 localStorage/sessionStorage。
  */
 
-import { ApiError, api } from './api.js?v=2.5.1';
+import { ApiError, api } from './api.js?v=2.5.3';
 
 export { ApiError, api };
 
@@ -1653,7 +1653,7 @@ function deviceDetailHtml(app, data) {
     <div class="kv-item"><div class="kv-label">型号</div><div class="kv-value">${esc(device.model || '—')}</div></div>
     <div class="kv-item"><div class="kv-label">固件版本</div><div class="kv-value mono">${esc(device.fw_version || '—')}</div></div>
     <div class="kv-item"><div class="kv-label">设备状态</div><div class="kv-value">${deviceStatusBadge(device.status)} ${onlineBadge(device.online === true || meta.online === true)}</div></div>
-    <div class="kv-item"><div class="kv-label">显示名称</div><div class="kv-value">${esc(device.display_name || '—')}</div></div>
+    <div class="kv-item"><div class="kv-label">显示名称 / 别名</div><div class="kv-value">${esc(device.display_name || '—')} <button class="btn-link" type="button" data-act="edit-device" style="margin-left:6px">编辑</button></div></div>
     <div class="kv-item"><div class="kv-label">绑定时间</div><div class="kv-value">${fmtDateTime(device.bound_at)}</div></div>
     <div class="kv-item"><div class="kv-label">最后在线</div><div class="kv-value">${fmtDateTime(device.last_seen_at || meta.last_seen_at)} <span class="dim small">（${esc(fmtRelative(device.last_seen_at || meta.last_seen_at))}）</span></div></div>
     <div class="kv-item"><div class="kv-label">首次激活</div><div class="kv-value">${fmtDateTime(meta.activated_at)}</div></div>
@@ -1767,6 +1767,7 @@ export async function renderDeviceDetail(app) {
         app.navigate(el.getAttribute('href'));
       },
       'device-action': (el) => openDeviceActionModal(app, deviceId, el.dataset.action, load),
+      'edit-device': () => openDeviceAliasModal(app, deviceId, data.device?.display_name || '', load),
     });
   }
 
@@ -1799,6 +1800,11 @@ export async function openDeviceDrawer(app, deviceId, onChanged) {
           if (onChanged) await onChanged();
           handle.close();
         }),
+      'edit-device': () =>
+        openDeviceAliasModal(app, deviceId, data.device?.display_name || '', async () => {
+          if (onChanged) await onChanged();
+          handle.close();
+        }),
     });
     bindActs(footer, {
       'close-drawer': () => handle.close(),
@@ -1824,6 +1830,29 @@ function isValidIpv4Cidr(value) {
   const octets = match.slice(1, 5).map(Number);
   const prefix = Number(match[5]);
   return octets.every((n) => n >= 0 && n <= 255) && prefix >= 0 && prefix <= 32;
+}
+
+/** 设备别名弹窗：同型号/同固件批量设备的人类可读标识（不改变 device_id）。 */
+export function openDeviceAliasModal(app, deviceId, currentName, onDone) {
+  return formModal({
+    title: '编辑设备别名',
+    subtitle: `设备 ${deviceId}`,
+    bodyHtml: `<div class="banner info">${icon('info', 16)}别名只用于商家页识别，不改变 device_id / MQTT 主题 / 历史绑定。</div>
+      <div class="form-grid" style="grid-template-columns:1fr">
+        ${formField({ label: '显示名称 / 别名', name: 'display_name', value: currentName || '', placeholder: '如：客厅路由器 / 张女士家', maxlength: 64, hint: '最多 64 字；可留空清除' })}
+      </div>`,
+    submitText: '保存别名',
+    validate: (values) => {
+      const name = String(values.display_name || '').trim();
+      return name.length > 64 ? { display_name: '别名最多 64 个字符' } : {};
+    },
+    onSubmit: async (values) => {
+      const result = await app.api.updateDeviceAlias(deviceId, String(values.display_name || '').trim());
+      toast(`别名已更新：${result.display_name || '已清除'}`);
+      if (onDone) await onDone();
+      return result;
+    },
+  });
 }
 
 /** 设备动作弹窗：参数 + 原因（必填）+ 二次确认 → POST actions。 */
@@ -7224,7 +7253,7 @@ export async function renderOta(app) {
           class: 'actions',
           render: (row) => {
             const actions = [`<button class="btn btn-ghost btn-sm" type="button" data-act="ota-progress" data-id="${esc(row.id)}">${icon('chart', 14)}进度</button>`];
-            if (canWrite && !['done', 'cancelled'].includes(row.status)) {
+            if (canWrite && row.status === 'queued') {
               actions.push(`<button class="btn btn-primary btn-sm" type="button" data-act="ota-execute" data-id="${esc(row.id)}">执行</button>`);
             }
             if (canWrite && row.status === 'running') {
@@ -7333,6 +7362,9 @@ function showOtaExecuteResultModal(job, result) {
 }
 
 function openOtaProgressModal(app, job) {
+  // A15：renderProgress 必须提升到 modal 作用域：onSubmit（刷新）与 onMount 共用同一实现，
+  // 原先只在 onMount 内声明 const，点击“刷新”会 ReferenceError。
+  let renderProgress = async () => {};
   return formModal({
     title: 'OTA 进度',
     subtitle: `任务 #${job.id} · 固件 ${otaFirmwareInfo(job).version}`,
@@ -7346,7 +7378,7 @@ function openOtaProgressModal(app, job) {
       return false;
     },
     onMount: ({ form }) => {
-      const renderProgress = async () => {
+      renderProgress = async () => {
         try {
           const data = await app.api.otaJobProgress(job.id);
           const progress = data.progress || data;

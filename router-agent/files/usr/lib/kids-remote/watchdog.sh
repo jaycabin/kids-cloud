@@ -15,6 +15,7 @@ KIDS_LIB_DIR=${KIDS_LIB_DIR:-$SELF_DIR}
 export KIDS_LIB_DIR
 . "$KIDS_LIB_DIR/lib.sh"
 . "$KIDS_LIB_DIR/state.sh"
+[ -r "$KIDS_LIB_DIR/block.sh" ] && . "$KIDS_LIB_DIR/block.sh"
 
 WATCH_INTERVAL=30
 WATCH_ONCE=0
@@ -34,7 +35,6 @@ watchdog_tick() {
 	# 1) 到期自动回 locked（state_reconcile 内部会应用 blocked 策略）
 	if state_reconcile; then
 		log_info 'watchdog: unlock expired, internet re-locked'
-		[ -r "$KIDS_LIB_DIR/block.sh" ] && . "$KIDS_LIB_DIR/block.sh" && block_expire >/dev/null 2>&1 || true
 		[ -r "$KIDS_LIB_DIR/event.sh" ] && . "$KIDS_LIB_DIR/event.sh" && event_emit unlock.expire low '{}' unlock.expire >/dev/null 2>&1 || true
 	fi
 	# 1b) 上次 nft 应用失败（例如 nft -f 报错）→ 周期补偿重试；期间旧规则保持 fail-closed
@@ -44,6 +44,10 @@ watchdog_tick() {
 		else
 			log_warn 'watchdog: nft policy still failing; will retry next tick (old rules kept)'
 		fi
+	fi
+	# 1c) F05：应用/类别/域名临时阻断到期清理（每次 tick 无条件执行，不依赖迁移）
+	if [ -r "$KIDS_LIB_DIR/block.sh" ]; then
+		block_expire >/dev/null 2>&1 || true
 	fi
 	# 2) 心跳陈旧告警（最多每 10 分钟一次，避免刷屏）
 	_age=$(heartbeat_age)

@@ -233,24 +233,12 @@ run_connection() {
 	CONN_PLANNED=0
 	CONN_DURATION=0
 	CONN_ERROR=0
-
-	# 1) 用独立连接发布 retained online：同时验证 TLS/认证/网络（fail-closed）
-	status_publish 1
-	[ -r "$KIDS_LIB_DIR/event.sh" ] && event_emit device.online low '{}' device.online >/dev/null 2>&1 || true
-	_pub_rc=$?
-	if [ "$_pub_rc" -ne 0 ]; then
-		mqtt_classify_failure "$_pub_rc" ''
-		CONN_ERROR=$_pub_rc
-		log_warn "online publish failed (rc=$_pub_rc kind=$MQTT_FAIL_KIND)"
-		return "$_pub_rc"
-	fi
-
-	# 2) 启动订阅长连接（LWT 随 CONNECT 注册）
+	# F02：先建立带 LWT 的订阅长连接，确认 CONNECT+SUBSCRIBE(SUBACK) 后才发 retained online。
+	# 否则进程在 LWT 注册前崩溃会留下永久 online=true。
 	_fifo="$KIDS_RUN_DIR/sub.fifo"
 	_err="$KIDS_RUN_DIR/sub.err"
 	SUB_FIFO=$_fifo
 	rm -f "$_fifo" 2>/dev/null || true
-	: >"$_err" 2>/dev/null || true
 	if ! mkfifo "$_fifo" 2>/dev/null; then
 		log_err 'cannot create subscription fifo'
 		return 1
@@ -267,11 +255,59 @@ run_connection() {
 		log_err 'cannot open subscription fifo for reading'
 		mqtt_stop_sub
 		wait "$_pid" 2>/dev/null || true
+		mqtt_wait_err_gate
 		rm -f "$_fifo" 2>/dev/null
 		return 1
 	}
+
+	# 等待 SUBACK：确认订阅和 LWT 已注册到 broker 后，才允许发布 retained online
+	mqtt_wait_sub_ready "$_pid" "$_err"
+	_rdy=$?
+	if [ "$_rdy" -ne 0 ]; then
+		mqtt_stop_sub
+		wait "$_pid" 2>/dev/null
+		_src=$?
+		exec 3<&- 2>/dev/null || true
+		mqtt_wait_err_gate
+		rm -f "$_fifo" "${_err}.ready" 2>/dev/null || true
+		CONN_DURATION=$(($(now_epoch) - _start))
+		[ "$CONN_DURATION" -lt 0 ] && CONN_DURATION=0
+		if [ "$_rdy" -eq 2 ]; then
+			_src=27
+			log_warn "subscription not confirmed within ${MQTT_SUB_READY_TIMEOUT:-10}s (LWT may not be registered); online not published"
+		else
+			[ "$_src" -ne 0 ] || _src=1
+		fi
+		mqtt_classify_failure "$_src" "$_err"
+		CONN_ERROR=$_src
+		log_warn "subscription failed before online publish (rc=$_src kind=$MQTT_FAIL_KIND)"
+		SUB_FIFO=''
+		MQTT_SUB_PID=''
+		return "$_src"
+	fi
+
 	heartbeat_write
 	log_info "subscribed: $(kids_topic_cmd) (clientid=$MQTT_CLIENTID keepalive=${KEEPALIVE}s)"
+
+	# F01：retained online 的 rc 必须在发事件前保存（event_emit 会覆盖 $?）；发布失败即失败重试
+	status_publish 1
+	_pub_rc=$?
+	if [ "$_pub_rc" -ne 0 ]; then
+		mqtt_classify_failure "$_pub_rc" ''
+		CONN_ERROR=$_pub_rc
+		log_warn "online publish failed (rc=$_pub_rc kind=$MQTT_FAIL_KIND)"
+		mqtt_stop_sub
+		wait "$_pid" 2>/dev/null || true
+		exec 3<&- 2>/dev/null || true
+		mqtt_wait_err_gate
+		rm -f "$_fifo" "${_err}.ready" 2>/dev/null || true
+		CONN_DURATION=$(($(now_epoch) - _start))
+		[ "$CONN_DURATION" -lt 0 ] && CONN_DURATION=0
+		SUB_FIFO=''
+		MQTT_SUB_PID=''
+		return "$_pub_rc"
+	fi
+	[ -r "$KIDS_LIB_DIR/event.sh" ] && event_emit device.online low '{}' device.online >/dev/null 2>&1 || true
 
 	_processed=0
 	while IFS= read -r _line <&3; do
@@ -289,16 +325,17 @@ run_connection() {
 			break
 		fi
 	done
-	exec 3<&-
+	exec 3<&- 2>/dev/null || true
 
 	# 3) 收尾：停子进程并取退出码
 	mqtt_stop_sub
 	wait "$_pid" 2>/dev/null
 	_rc=$?
+	mqtt_wait_err_gate
 	CONN_ERROR=$_rc
 	CONN_DURATION=$(($(now_epoch) - _start))
 	[ "$CONN_DURATION" -lt 0 ] && CONN_DURATION=0
-	rm -f "$_fifo" 2>/dev/null || true
+	rm -f "$_fifo" "${_err}.ready" 2>/dev/null || true
 	SUB_FIFO=''
 	MQTT_SUB_PID=''
 

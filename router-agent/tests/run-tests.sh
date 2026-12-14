@@ -238,7 +238,7 @@ begin_test() {
 		MOCK_HTTP_TOKEN_FILE MOCK_HTTP_PAPER_FILE MOCK_HTTP_RESULT_FILE MOCK_HTTP_ANY_FILE \
 		MOCK_HTTP_FAIL_TOKEN MOCK_HTTP_FAIL_PAPER MOCK_HTTP_FAIL_REPORT MOCK_HTTP_FAIL_ALL \
 		MOCK_HTTP_REPORT_LOG \
-		MOCK_NTPD_RC KIDS_MONO_OVERRIDE AGENT_STDIN_FILE \
+		MOCK_NTPD_RC KIDS_MONO_OVERRIDE AGENT_STDIN_FILE MOCK_ORDER_LOG EXAM_REMOTE_ADDR \
 		TELEMETRY_ENABLED TELEMETRY_APPS_ENABLED TELEMETRY_CATEGORIES_ENABLED TELEMETRY_DOMAINS TELEMETRY_HASH_DOMAINS TELEMETRY_INTERVAL \
 		EVENT_ENABLED EVENT_NIGHT_START EVENT_NIGHT_END PARENT_MACS KIDS_EVENT_NOW_HHMM \
 		OTA_ENABLED OTA_PUBKEY_FILE OTA_WINDOW_START OTA_WINDOW_END OTA_CHECK_INTERVAL OTA_AUTO_INSTALL KIDS_OTA_FORCE_WINDOW \
@@ -1189,8 +1189,9 @@ test_agent_auth_failure_long_backoff() {
 	run_agent --max-attempts 2
 	tassert_ne 0 "$AGENT_RC" 'auth failure -> nonzero exit after bounded retries'
 	logger_has 'authentication/authorisation rejected' || tfail 'auth failure not logged'
+	# 等待 SUBACK 的就绪轮询也会 sleep 1（正常）；这里只断言认证退避 >= auth_backoff_min
 	local delay
-	delay=$(tail -n 1 "$MOCK_SLEEP_LOG" 2>/dev/null || printf '0')
+	delay=$(awk '$1+0 >= 30' "$MOCK_SLEEP_LOG" 2>/dev/null | tail -n 1 || printf '0')
 	if [ "${delay:-0}" -lt 30 ]; then
 		tfail "auth failure backoff too short (EMQX lockout risk): $delay"
 	fi
@@ -1205,21 +1206,19 @@ test_agent_backoff_loop_bounded() {
 	write_msg_file
 	run_agent --max-attempts 3
 	tassert_rc 3 "$AGENT_RC" 'max attempts reached -> exit 3'
+	# 过滤 SUBACK 就绪轮询的 sleep 1，只检查认证退避序列（>=30s 且非递减）
 	local n
-	n=$(wc -l <"$MOCK_SLEEP_LOG" 2>/dev/null | tr -d ' ')
+	n=$(awk '$1+0 >= 30' "$MOCK_SLEEP_LOG" 2>/dev/null | wc -l | tr -d ' ')
 	if [ "${n:-0}" -lt 2 ]; then
-		tfail "expected >=2 backoff sleeps, got ${n:-0}"
+		tfail "expected >=2 auth backoff sleeps, got ${n:-0}"
 	fi
 	local v prev=0
 	while IFS= read -r v; do
-		if [ "$v" -lt 30 ]; then
-			tfail "auth backoff sleep below auth_backoff_min: $v"
-		fi
 		if [ "$v" -lt "$prev" ]; then
 			tfail "auth backoff decreased: $prev -> $v"
 		fi
 		prev=$v
-	done <"$MOCK_SLEEP_LOG"
+	done < <(awk '$1+0 >= 30' "$MOCK_SLEEP_LOG" 2>/dev/null)
 	tassert_eq 0 "$(nft_unexpected_count)" 'no unsafe nft calls during reconnect loop'
 }
 
@@ -1474,6 +1473,14 @@ run_test test_ota_reject_cases
 run_test test_ota_validate_and_action_params
 run_test test_ota_window_reject
 run_test test_exam_portal_events
+
+# 2026-12 固件审计 P0：F04/F05/F11/F14/F19/F20
+run_test test_unlock_expiry_preserves_quiz_enabled
+run_test test_watchdog_block_expiry_unconditional
+run_test test_exam_attempt_client_isolation
+run_test test_exam_unlock_failure_retryable
+run_test test_local_api_cmd_lock_dedupe_reconcile
+run_test test_admin_cmd_lock_dedupe_reconcile
 run_test test_tools_simulate_install
 run_test test_quiz_bank_import_tool
 run_test test_quiz_bank_import_atomic_write
@@ -1490,6 +1497,9 @@ run_test test_quiz_required_missing_defaults_five
 # T33 锁陈旧判定（pid 存活不抢 / pid 不存在且 mtime 超时才抢）
 run_test test_action_lock_stale_pid_aware
 run_test test_rate_lock_stale_pid_aware
+run_test test_agent_online_publish_failure_not_swallowed
+run_test test_agent_suback_then_retained_online
+
 
 echo
 echo "============================================================"

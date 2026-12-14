@@ -68,8 +68,7 @@ object HomePage {
         row.addView(V2.space(ctx, 8f))
         if (!DemoV2Data.isDemoMode) {
             val refresh = V2.chip(ctx, "刷新", false) {
-                host.refreshRealDevices()
-                host.refreshTelemetry()
+                host.refreshDevicesForCurrentMode()
             }
             row.addView(refresh)
         }
@@ -177,7 +176,7 @@ object HomePage {
         card.addView(V2.body(ctx, DemoV2Data.realError ?: "网络不可用"))
         val row = V2.row(ctx)
         val retry = V2.btn(ctx, "重试", V2.BtnStyle.SOFT)
-        retry.setOnClickListener { host.refreshRealDevices() }
+        retry.setOnClickListener { host.refreshDevicesForCurrentMode() }
         row.addView(retry)
         row.addView(V2.space(ctx, 8f))
         val logout = V2.btn(ctx, "重新登录", V2.BtnStyle.OUTLINE)

@@ -534,7 +534,9 @@ state_reconcile() {
 	state_load
 	if state_is_expired; then
 		log_info 'unlock expired: auto transition unlocked -> locked'
-		state_set_locked 0 || return 1
+		# F04：定时放行到期只回收网络，不清 quiz_enabled（仅 net.block 可清 0），
+		# 否则本地门户/家长无法再次解锁，必须重新 quiz.enable。
+		state_set_locked "${S_QUIZ_ENABLED:-0}" || return 1
 		state_apply_policy locked || return 1
 		return 0
 	fi

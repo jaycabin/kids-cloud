@@ -67,6 +67,8 @@ printf 'argv: mosquitto_pub %s\n' "${shown[*]}" >>"$log" 2>/dev/null || true
 printf 'mosquitto_pub topic=%s qos=%s retain=%s payload=%s\n' \
 	"$topic" "$qos" "$retain" "$payload" >>"$log" 2>/dev/null || true
 
+if [[ -n "${MOCK_ORDER_LOG:-}" ]]; then printf 'pub topic=%s retain=%s payload=%s\n' "$topic" "$retain" "$payload" >>"$MOCK_ORDER_LOG" 2>/dev/null || true; fi
+
 if [[ -n "$pubdir" && -n "$topic" ]]; then
 	mkdir -p "$pubdir" 2>/dev/null || true
 	safe=${topic//\//__}

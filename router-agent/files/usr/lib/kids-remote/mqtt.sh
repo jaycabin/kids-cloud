@@ -25,6 +25,9 @@
 command -v lwt_payload >/dev/null 2>&1 || . "$KIDS_LIB_DIR/lwt.sh"
 
 MQTT_SUB_PID=''
+MQTT_ERR_GATE_PID=''
+MQTT_SUB_READY_FILE=''
+MQTT_ERR_FILE=''
 
 # 连接参数自检（fail-closed：不满足就不建连）
 mqtt_check() {
@@ -76,27 +79,99 @@ mqtt_pub_raw() { # topic payload retain(0/1)
 	fi
 }
 
-# 启动订阅长连接（后台）。stdout → fifo（逐行 "topic payload"），stderr → errfile。
+# 读取 stderr FIFO 的看门进程：SUBACK 前保留全部诊断行并写 ready 标记；
+# SUBACK 后丢弃 mosquitto 的 'Client ...' 调试行，避免 -d 输出把 errfile 无限撑大。
+mqtt_pid_ready() { # pid errfile
+	_pid=$1
+	_errf=$2
+	[ -f "${_errf}.ready" ] && return 0
+	if ! kill -0 "$_pid" 2>/dev/null; then
+		# 子进程已退出：等看门进程读完 stderr 并刷新 SUBACK 标记（无 sleep，避免污染退避日志），再判定
+		mqtt_wait_err_gate
+		[ -f "${_errf}.ready" ] && return 0
+		return 1
+	fi
+	return 2
+}
+
+# 等待订阅连接完成 CONNECT + SUBSCRIBE（收到 SUBACK）后才允许发 retained online。
+# 返回 0=已确认；1=进程已退出（调用方 wait 取 rc 并分类）；2=超时未确认。
+mqtt_wait_sub_ready() { # pid errfile [timeout_s]
+	_pid=$1
+	_errf=$2
+	_to=${3:-${MQTT_SUB_READY_TIMEOUT:-10}}
+	_n=0
+	while :; do
+		mqtt_pid_ready "$_pid" "$_errf"
+		_prc=$?
+		[ "$_prc" -eq 0 ] && return 0
+		[ "$_prc" -eq 1 ] && return 1
+		[ "$_n" -ge "$_to" ] && return 2
+		sleep 1 2>/dev/null || true
+		_n=$((_n + 1))
+	done
+}
+
+# 启动订阅长连接（后台）。stdout → fifo（逐行 "topic payload"），stderr → 看门进程。
 # LWT 参数：mosquitto_sub >= 2.0 支持（已核对 2.0.21 手册）。
+# -d：用于确认 CONNACK/SUBACK 已建立；订阅确认后才发布 retained online（F02）。
 mqtt_start_sub() { # fifo errfile
 	_fifo=$1
 	_errfile=$2
 	mqtt_check || return 1
 	_will_topic=$(kids_topic_status)
 	_will_payload=$(lwt_payload)
-	# 说明：-k keepalive；-q 1 订阅 QoS；-v 输出 "topic payload"；
+	_errpipe="${_errfile}.pipe"
+	rm -f "$_errpipe" "${_errfile}.ready" 2>/dev/null || true
+	: >"$_errfile" 2>/dev/null || true
+	if ! mkfifo "$_errpipe" 2>/dev/null; then
+		log_err 'mqtt: cannot create stderr fifo'
+		return 1
+	fi
+	# 说明：-k keepalive；-q 1 订阅 QoS；-v 输出 "topic payload"；-d 调试用于 SUBACK 确认；
 	#       -i/-u 均按契约用 dev:{device_id}；-P 即一次性 secret。
 	mosquitto_sub \
 		-h "$MQTT_HOST" -p "$MQTT_PORT" \
 		--cafile "$CA_FILE" --tls-version "$TLS_VERSION" \
-		-V mqttv311 -k "$KEEPALIVE" -q 1 \
+		-V mqttv311 -k "$KEEPALIVE" -q 1 -d \
 		-i "$MQTT_CLIENTID" -u "$MQTT_USERNAME" -P "$MQTT_SECRET" \
 		-t "$(kids_topic_cmd)" -v \
 		--will-topic "$_will_topic" \
 		--will-payload "$_will_payload" \
 		--will-qos 1 --will-retain \
-		>"$_fifo" 2>"$_errfile" &
+		>"$_fifo" 2>"$_errpipe" &
 	MQTT_SUB_PID=$!
+	MQTT_ERR_FILE=$_errfile
+	MQTT_SUB_READY_FILE="${_errfile}.ready"
+	(
+		_seen=0
+		while IFS= read -r _line; do
+			case "$_line" in
+				*SUBACK*)
+					_seen=1
+					: >"${_errfile}.ready" 2>/dev/null || true
+					;;
+			esac
+			if [ "$_seen" = 1 ]; then
+				case "$_line" in
+					Client\ *) continue ;;
+				esac
+			fi
+			printf '%s\n' "$_line" >>"$_errfile" 2>/dev/null || true
+		done <"$_errpipe"
+	) &
+	MQTT_ERR_GATE_PID=$!
+	return 0
+}
+
+mqtt_wait_err_gate() {
+	if [ -n "${MQTT_ERR_GATE_PID:-}" ]; then
+		wait "$MQTT_ERR_GATE_PID" 2>/dev/null || true
+		MQTT_ERR_GATE_PID=''
+	fi
+	if [ -n "${MQTT_ERR_FILE:-}" ]; then
+		rm -f "${MQTT_ERR_FILE}.pipe" 2>/dev/null || true
+	fi
 	return 0
 }
 

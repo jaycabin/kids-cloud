@@ -48,7 +48,13 @@ class LoginActivity : AppCompatActivity() {
         }
         window.statusBarColor = V2.color(this, R.color.v2_bg)
         V2RealRepository.init(this)
-        if (V2RealRepository.hasSession(this) && !DemoV2Data.demoSession) {
+        // S03：401/退出登录会带 forceLogin=true（此时 token 已清）；即使有残留会话也不得自动回主界面，
+        // 否则 MainActivity 再触发 401 会形成登录页 ↔ 主界面死循环。
+        val forceLogin = intent.getBooleanExtra(MainActivity.EXTRA_FORCE_LOGIN, false)
+        if (forceLogin) {
+            DemoV2Data.demoSession = false
+            V2RealRepository.logout(this)
+        } else if (V2RealRepository.hasSession(this) && !DemoV2Data.demoSession) {
             goMain()
             return
         }

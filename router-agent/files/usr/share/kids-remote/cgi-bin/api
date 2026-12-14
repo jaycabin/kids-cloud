@@ -222,10 +222,25 @@ fi
 [ "$method" = POST ] || reply 405 '{"ok":false,"code":"invalid_method"}'
 [ -n "$body" ] || reply 400 '{"ok":false,"code":"invalid_payload"}'
 
+# F19：本地 API 与 MQTT agent 对齐：先 reconcile（到期解锁必须先回 locked），
+# 再 validate/dedupe，动作执行期间持有同一把 action.lock（并发返回 1004 busy）。
+state_init >/dev/null 2>&1 || true
+state_reconcile >/dev/null 2>&1 || true
+
 validate_payload "$body"
 if [ "$V_CODE" != 0 ]; then
 	reply 400 "$(result_json "${V_ID:-}" "$V_CODE")"
 fi
+
+# F20：与 agent 相同，重试同 id 直接回放缓存结果，不重复执行
+if [ "$V_DUP" = 1 ]; then
+	reply 200 "$(result_json "$V_ID" "$V_DUP_CODE")"
+fi
+
+if ! lock_acquire; then
+	reply 200 "$(result_json "$V_ID" 1004)"
+fi
+trap 'lock_release' EXIT
 
 D=$KIDS_ACTION_DIR
 _rc=0
@@ -290,9 +305,16 @@ case "$V_ACTION" in
 		"$D/ota.check.sh"
 		;;
 	*)
+		dedupe_store "$V_ID" 1002 >/dev/null 2>&1 || true
+		lock_release
 		reply 200 "$(result_json "$V_ID" 1002)"
 		;;
 esac
 _rc=$?
 code=$(exit_status_code "$_rc")
+# F20：执行后落 dedupe_store（含拒绝码），APP 重试同 id 不再重复执行
+if [ -n "${V_ID:-}" ]; then
+	dedupe_store "$V_ID" "$code" >/dev/null 2>&1 || true
+fi
+lock_release
 reply 200 "$(result_json "$V_ID" "$code")"

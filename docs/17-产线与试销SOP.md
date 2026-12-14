@@ -76,3 +76,18 @@
 - [ ] 合规材料与售后渠道就绪
 
 > 本地未验证项（必须在本 SOP 的 staging/真机阶段关闭）：真 EMQX 5.8 TLS/ACL/deny_action、真 postgres 迁移与并发、CNA 三系统、浏览器 WebCrypto、nft 原子替换/dnsmasq 重载、sysupgrade/断电回滚、HSM 正式签名、ARM64 机型、2C4G 压测、3C/SRRC/ICP。
+
+## 9. 多机身份门禁（2026-12-14 增补）
+
+- 量产镜像构建不得设置固定 `DEVICE_ID`；确需固定 ID 的联调镜像必须 `ALLOW_FIXED_DEVICE_ID=1`，manifest 会标记 `device_identity.test_only=true`。
+- 出货前必须执行：
+  ```bash
+  node scripts/check-release-identity.mjs --manifest <firmware manifest.json>
+  ```
+  固定 ID/旧构建（缺少 `device_identity`）一律 FAIL。
+- 每台按 `mac,serial,model,display_name` 批量登记并注入：
+  ```bash
+  INTERNAL_TOKEN=... node scripts/factory-provision.mjs --csv batch.csv --output factory-out/batch-xxx
+  ```
+  生成 `apply-<device_id>.sh`、`labels.csv`、`secrets.json`；secret/pair_key 不得入库/入日志；产出目录用完销毁。
+- 产线仍需把 `apply-*.sh` 真正执行到设备、回读 UCI、验证 MQTT 同时在线并贴码；当前脚本只负责生成与登记，不替代烧录工装。

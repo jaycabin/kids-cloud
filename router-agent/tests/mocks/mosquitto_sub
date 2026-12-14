@@ -26,6 +26,8 @@ args=("$@")
 shown=()
 redact_next=0
 secret=''
+debug=0
+clientid=''
 for ((i = 0; i < ${#args[@]}; i++)); do
 	a="${args[i]}"
 	if ((redact_next)); then
@@ -40,8 +42,11 @@ for ((i = 0; i < ${#args[@]}; i++)); do
 		continue
 	fi
 	shown+=("$a")
+	if [[ "$a" == "-d" ]]; then debug=1; fi
+	if [[ "$a" == "-i" && $((i + 1)) -lt ${#args[@]} ]]; then clientid="${args[i + 1]}"; fi
 done
 printf 'mosquitto_sub %s\n' "${shown[*]}" >>"$log" 2>/dev/null || true
+if [[ -n "${MOCK_ORDER_LOG:-}" ]]; then printf 'sub-start clientid=%s\n' "$clientid" >>"$MOCK_ORDER_LOG" 2>/dev/null || true; fi
 
 if [[ -n "${MOCK_EXPECT_SECRET:-}" && "$secret" != "$MOCK_EXPECT_SECRET" ]]; then
 	printf 'Connection Refused: not authorised.\n' >&2
@@ -52,10 +57,21 @@ if [[ -n "${MOCK_SUB_STDERR:-}" ]]; then
 	printf '%s\n' "$MOCK_SUB_STDERR" >&2
 fi
 
+
 rc="${MOCK_SUB_RC:-0}"
 if [[ "$rc" != "0" ]]; then
 	exit "$rc"
 fi
+
+# -d 调试输出（真实 mosquitto_sub 用于确认 CONNACK/SUBACK；只有成功连接后才出现 SUBACK）
+if [[ "$debug" == "1" ]]; then
+	printf 'Client %s sending CONNECT\n' "$clientid" >&2
+	printf 'Client %s received CONNACK (0)\n' "$clientid" >&2
+	printf 'Client %s sending SUBSCRIBE (Mid: 1, QoS: 1)\n' "$clientid" >&2
+	printf 'Client %s received SUBACK\n' "$clientid" >&2
+	if [[ -n "${MOCK_ORDER_LOG:-}" ]]; then printf 'sub-suback clientid=%s\n' "$clientid" >>"$MOCK_ORDER_LOG" 2>/dev/null || true; fi
+fi
+
 
 if [[ -n "${MOCK_SUB_MESSAGES:-}" && -f "${MOCK_SUB_MESSAGES}" ]]; then
 	while IFS= read -r line || [[ -n "$line" ]]; do

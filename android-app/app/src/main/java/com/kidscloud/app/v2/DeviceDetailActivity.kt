@@ -37,12 +37,12 @@ class DeviceDetailActivity : DemoBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.DEMO_MODE) return
         deviceId = intent.getStringExtra(EXTRA_DEVICE_ID).orEmpty()
         tabIndex = intent.getIntExtra(EXTRA_TAB, 0).coerceIn(0, 4)
         if (!DemoV2Data.isDemoMode) {
             V2RealRepository.init(this)
-            MqttForegroundService.start(this)
+            // S02 关联：LAN-only 无云端会话时不要启动 MQTT 前台服务（避免无凭据连接/通知）
+            if (V2RealRepository.hasSession(this)) MqttForegroundService.start(this)
             realDevice = DemoV2Data.realDevices.firstOrNull { it.id == deviceId }
             if (realDevice == null) {
                 finish()

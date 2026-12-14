@@ -309,73 +309,127 @@ export function registerT50bRoutes(app, deps) {
   app.post('/api/admin/commands/:id/retry', { preHandler: [requireAdmin, requireCsrf] }, async (request, reply) => {
     if (!can(request.admin.role, 'remote:execute')) throw new AppError(403, 'forbidden');
     const id = String(request.params.id ?? '');
-    const { rows } = await db.query('SELECT * FROM command_jobs WHERE id = $1', [id]);
-    const job = rows[0];
-    if (!job) throw new AppError(404, 'command_not_found');
-    if (!['failed', 'expired'].includes(job.status)) throw new AppError(409, 'command_not_retryable', { message: `status_${job.status}` });
+
+    // A14：先加行锁认领尝试（attempts+1）并提交，再发布；发布期间状态 pending，防止并发重复发布。
+    // 发布失败保留已递增 attempts（不重置），成功后置 sent；并发第二次重试看到 pending 直接 409。
+    const claim = await db.withTransaction(async (tx) => {
+      const { rows } = await tx.query('SELECT * FROM command_jobs WHERE id = $1 FOR UPDATE', [id]);
+      const job = rows[0];
+      if (!job) throw new AppError(404, 'command_not_found');
+      if (!['failed', 'expired'].includes(job.status)) {
+        throw new AppError(409, 'command_not_retryable', { message: `status_${job.status}` });
+      }
+      const attempts = Number(job.attempts) + 1;
+      const { rows: claimedRows } = await tx.query(
+        `UPDATE command_jobs SET status = 'pending', attempts = $2, next_retry_at = now() + interval '2 minutes',
+             expires_at = now() + interval '1 hour', updated_at = now()
+          WHERE id = $1 RETURNING *`,
+        [id, attempts],
+      );
+      return { job: claimedRows[0], previousStatus: job.status, attempts };
+    });
+
     let published = false;
+    let publishError = null;
     try {
-      await commandPublisher.publish(job.device_id, job.action, job.params ?? {});
+      await commandPublisher.publish(claim.job.device_id, claim.job.action, claim.job.params ?? {});
       published = true;
     } catch (error) {
-      logger.warn({ event: 'command_retry_publish_failed', id, err: error && error.message }, 'command retry publish failed');
+      publishError = error && error.message;
+      logger.warn({ event: 'command_retry_publish_failed', id, attempts: claim.attempts, err: publishError }, 'command retry publish failed');
     }
-    await db.query(
-      `UPDATE command_jobs SET status = $2, attempts = CASE WHEN $2 = 'sent' THEN attempts + 1 ELSE 0 END,
+
+    // 成功 sent；失败 failed（attempts 保留）；用 attempts 乐观校验避免覆盖其他重试者。
+    const { rows: finalRows } = await db.query(
+      `UPDATE command_jobs SET
+         status = $2,
          sent_at = CASE WHEN $2 = 'sent' THEN now() ELSE sent_at END,
-         next_retry_at = NULL, expires_at = now() + interval '1 hour', updated_at = now() WHERE id = $1`,
-      [id, published ? 'sent' : 'pending'],
+         next_retry_at = NULL,
+         expires_at = CASE WHEN $2 = 'sent' THEN now() + interval '1 hour' ELSE expires_at END,
+         updated_at = now()
+       WHERE id = $1 AND status = 'pending' AND attempts = $3
+       RETURNING *`,
+      [id, published ? 'sent' : 'failed', claim.attempts],
     );
+    const finalJob = finalRows[0] ?? claim.job;
     const auditId = await audit.write({
       ...actor(request),
       action: 'command.retry',
       targetType: 'command',
       targetId: id,
-      detail: { device_id: job.device_id, action: job.action, published },
+      detail: { device_id: claim.job.device_id, action: claim.job.action, previous_status: claim.previousStatus, attempts: claim.attempts, published },
     });
-    return reply.send({ ok: true, id, status: published ? 'sent' : 'pending', published, audit_id: auditId });
+    return reply.send({
+      ok: true,
+      id,
+      status: finalJob.status,
+      published,
+      attempts: Number(finalJob.attempts),
+      publish_error: publishError,
+      audit_id: auditId,
+    });
   });
 
   // ---------------------------------------------------------------- OTA 执行器
   app.post('/api/admin/ota-jobs/:id/execute', { preHandler: [requireAdmin, requireCsrf] }, async (request, reply) => {
     if (!can(request.admin.role, 'ota:write')) throw new AppError(403, 'forbidden');
     const jobId = Number(request.params.id);
-    const { rows } = await db.query(
-      `SELECT j.*, f.version AS firmware_version, f.model AS firmware_model FROM ota_jobs j JOIN firmware f ON f.id = j.firmware_id WHERE j.id = $1`,
-      [jobId],
-    );
-    const job = rows[0];
-    if (!job) throw new AppError(404, 'ota_job_not_found');
-    if (['done', 'cancelled'].includes(job.status)) throw new AppError(409, 'ota_job_not_executable', { message: `status_${job.status}` });
-    const devices = await resolveTargetDevices(db, job);
-    if (devices.length === 0) throw new AppError(409, 'no_target_devices');
-    const created = [];
-    for (const device of devices) {
-      await db.query(
-        "INSERT INTO ota_devices (job_id, device_id, status) VALUES ($1, $2, 'pending') ON CONFLICT (job_id, device_id) DO NOTHING",
-        [jobId, device.device_id],
+    if (!Number.isInteger(jobId) || jobId <= 0) throw new AppError(400, 'invalid_request', { message: 'invalid_job_id' });
+
+    // A13：仅 queued 可执行（running/failed/done/cancelled 一律 409）；行锁 + 同事务生成
+    // ota_devices/command_jobs 并更新 job 状态，防止并发重复执行；ota_devices ON CONFLICT 保留。
+    const result = await db.withTransaction(async (tx) => {
+      const { rows } = await tx.query(
+        `SELECT j.*, f.version AS firmware_version, f.model AS firmware_model
+           FROM ota_jobs j JOIN firmware f ON f.id = j.firmware_id
+          WHERE j.id = $1 FOR UPDATE OF j`,
+        [jobId],
       );
-      const commandId = randomBytes(8).toString('hex');
-      await db.query(
-        `INSERT INTO command_jobs (id, caller_type, caller_id, device_id, action, params, status, expires_at)
-         VALUES ($1, 'admin', $2, $3, 'ota.update', $4::jsonb, 'pending', now() + interval '1 hour')`,
-        [commandId, String(request.admin.id), device.device_id, JSON.stringify({ manifest_id: Number(job.firmware_id), version: job.firmware_version })],
+      const job = rows[0];
+      if (!job) throw new AppError(404, 'ota_job_not_found');
+      if (job.status !== 'queued') {
+        throw new AppError(409, 'ota_job_not_executable', { message: `status_${job.status}` });
+      }
+      const devices = await resolveTargetDevices(tx, job);
+      if (devices.length === 0) throw new AppError(409, 'no_target_devices');
+      const created = [];
+      for (const device of devices) {
+        const inserted = await tx.query(
+          "INSERT INTO ota_devices (job_id, device_id, status) VALUES ($1, $2, 'pending') ON CONFLICT (job_id, device_id) DO NOTHING RETURNING device_id",
+          [jobId, device.device_id],
+        );
+        if (inserted.rows.length === 0) continue; // 已有进度行（重跑去重保护）
+        const commandId = randomBytes(8).toString('hex');
+        await tx.query(
+          `INSERT INTO command_jobs (id, caller_type, caller_id, device_id, action, params, status, expires_at)
+           VALUES ($1, 'admin', $2, $3, 'ota.update', $4::jsonb, 'pending', now() + interval '1 hour')`,
+          [commandId, String(request.admin.id), device.device_id, JSON.stringify({ manifest_id: Number(job.firmware_id), version: job.firmware_version })],
+        );
+        created.push({ device_id: device.device_id, command_id: commandId });
+      }
+      await tx.query(
+        "UPDATE ota_jobs SET status = 'running', executor_state = 'running', started_at = COALESCE(started_at, now()), updated_at = now(), stats_json = $2::jsonb WHERE id = $1 AND status = 'queued'",
+        [jobId, JSON.stringify({ total: devices.length, commands_created: created.length, updated_at: new Date().toISOString() })],
       );
-      created.push({ device_id: device.device_id, command_id: commandId });
-    }
-    await db.query(
-      "UPDATE ota_jobs SET status = 'running', executor_state = 'running', started_at = COALESCE(started_at, now()), updated_at = now(), stats_json = $2::jsonb WHERE id = $1",
-      [jobId, JSON.stringify({ total: devices.length, commands_created: created.length, updated_at: new Date().toISOString() })],
-    );
-    const auditId = await audit.write({
-      ...actor(request),
-      action: 'ota.execute',
-      targetType: 'ota_job',
-      targetId: String(jobId),
-      detail: { firmware_version: job.firmware_version, targeted: devices.length },
+      const auditId = await audit.write({
+        ...actor(request),
+        action: 'ota.execute',
+        targetType: 'ota_job',
+        targetId: String(jobId),
+        detail: { firmware_version: job.firmware_version, targeted: devices.length, commands_created: created.length },
+      }, tx);
+      return { targeted: devices.length, created, auditId };
     });
-    logger.info({ event: 'ota.execute', job_id: jobId, targeted: devices.length, operator: request.admin.username }, 'ota job executed');
-    return reply.send({ ok: true, job_id: jobId, targeted: devices.length, commands_created: created.length, devices: created, audit_id: auditId });
+
+    logger.info({ event: 'ota.execute', job_id: jobId, targeted: result.targeted, operator: request.admin.username }, 'ota job executed');
+    return reply.send({
+      ok: true,
+      job_id: jobId,
+      targeted: result.targeted,
+      commands_created: result.created.length,
+      devices: result.created,
+      audit_id: result.auditId,
+    });
   });
 
   app.post('/api/admin/ota-jobs/:id/pause', { preHandler: [requireAdmin, requireCsrf] }, async (request, reply) => {

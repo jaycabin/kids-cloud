@@ -29,6 +29,10 @@ const paramsSchema = z.object({
   version: z.string().min(1).max(32).optional(),
 });
 
+const patchDeviceSchema = z.object({
+  display_name: z.string().max(64),
+});
+
 const actionSchema = z.object({
   action: z.string().min(1).max(64),
   params: paramsSchema.optional(),
@@ -146,6 +150,29 @@ export function registerDeviceRoutes(app, deps) {
       recent_audit: recentAudit.rows,
       recent_actions: recentActions,
     });
+  });
+
+  // 设备别名：同型号/同固件批量到货时，商家必须有可读标识；只改 display_name，不改身份主键。
+  app.patch('/api/admin/devices/:device_id', { preHandler: [requireAdmin, requireCsrf] }, async (request, reply) => {
+    if (!can(request.admin.role, 'devices:action')) throw new AppError(403, 'forbidden');
+    const deviceId = request.params.device_id;
+    const body = parseBody(patchDeviceSchema, request.body);
+    const displayName = String(body.display_name || '').trim();
+    if (displayName.length > 64) throw new AppError(400, 'invalid_params', { message: 'display_name_too_long' });
+    const { rows } = await db.query(
+      'UPDATE devices SET display_name = $1, updated_at = now() WHERE device_id = $2 RETURNING device_id, display_name',
+      [displayName, deviceId],
+    );
+    if (!rows[0]) throw new AppError(404, 'device_not_found');
+    const auditId = await audit.write({
+      ...actor(request),
+      action: 'device.update',
+      targetType: 'device',
+      targetId: deviceId,
+      result: 'ok',
+      detail: { display_name: displayName },
+    });
+    return reply.send({ ok: true, device_id: deviceId, display_name: rows[0].display_name, audit_id: auditId });
   });
 
   app.post(

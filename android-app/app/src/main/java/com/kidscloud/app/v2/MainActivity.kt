@@ -107,7 +107,12 @@ class MainActivity : AppCompatActivity() {
         super.onResume()
         if (!::content.isInitialized) return
         if (!DemoV2Data.isDemoMode && !DemoV2Data.realLoading && DemoV2Data.realDevices.isEmpty()) {
-            refreshRealDevices()
+            // S02：LAN-only 无云端登录时不得触发云端设备刷新（否则无 token 401 被踢登录）
+            if (V2RealRepository.hasSession(this)) {
+                refreshRealDevices()
+            } else if (LanController.isEnabled(this)) {
+                refreshLanStatus()
+            }
         }
         syncEventsFromCloud()
         if (!DemoV2Data.isDemoMode && DemoV2Data.realSummary == null && !DemoV2Data.realSummaryLoading && V2RealRepository.hasSession(this)) {
@@ -162,11 +167,28 @@ class MainActivity : AppCompatActivity() {
         DemoV2Data.realMqttLabel = "局域网直连"
         DemoV2Data.realSummary = null
         DemoV2Data.realSummaryError = "局域网模式：无云端统计/事件（云端数据页显示空态）"
+        refreshLanStatus()
+    }
+
+    /** S02：LAN-only 刷新只走本地 status，不触碰云端 API。 */
+    fun refreshLanStatus() {
+        if (!LanController.isEnabled(this)) return
         lifecycleScope.launch {
             val status = withContext(Dispatchers.IO) { LanController.refreshStatus(this@MainActivity) }
             if (status != null) applyLanStatus(status)
             DemoV2Data.realMqttLabel = TransportRouter.label(this@MainActivity)
+            DemoV2Data.realLoading = false
             if (::content.isInitialized) switchTab(tabIndex)
+        }
+    }
+
+    /** 首页/设备页刷新按钮：按当前模式选择云端或 LAN-only 刷新（S02）。 */
+    fun refreshDevicesForCurrentMode() {
+        if (V2RealRepository.hasSession(this)) {
+            refreshRealDevices()
+            refreshTelemetry()
+        } else {
+            refreshLanStatus()
         }
     }
 
@@ -204,6 +226,16 @@ class MainActivity : AppCompatActivity() {
     /** T50b：拉取 30 天遥测汇总（页面按日/周/月切片）；失败保留旧缓存并展示错误。 */
     fun refreshTelemetry() {
         if (DemoV2Data.isDemoMode) return
+        if (!V2RealRepository.hasSession(this)) {
+            DemoV2Data.realSummaryLoading = false
+            if (!LanController.isEnabled(this)) {
+                DemoV2Data.realSummaryError = "未登录云端：无法加载云端统计"
+            } else {
+                DemoV2Data.realSummaryError = "局域网模式：无云端统计/事件（云端数据页显示空态）"
+            }
+            if (::content.isInitialized) switchTab(tabIndex)
+            return
+        }
         DemoV2Data.realSummaryLoading = true
         DemoV2Data.realSummaryError = null
         if (::content.isInitialized) switchTab(tabIndex)
@@ -214,6 +246,10 @@ class MainActivity : AppCompatActivity() {
                 DemoV2Data.realSummaryLoading = false
             } catch (e: ApiException) {
                 DemoV2Data.realSummaryLoading = false
+                if (e.kind == ApiErrorKind.UNAUTHORIZED) {
+                    handleUnauthorized()
+                    return@launch
+                }
                 DemoV2Data.realSummaryError = e.userMessage
             } catch (e: CancellationException) {
                 throw e
@@ -228,6 +264,12 @@ class MainActivity : AppCompatActivity() {
     /** 重新拉取真实设备列表；失败时展示可操作错误（重试/重新登录）。 */
     fun refreshRealDevices() {
         if (DemoV2Data.isDemoMode) return
+        // S02/S03：无云端会话（LAN-only 或 token 已清）不得请求云端；交由登录/LAN 流程处理
+        if (!V2RealRepository.hasSession(this)) {
+            DemoV2Data.realLoading = false
+            if (LanController.isEnabled(this)) refreshLanStatus()
+            return
+        }
         DemoV2Data.realLoading = true
         DemoV2Data.realError = null
         if (::content.isInitialized) switchTab(tabIndex)
@@ -235,6 +277,8 @@ class MainActivity : AppCompatActivity() {
             try {
                 val devices = V2RealRepository.loadDevices()
                 val statuses = MqttManager.deviceStatuses.value
+                // S04：设备列表成功后同步 MQTT 订阅集合（status/cmd/result），绑定/解绑/刷新一致
+                MqttManager.setDevices(devices.map { it.deviceId })
                 DemoV2Data.realDevices = devices.map { info ->
                     val status = statuses[info.deviceId]
                     DemoV2Data.RealDevice(
@@ -253,7 +297,8 @@ class MainActivity : AppCompatActivity() {
             } catch (e: ApiException) {
                 DemoV2Data.realLoading = false
                 if (e.kind == ApiErrorKind.UNAUTHORIZED) {
-                    goLogin()
+                    // S03：先清 token/MQTT 再跳登录（避免 LoginActivity 自动 goMain 死循环）
+                    handleUnauthorized()
                     return@launch
                 }
                 DemoV2Data.realError = e.userMessage
@@ -306,11 +351,38 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /** 退出登录：清账号级缓存 + token/MQTT/前台服务，再回登录页（force 防止自动回主界面）。 */
     fun logout() {
+        clearAccountScopedCaches()
         V2RealRepository.logout(this)
+        goLogin(force = true)
+    }
+
+    /**
+     * S03/S06：401/认证失效统一处理——先清 token/会话/MQTT（停止旧账号身份），再强制回登录页。
+     * 在刷新设备/遥测捕获 UNAUTHORIZED 时调用，避免 LoginActivity 依据残留 token 自动 goMain 造成循环。
+     */
+    fun handleUnauthorized() {
+        if (isFinishing || isDestroyed) return
+        clearAccountScopedCaches()
+        V2RealRepository.logout(this)
+        goLogin(force = true)
+    }
+
+    /** S05：清账号级内存/事件缓存，防止换账号仍显示旧账号数据。 */
+    private fun clearAccountScopedCaches() {
         DemoV2Data.demoSession = false
         DemoV2Data.realDevices = emptyList()
-        goLogin()
+        DemoV2Data.realLoading = false
+        DemoV2Data.realError = null
+        DemoV2Data.realSummary = null
+        DemoV2Data.realSummaryLoading = false
+        DemoV2Data.realSummaryError = null
+        DemoV2Data.realRecords.clear()
+        DemoV2Data.realMqttLabel = "未连接"
+        lastEventSyncMs = 0L
+        AlertStore.clear()
+        AlertPrefs.resetEventCursor(this)
     }
 
     /** 正式版中「查看示例」：切到本地示例数据（明确标注），不伪装成真实数据。 */
@@ -399,6 +471,7 @@ class MainActivity : AppCompatActivity() {
     /** 离线/被杀期间事件补齐（GET /api/events?since=ISO，1 分钟节流；read 取云端 acked）。 */
     private fun syncEventsFromCloud() {
         if (DemoV2Data.isDemoMode || DemoV2Data.demoSession) return
+        if (!V2RealRepository.hasSession(this)) return
         val now = System.currentTimeMillis()
         if (now - lastEventSyncMs < 60_000L) return
         lastEventSyncMs = now
@@ -418,12 +491,18 @@ class MainActivity : AppCompatActivity() {
         startActivity(LanPairActivity.intent(this))
     }
 
-    private fun goLogin() {
+    private fun goLogin(force: Boolean = false) {
         startActivity(
             Intent(this, LoginActivity::class.java).apply {
+                putExtra(EXTRA_FORCE_LOGIN, force)
                 addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
             },
         )
         finish()
+    }
+
+    companion object {
+        /** S03：401/退出登录后置 true，LoginActivity 不得再依据残留 token 自动进入主界面。 */
+        const val EXTRA_FORCE_LOGIN = "extra_force_login"
     }
 }

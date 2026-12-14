@@ -15,7 +15,6 @@ class GuestActivity : DemoBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!com.kidscloud.app.BuildConfig.DEMO_MODE) return
         if (!DemoV2Data.isDemoMode) {
             renderDemoOnlyEmpty("网络与访客", "需要服务端客户端/访客接口", "网络与访客")
             return

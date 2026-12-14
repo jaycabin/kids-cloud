@@ -46,7 +46,7 @@ object ControlPage {
             status.setPadding(0, V2.dp(ctx, 4f), 0, V2.dp(ctx, 8f))
             status.addView(V2.caption(ctx, "服务器：${DemoV2Data.realMqttLabel}"))
             status.addView(V2.space(ctx, 12f))
-            val refresh = V2.chip(ctx, "刷新设备", false) { host.refreshRealDevices() }
+            val refresh = V2.chip(ctx, "刷新设备", false) { host.refreshDevicesForCurrentMode() }
             status.addView(refresh)
             root.addView(status)
             if (DemoV2Data.realLoading) {

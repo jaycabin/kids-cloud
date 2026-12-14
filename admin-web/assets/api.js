@@ -302,6 +302,9 @@ export const api = {
   deviceAction(deviceId, payload) {
     return request('POST', `/api/admin/devices/${enc(deviceId)}/actions`, { body: payload });
   },
+  updateDeviceAlias(deviceId, displayName) {
+    return request('PATCH', `/api/admin/devices/${enc(deviceId)}`, { body: { display_name: displayName } });
+  },
 
   // ---- 5.4 家庭 / 服务 / 续费 ----
   families(params = {}) {

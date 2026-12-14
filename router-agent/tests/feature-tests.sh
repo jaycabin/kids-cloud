@@ -553,7 +553,7 @@ test_exam_replay_timeout_netblock() {
 	run_exam GET 'op=paper' ''
 	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
 	local ap
-	ap=$(printf '%s' "$tok" | sha256sum | cut -c1-32)
+	ap=$(printf '%s|%s' "$tok" '192.0.2.60' | sha256sum | cut -c1-32)
 	printf '1\n' >"$KIDS_RUN_DIR/exam/attempts/$ap/expires"
 	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"]}"
 	tassert_eq 'Status: 408' "$EXAM_STATUS" 'timeout: 408'
@@ -1011,3 +1011,290 @@ test_ota_window_reject() {
 	out=$(KIDS_OTA_FORCE_WINDOW=1 OTA_WINDOW_START="$_ws" OTA_WINDOW_END="$_we" run_module ota.sh sh -c '. "$KIDS_LIB_DIR/ota.sh"; ota_in_window; echo rc=$?' 2>&1)
 	tassert_contains "$out" 'rc=0' 'ota.window: forced window override (test/ops)'
 }
+
+# =============================================================================
+# 2026-12 固件审计 P0 修复（docs/23 F04/F05/F11/F14/F19/F20）
+# =============================================================================
+exam_attempt_key() { # paper_token [client_ip]
+	printf '%s|%s' "$1" "${2:-${EXAM_REMOTE_ADDR:-192.0.2.60}}" | sha256sum | cut -c1-32
+}
+exam_attempt_dir() { printf '%s' "$KIDS_RUN_DIR/exam/attempts/$(exam_attempt_key "$1")"; }
+
+ADMIN_CGI="$ROOT/files/usr/share/kids-remote/cgi-bin/admin"
+run_admin() { # method query [body] [authorization]
+	local method=$1 query=$2 body=${3:-} auth=${4:-}
+	(
+		cd "$T" || exit 1
+		export REQUEST_METHOD="$method" QUERY_STRING="$query" \
+			CONTENT_TYPE='application/json' CONTENT_LENGTH="${#body}" \
+			REMOTE_ADDR="${ADMIN_REMOTE_ADDR:-192.0.2.70}" \
+			KIDS_PAIR_TOKEN_FILE="$T/pair.token"
+		if [ -n "$auth" ]; then
+			export HTTP_AUTHORIZATION="$auth"
+		else
+			unset HTTP_AUTHORIZATION
+		fi
+		printf '%s' "$body" | timeout 30 sh "$ADMIN_CGI" >"$T/admin.out" 2>"$T/admin.err"
+	)
+	ADMIN_RC=$?
+	ADMIN_STATUS=$(head -n 1 "$T/admin.out" 2>/dev/null | tr -d '\r')
+	ADMIN_BODY=$(tail -n 1 "$T/admin.out" 2>/dev/null | tr -d '\r')
+}
+admin_code() { printf '%s\n' "$ADMIN_BODY" | sed -n 's/.*"code":\([0-9]*\).*/\1/p'; }
+
+# F04：定时放行到期只回收网络，quiz_enabled 保留（portal/家长可再次解锁，无需 quiz.enable）
+test_unlock_expiry_preserves_quiz_enabled() {
+	enable_quiz_mode_state
+	run_action quiz.unlock.sh --minutes 5
+	tassert_rc 0 "$ACTION_RC" 'F04: unlock ok'
+	state_load
+	tassert_eq 'unlocked' "$S_STATE" 'F04: state unlocked'
+	tassert_eq '1' "$S_QUIZ_ENABLED" 'F04: quiz_enabled kept after unlock'
+	export KIDS_NOW_OVERRIDE=$((1765500000 + 5 * 60 + 1))
+	run_watchdog --once
+	tassert_rc 0 "$WD_RC" 'F04: watchdog tick after expiry'
+	state_load
+	tassert_eq 'locked' "$S_STATE" 'F04: expiry relocks'
+	tassert_eq '1' "$S_QUIZ_ENABLED" 'F04: expiry preserves quiz_enabled (not cleared)'
+	run_action quiz.unlock.sh --from-portal --minutes 5
+	tassert_rc 0 "$ACTION_RC" 'F04: portal can unlock again without quiz.enable'
+	state_load
+	tassert_eq 'unlocked' "$S_STATE" 'F04: re-unlocked via portal'
+}
+
+# F05：watchdog 每个 tick 无条件清理到期的 app/category/domain 临时阻断（不依赖状态迁移）
+test_watchdog_block_expiry_unconditional() {
+	cat >"$T/app-catalog.json" <<'JSON'
+{"v":1,"version":"1","apps":{"gamexxx":{"domains":["game.example.com"],"ips":["198.51.100.9/32"],"category":"game"}}}
+JSON
+	export APP_CATALOG_FILE="$T/app-catalog.json" KIDS_DNSMASQ_DIR="$T/dnsmasq.d"
+	mkdir -p "$KIDS_DNSMASQ_DIR"
+	export MOCK_NSLOOKUP_IP='203.0.113.77'
+	run_action app.block.sh --apps gamexxx --minutes 1
+	tassert_rc 0 "$ACTION_RC" 'F05: app.block ok'
+	tassert_file_contains "$KIDS_STATE_DIR/blocks/apps" 'gamexxx' 'F05: app blocked'
+	tassert_file_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'address=/game.example.com/0.0.0.0' 'F05: dnsmasq blackhole present'
+	# 状态不变（仍 locked）→ 不触发 state_reconcile 迁移，但 watchdog 必须仍执行 block_expire
+	export KIDS_NOW_OVERRIDE=$((1765500000 + 120))
+	run_watchdog --once
+	tassert_rc 0 "$WD_RC" 'F05: watchdog tick'
+	tassert_eq '' "$(grep -v '^[[:space:]]*$' "$KIDS_STATE_DIR/blocks/apps" 2>/dev/null)" 'F05: expired app block removed without state migration'
+	tassert_file_not_contains "$KIDS_STATE_DIR/dnsmasq-block.conf" 'game.example.com' 'F05: dnsmasq rule removed on expiry'
+	tassert_eq '' "$(cat "$KIDS_STATE_DIR/block-ips.list" 2>/dev/null)" 'F05: nft block IP list cleared on expiry'
+}
+
+# F11：attempt 按「paper_token + 客户端」隔离；刷新不重置未过期 attempt；快照判分
+test_exam_attempt_client_isolation() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	export EXAM_REMOTE_ADDR='192.0.2.60'
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F11: client A paper'
+	local tok dirA startedA expiresA
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	dirA=$(exam_attempt_dir "$tok")
+	tassert_file_exists "$dirA/started" 'F11: client A attempt created'
+	startedA=$(cat "$dirA/started" 2>/dev/null)
+	expiresA=$(cat "$dirA/expires" 2>/dev/null)
+	tassert_eq '192.0.2.60' "$(cat "$dirA/client" 2>/dev/null)" 'F11: attempt bound to client A IP'
+	# 刷新（同一客户端，now+5）不得重置未过期 attempt 的 started/expires
+	export KIDS_NOW_OVERRIDE=$((1765500000 + 5))
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F11: client A refresh'
+	tassert_eq "$startedA" "$(cat "$dirA/started" 2>/dev/null)" 'F11: refresh does not reset started'
+	tassert_eq "$expiresA" "$(cat "$dirA/expires" 2>/dev/null)" 'F11: refresh does not reset expires'
+	# 另一客户端同一 paper_token → 独立 attempt
+	export EXAM_REMOTE_ADDR='192.0.2.61'
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F11: client B paper'
+	local dirB
+	dirB=$(exam_attempt_dir "$tok")
+	tassert_file_exists "$dirB/started" 'F11: client B attempt created'
+	tassert_ne "$dirA" "$dirB" 'F11: attempt dir isolated per client'
+	tassert_eq '192.0.2.61' "$(cat "$dirB/client" 2>/dev/null)" 'F11: attempt bound to client B IP'
+	tassert_eq '' "$(cat "$KIDS_STATE_DIR/exam/attempts/${dirA##*/}/client" 2>/dev/null | grep -v '^192.0.2.60$')" 'F11: client A attempt not overwritten by B'
+	# A 过期/提交只消费 A；B 未到期，且全局缓存删除后仍能凭 attempt 快照判分
+	printf '1\n' >"$dirA/expires"
+	export EXAM_REMOTE_ADDR='192.0.2.60'
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"]}"
+	tassert_eq 'Status: 408' "$EXAM_STATUS" 'F11: client A expired'
+	rm -f "$KIDS_STATE_DIR/exam/paper.json" "$KIDS_STATE_DIR/exam/paper.meta" 2>/dev/null || true
+	export EXAM_REMOTE_ADDR='192.0.2.61'
+	run_exam POST 'op=submit' "{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"]}"
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F11: client B submits with attempt snapshot'
+	tassert_contains "$EXAM_BODY" '"passed":true' 'F11: client B passed independently'
+	state_load
+	tassert_eq 'unlocked' "$S_STATE" 'F11: client B unlocked'
+	local d
+	for d in "$KIDS_RUN_DIR/exam/used"/*; do
+		[ -d "$d" ] || continue
+		if [ -f "$d/paper.json" ]; then tfail 'F11: used attempt retains answer snapshot'; fi
+	done
+}
+
+# F14：通过时先解锁，失败可重试（保留 attempt/快照/当日次数/报告）
+test_exam_unlock_failure_retryable() {
+	exam_setup
+	exam_make_paper "$T/paper.json"
+	exam_cloud_on "$T/paper.json"
+	run_exam GET 'op=paper' ''
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F14: paper fetched'
+	local tok dir
+	tok=$(printf '%s' "$EXAM_BODY" | sed -n 's/.*"paper_token":"\([A-Za-z0-9._-]*\)".*/\1/p')
+	dir=$(exam_attempt_dir "$tok")
+	local body="{\"paper_id\":\"p_test1\",\"paper_token\":\"$tok\",\"answers\":[\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\",\"A\"]}"
+	run_action net.block.sh
+	tassert_rc 0 "$ACTION_RC" 'F14: net.block'
+	run_exam POST 'op=submit' "$body"
+	tassert_eq 'Status: 409' "$EXAM_STATUS" 'F14: pass blocked -> unlock_denied'
+	tassert_contains "$EXAM_BODY" '"code":"unlock_denied"' 'F14: unlock_denied code'
+	tassert_contains "$EXAM_BODY" '"retryable":true' 'F14: unlock_denied marked retryable'
+	tassert_file_exists "$dir/started" 'F14: attempt NOT consumed on unlock failure'
+	tassert_file_exists "$dir/paper.json" 'F14: attempt answer snapshot kept for retry'
+	tassert_file_exists "$KIDS_STATE_DIR/exam/paper.json" 'F14: global paper cache kept on unlock failure'
+	tassert_eq 0 "$(ls "$KIDS_RUN_DIR/exam/used" 2>/dev/null | wc -l | tr -d ' ')" 'F14: no consumed attempt on unlock failure'
+	# 家长恢复 quiz 模式后，同一 paper_token 重试成功
+	run_action quiz.enable.sh
+	tassert_rc 0 "$ACTION_RC" 'F14: quiz.enable restores mode'
+	run_exam POST 'op=submit' "$body"
+	tassert_eq 'Status: 200' "$EXAM_STATUS" 'F14: retry after unlock failure succeeds'
+	tassert_contains "$EXAM_BODY" '"passed":true' 'F14: retry passes'
+	state_load
+	tassert_eq 'unlocked' "$S_STATE" 'F14: retry unlocks'
+	tassert_file_exists "$KIDS_RUN_DIR/exam/used/$(basename "$dir")/paper_id" 'F14: attempt consumed only after successful unlock'
+	[ -f "$KIDS_RUN_DIR/exam/used/$(basename "$dir")/paper.json" ] && tfail 'F14: consumed attempt retains snapshot'
+	[ -f "$KIDS_STATE_DIR/exam/paper.json" ] && tfail 'F14: paper cache deleted after successful unlock'
+}
+
+# F19/F20：本地 API 指令复用 action.lock、先 reconcile、落 dedupe_store
+test_local_api_cmd_lock_dedupe_reconcile() {
+	enable_portal
+	export API_REMOTE_ADDR='198.51.100.42'
+	set_uci pair_allow_wifi_key 0
+	set_uci pair_key 'testkey-0123456789abcdef'
+	rm -f "$T/pair.token"
+	run_api POST 'op=pair' '{"key":"testkey-0123456789abcdef"}'
+	local tok
+	tok=$(api_token)
+	[ -n "$tok" ] || {
+		tfail 'F19/F20: pairing failed'
+		return 0
+	}
+	# F19：到期 unlocked 状态下，即使指令非法被 400 拒绝，也必须先 reconcile 回 locked
+	printf '{"v":1,"state":"unlocked","quiz_enabled":1,"expires_at":1765500001,"expires_mono":0,"updated_at":1765500000}\n' >"$KIDS_STATE_FILE"
+	chmod 600 "$KIDS_STATE_FILE"
+	export KIDS_NOW_OVERRIDE=$((1765500000 + 10))
+	run_api POST 'op=cmd' "$(mk_payload b000000001 quiz.grade.set 1765500010 30 '{"grade":"g99"}')" "Bearer $tok"
+	tassert_eq 'Status: 400' "$API_STATUS" 'F19: invalid cmd still 400'
+	state_load
+	tassert_eq 'locked' "$S_STATE" 'F19: API reconciles expired unlock before cmd'
+	tassert_eq '1' "$S_QUIZ_ENABLED" 'F19: reconcile preserves quiz_enabled'
+	# F19：action.lock 被占 → 1004 busy，不执行动作
+	mkdir -p "$KIDS_RUN_DIR/action.lock"
+	printf '%s\n' "$(now_epoch)" >"$KIDS_RUN_DIR/action.lock/started"
+	printf '%s\n' "$$" >"$KIDS_RUN_DIR/action.lock/pid"
+	run_api POST 'op=cmd' "$(mk_payload b000000002 net.allow 1765500011 30 '{"minutes":5}')" "Bearer $tok"
+	tassert_eq 'Status: 200' "$API_STATUS" 'F19: busy reply 200'
+	tassert_eq 1004 "$(api_code)" 'F19: busy -> 1004'
+	state_load
+	tassert_eq 'locked' "$S_STATE" 'F19: busy action not executed'
+	rm -rf "$KIDS_RUN_DIR/action.lock"
+	# F20：同 id 重试回放缓存结果，不重复执行（quiz.extend 不叠加）
+	run_action quiz.unlock.sh --minutes 5
+	tassert_rc 0 "$ACTION_RC" 'F20: base unlock'
+	run_api POST 'op=cmd' "$(mk_payload b000000003 quiz.extend 1765500012 30 '{"minutes":10}')" "Bearer $tok"
+	tassert_eq 0 "$(api_code)" 'F20: extend first ok'
+	state_load
+	local e1=$S_EXPIRES_AT
+	run_api POST 'op=cmd' "$(mk_payload b000000003 quiz.extend 1765500012 30 '{"minutes":10}')" "Bearer $tok"
+	tassert_eq 0 "$(api_code)" 'F20: duplicate id replays cached code'
+	state_load
+	tassert_eq "$e1" "$S_EXPIRES_AT" 'F20: duplicate id not re-executed (expiry unchanged)'
+	tassert_file_contains "$KIDS_RUN_DIR/recent_ids" 'b000000003' 'F20: API cmd stored in dedupe_store'
+}
+
+# F19/F20：admin 指令路径同样加锁/先 reconcile/落 dedupe
+test_admin_cmd_lock_dedupe_reconcile() {
+	enable_quiz_mode_state
+	printf 'admintoken-0123456789abcdef\n' >"$T/pair.token"
+	chmod 600 "$T/pair.token"
+	export KIDS_PAIR_TOKEN_FILE="$T/pair.token" ADMIN_REMOTE_ADDR='192.0.2.71'
+	local auth='Bearer admintoken-0123456789abcdef'
+	# F19：到期状态先 reconcile（非法指令也生效）
+	printf '{"v":1,"state":"unlocked","quiz_enabled":1,"expires_at":1765500001,"expires_mono":0,"updated_at":1765500000}\n' >"$KIDS_STATE_FILE"
+	chmod 600 "$KIDS_STATE_FILE"
+	export KIDS_NOW_OVERRIDE=$((1765500000 + 10))
+	run_admin POST 'op=cmd' "$(mk_payload c000000001 quiz.grade.set 1765500010 30 '{"grade":"g99"}')" "$auth"
+	tassert_eq 'Status: 400' "$ADMIN_STATUS" 'F19/admin: invalid cmd 400'
+	state_load
+	tassert_eq 'locked' "$S_STATE" 'F19/admin: reconciles expired unlock'
+	tassert_eq '1' "$S_QUIZ_ENABLED" 'F19/admin: reconcile preserves quiz_enabled'
+	# F19：busy 锁
+	mkdir -p "$KIDS_RUN_DIR/action.lock"
+	printf '%s\n' "$(now_epoch)" >"$KIDS_RUN_DIR/action.lock/started"
+	printf '%s\n' "$$" >"$KIDS_RUN_DIR/action.lock/pid"
+	run_admin POST 'op=cmd' "$(mk_payload c000000002 net.allow 1765500011 30 '{"minutes":5}')" "$auth"
+	tassert_eq 'Status: 200' "$ADMIN_STATUS" 'F19/admin: busy reply 200'
+	tassert_eq 1004 "$(admin_code)" 'F19/admin: busy -> 1004'
+	rm -rf "$KIDS_RUN_DIR/action.lock"
+	# F20：重复 id 不重复执行
+	run_action quiz.unlock.sh --minutes 5
+	tassert_rc 0 "$ACTION_RC" 'F20/admin: base unlock'
+	run_admin POST 'op=cmd' "$(mk_payload c000000003 quiz.extend 1765500012 30 '{"minutes":10}')" "$auth"
+	tassert_eq 0 "$(admin_code)" 'F20/admin: extend first ok'
+	state_load
+	local e1=$S_EXPIRES_AT
+	run_admin POST 'op=cmd' "$(mk_payload c000000003 quiz.extend 1765500012 30 '{"minutes":10}')" "$auth"
+	tassert_eq 0 "$(admin_code)" 'F20/admin: duplicate replays cached code'
+	state_load
+	tassert_eq "$e1" "$S_EXPIRES_AT" 'F20/admin: duplicate not re-executed'
+	tassert_file_contains "$KIDS_RUN_DIR/recent_ids" 'c000000003' 'F20/admin: stored in dedupe_store'
+}
+
+# --- 固件审计 P0（docs/23 F01/F02）：online 发布失败可见、SUBACK/LWT 先于 retained online ---
+test_agent_online_publish_failure_not_swallowed() {
+	config_load
+	write_msg_file "$(agent_cmd_msg 8f3c2a1b9d4e4c21 net.block 1765500000 30 '{}')"
+	export MOCK_PUB_RC=1
+	run_agent --once
+	tassert_ne 0 "$AGENT_RC" 'F01: online publish failure must not be swallowed (nonzero exit)'
+	logger_has 'online publish failed' || tfail 'F01: online publish failure not logged'
+	tassert_eq 0 "$(result_count)" 'F01: no command processed when online publish fails'
+	case "$(cat "$MOCK_LOGGER_LOG" 2>/dev/null)" in
+		*'published retained status online=true'*) tfail 'F01: must not report online success after failed publish' ;;
+	esac
+	# 失败可检测重试：有界重试退出 3，且每次尝试都有 online publish 失败日志
+	run_agent --max-attempts 2
+	tassert_eq 3 "$AGENT_RC" 'F01: bounded retry after online publish failure (exit 3)'
+	case "$(grep -c 'online publish failed' "$MOCK_LOGGER_LOG" 2>/dev/null)" in
+		''|0|1) tfail 'F01: retry attempts not logged' ;;
+	esac
+}
+
+test_agent_suback_then_retained_online() {
+	config_load
+	write_msg_file "$(agent_cmd_msg 8f3c2a1b9d4e4c22 net.block 1765500000 30 '{}')"
+	export MOCK_ORDER_LOG="$T/order.log"
+	run_agent --once
+	tassert_rc 0 "$AGENT_RC" 'F02: normal run exits 0'
+	local order nsub nack npub
+	order=$(cat "$MOCK_ORDER_LOG" 2>/dev/null)
+	nsub=$(printf '%s\n' "$order" | grep -n '^sub-start' | head -n1 | cut -d: -f1)
+	nack=$(printf '%s\n' "$order" | grep -n '^sub-suback' | head -n1 | cut -d: -f1)
+	npub=$(printf '%s\n' "$order" | grep -n 'status retain=1 payload=.*"online":true' | head -n1 | cut -d: -f1)
+	[ -n "$nsub" ] && [ -n "$nack" ] && [ -n "$npub" ] || tfail "F02: order markers missing (sub=$nsub ack=$nack pub=$npub)"
+	if [ "${nsub:-0}" -lt "${nack:-0}" ] && [ "${nack:-0}" -lt "${npub:-0}" ]; then :; else
+		tfail "F02: retained online not after SUBACK/LWT (sub=$nsub ack=$nack online=$npub)"
+	fi
+	# 订阅失败（CONNACK 拒绝）：不得发布 retained online，失败可检测并重试
+	: >"$MOCK_ORDER_LOG"
+	export MOCK_SUB_RC=5 MOCK_SUB_STDERR='Connection Refused: not authorised.'
+	run_agent --max-attempts 1
+	tassert_eq 3 "$AGENT_RC" 'F02: subscription failure exits nonzero (bounded retry)'
+	case "$(cat "$MOCK_ORDER_LOG" 2>/dev/null)" in
+		*'status retain=1 payload=*"online":true'*) tfail 'F02: must not publish retained online before SUBACK' ;;
+	esac
+	logger_has 'subscription failed before online publish' || tfail 'F02: subscription failure not logged as detectable'
+}
+

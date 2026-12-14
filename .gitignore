@@ -57,3 +57,4 @@ deliverables/
 
 # Android 构建缓存（Gradle/Kotlin sessions）
 android-app/.kotlin/
+factory-out/

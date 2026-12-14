@@ -5,12 +5,13 @@ import android.view.View
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import androidx.appcompat.app.AppCompatActivity
-import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
 
 /**
  * 新 UI 二级页基类：统一浅色状态栏 + 返回栏（‹ 返回 + 标题/副标题）+ 滚动内容区。
- * 仅 demo 变体使用（src/demo 源集），并带 BuildConfig.DEMO_MODE 兜底。
+ *
+ * 注意（审计 S01）：v2 二级页已全部迁入 main，正式变体（release/debug/staging）也必须可打开；
+ * 不得再按 BuildConfig.DEMO_MODE 提前 finish（demoSession 只决定数据来源，不决定页面能否打开）。
  */
 abstract class DemoBaseActivity : AppCompatActivity() {
 
@@ -20,10 +21,6 @@ abstract class DemoBaseActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!BuildConfig.DEMO_MODE) {
-            finish()
-            return
-        }
         window.statusBarColor = V2.color(this, R.color.v2_bg)
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL

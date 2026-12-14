@@ -31,7 +31,7 @@ export KIDS_LIB_DIR
 
 config_load
 
-TOKEN_FILE=/etc/kids-remote/pair.token
+TOKEN_FILE=${KIDS_PAIR_TOKEN_FILE:-/etc/kids-remote/pair.token}
 
 reply() {
 	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1"
@@ -388,8 +388,21 @@ esac
 [ "$method" = POST ] || err_json invalid_method 405
 [ -n "$body" ] || err_json invalid_payload
 
+# F19/F20：admin 指令路径与 MQTT agent 对齐：reconcile → validate → dedupe → action.lock。
+state_init >/dev/null 2>&1 || true
+state_reconcile >/dev/null 2>&1 || true
+
 validate_payload "$body"
 [ "$V_CODE" = 0 ] || reply 400 "$(result_json "${V_ID:-}" "$V_CODE")"
+
+if [ "$V_DUP" = 1 ]; then
+	reply 200 "$(result_json "$V_ID" "$V_DUP_CODE")"
+fi
+
+if ! lock_acquire; then
+	reply 200 "$(result_json "$V_ID" 1004)"
+fi
+trap 'lock_release' EXIT
 
 _rc=0
 case "$V_ACTION" in
@@ -411,7 +424,16 @@ case "$V_ACTION" in
 		fi
 		;;
 	net.whitelist.set) "$KIDS_ACTION_DIR/net.whitelist.set.sh" --cidr "$V_CIDR" ;;
-	*) reply 200 "$(result_json "$V_ID" 1002)" ;;
+	*)
+		dedupe_store "$V_ID" 1002 >/dev/null 2>&1 || true
+		lock_release
+		reply 200 "$(result_json "$V_ID" 1002)"
+		;;
 esac
 _rc=$?
-reply 200 "$(result_json "$V_ID" "$(exit_status_code "$_rc")")"
+_code=$(exit_status_code "$_rc")
+if [ -n "${V_ID:-}" ]; then
+	dedupe_store "$V_ID" "$_code" >/dev/null 2>&1 || true
+fi
+lock_release
+reply 200 "$(result_json "$V_ID" "$_code")"

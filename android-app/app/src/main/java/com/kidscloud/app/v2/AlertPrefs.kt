@@ -70,6 +70,9 @@ object AlertPrefs {
     }
     fun markPermissionAsked(ctx: Context) = prefs(ctx).edit().putBoolean(KEY_PERMISSION_ASKED, true).apply()
 
+    /** S05：退出/换账号时清事件增量游标，避免把旧账号 last_since 用于新账号。 */
+    fun resetEventCursor(ctx: Context) = prefs(ctx).edit().remove(KEY_LAST_EVENT_SINCE).apply()
+
     fun normalize(minuteOfDay: Int): Int = ((minuteOfDay % 1440) + 1440) % 1440
 
     fun formatMinute(minuteOfDay: Int): String {

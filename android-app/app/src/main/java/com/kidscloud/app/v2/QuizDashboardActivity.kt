@@ -17,7 +17,6 @@ class QuizDashboardActivity : DemoBaseActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        if (!com.kidscloud.app.BuildConfig.DEMO_MODE) return
         if (!DemoV2Data.isDemoMode) {
             renderDemoOnlyEmpty("答题看板", "需要服务端答题统计接口", "答题数据看板")
             return

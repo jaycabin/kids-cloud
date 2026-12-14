@@ -215,3 +215,30 @@ describe('设备动作（白名单 / 参数 / 权限 / 审计）', () => {
     assert.ok((await countAudit(h.db, 'device.action')) >= 3);
   });
 });
+
+describe('设备别名（多机可读标识）', () => {
+  test('PATCH display_name 更新别名并写审计；缺 CSRF/过长拒绝', async () => {
+    const ok = await api(h.app, 'PATCH', '/api/admin/devices/KIDS-D01', {
+      cookie: adminSession.cookie,
+      csrf: adminSession.csrf,
+      body: { display_name: '  客厅路由器  ' },
+    });
+    assert.equal(ok.statusCode, 200);
+    assert.equal(ok.json().display_name, '客厅路由器');
+    const { rows } = await h.db.query('SELECT display_name FROM devices WHERE device_id = $1', ['KIDS-D01']);
+    assert.equal(rows[0].display_name, '客厅路由器');
+    assert.ok((await countAudit(h.db, 'device.update')) >= 1);
+
+    const noCsrf = await api(h.app, 'PATCH', '/api/admin/devices/KIDS-D01', {
+      cookie: adminSession.cookie,
+      body: { display_name: 'x' },
+    });
+    assert.equal(noCsrf.statusCode, 403);
+    const tooLong = await api(h.app, 'PATCH', '/api/admin/devices/KIDS-D01', {
+      cookie: adminSession.cookie,
+      csrf: adminSession.csrf,
+      body: { display_name: 'x'.repeat(65) },
+    });
+    assert.equal(tooLong.statusCode, 400);
+  });
+});

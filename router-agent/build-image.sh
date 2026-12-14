@@ -27,6 +27,8 @@
 #   --sign --sign-key <abs path> 离线 Ed25519 私钥签名（manifest+镜像生成 .sig；密钥不得在仓库内）
 #   --ota-pubkey <file>         写入镜像 /etc/kids-remote/ota.pub（Ed25519 公钥；拒绝私钥）
 #   --sbom <file>               额外 SBOM 输入（默认自动生成最小 sbom.json）
+#   环境 DEVICE_ID              仅测试镜像可固定；默认留空，首启按 MAC 生成 ow-<mac>
+#   环境 ALLOW_FIXED_DEVICE_ID  固定 DEVICE_ID 时必须显式=1；manifest 会标记 test_only=true
 #
 # 依赖：bash、curl、tar、xz/zstd、python3、make、gcc、git、openssl（--sign 时）。
 # 安全：本脚本不写入任何云端密钥；签名私钥只用于本地签名且绝不复制/打印。
@@ -45,6 +47,7 @@ ROOTFS_PARTSIZE="${ROOTFS_PARTSIZE:-256}"
 PKG_EXTRA="${PKG_EXTRA:-}"
 CLEAN="${CLEAN:-0}"
 DEVICE_ID="${DEVICE_ID:-}"
+ALLOW_FIXED_DEVICE_ID="${ALLOW_FIXED_DEVICE_ID:-0}"
 MQTT_HOST="${MQTT_HOST:-}"
 MQTT_PORT="${MQTT_PORT:-}"
 ROOT_PASSWORD="${ROOT_PASSWORD:-}"
@@ -128,6 +131,14 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+# 量产身份门禁：本脚本不生成固定机器身份。固定 DEVICE_ID 只能用于联调/测试镜像，
+# 必须显式 ALLOW_FIXED_DEVICE_ID=1；量产镜像必须留空，让首启按 MAC 生成 ow-<mac> 并走产线注入。
+if [[ -n "$DEVICE_ID" && "${ALLOW_FIXED_DEVICE_ID}" != "1" ]]; then
+  die "固定 DEVICE_ID=${DEVICE_ID} 仅允许测试镜像；量产请删除 DEVICE_ID，由首启按 MAC 生成，或显式 ALLOW_FIXED_DEVICE_ID=1 并标记 test-only"
+fi
+if [[ "${ALLOW_FIXED_DEVICE_ID}" == "1" && -z "$DEVICE_ID" ]]; then
+  die "ALLOW_FIXED_DEVICE_ID=1 需要同时提供固定的 DEVICE_ID"
+fi
 VERSION="${CLI_VERSION:-$VERSION}"
 OUT="${CLI_OUT:-$OUT}"
 WORK="${CLI_WORK:-$WORK}"
@@ -531,7 +542,7 @@ export OTA_PUBKEY_SHA256
 SBOM_SHA="$(sha256sum "$SBOM_FILE" | cut -d' ' -f1)"
 
 # ---- manifest.json（可选签名；签名在写盘后执行） ----
-export SBOM_SHA
+export SBOM_SHA DEVICE_ID ALLOW_FIXED_DEVICE_ID
 python3 - <<'PY'
 import json, os
 env = os.environ
@@ -573,6 +584,13 @@ manifest = {
     },
     "packages": env.get("PKG_LIST", "").split(),
     "sbom": {"file": os.path.basename(env["SBOM_FILE"]) if env.get("SBOM_FILE") else "sbom.json", "sha256": env["SBOM_SHA"]},
+    "device_identity": {
+        "mode": "fixed-test-only" if env.get("DEVICE_ID") else "per-device-first-boot",
+        "fixed_device_id": env.get("DEVICE_ID") or None,
+        "test_only": bool(env.get("DEVICE_ID")),
+        "allow_fixed_device_id": env.get("ALLOW_FIXED_DEVICE_ID") == "1",
+        "production_note": "fixed-test-only images MUST NOT be shipped; production uses empty device_id and factory provisioning"
+    },
     "ota": {
         "pubkey_path": "/etc/kids-remote/ota.pub" if env.get("OTA_PUBKEY_SHA256") else None,
         "pubkey_sha256": env.get("OTA_PUBKEY_SHA256") or None,

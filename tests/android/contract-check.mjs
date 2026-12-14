@@ -1376,7 +1376,7 @@ try {
 
   const homePage = v2Read('HomePage.kt');
   must('首页设备卡真实今日网络时长（summary）', homePage, /todayMinutes\(summary, device\.id\)[\s\S]{0,500}网络时长口径/);
-  must('首页刷新同时刷新遥测', homePage, /refreshRealDevices\(\)[\s\S]{0,200}refreshTelemetry\(\)/);
+  must('首页刷新按模式刷新（云端设备+遥测 / LAN-only 仅本地 status）', homePage, /refreshDevicesForCurrentMode\(\)/);
   const mainActivity = read('app/src/main/java/com/kidscloud/app/v2/MainActivity.kt');
   must('MainActivity 拉取 30 天遥测并缓存', mainActivity, /fun refreshTelemetry\(\)[\s\S]{0,900}telemetrySummary\(30\)[\s\S]{0,600}realSummary = summary/);
 
@@ -1532,6 +1532,67 @@ mustNot('network_security_config 未开放全局 cleartext', nscActive, /clearte
   must('README 含「局域网直连」章节（配置/边界/回退）', read('README.md'), /## \d+\.? ?局域网直连|局域网直连（T63/);
 } catch (e) {
   bad('T. T63 双模式（局域网直连 + 云端回退）检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// U. 审计 P0 修复（S01–S06）：二级页正式版、LAN-only、401 清会话、setDevices、登出缓存
+// ---------------------------------------------------------------------------
+try {
+  const v2Dir = A('app/src/main/java/com/kidscloud/app/v2');
+  const v2Read = (rel) => {
+    const file = path.join(v2Dir, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const mainActivity = v2Read('MainActivity.kt');
+  const login = v2Read('LoginActivity.kt');
+  const demoBase = v2Read('DemoBaseActivity.kt');
+  const repo = v2Read('V2RealRepository.kt');
+  const alertPrefs = v2Read('AlertPrefs.kt');
+
+  // S01：正式版二级页可打开；demoSession 不误伤
+  mustNot('S01 DemoBaseActivity 不再按 DEMO_MODE 提前 finish', demoBase, /if \(!BuildConfig\.DEMO_MODE\)[\s\S]{0,80}finish\(\)/);
+  must('S01 DemoBaseActivity 保留返回栏/内容渲染（不拦截正式版）', demoBase, /protected fun showPage\([\s\S]{0,1800}setContentView\(root\)/);
+  for (const file of ['DeviceDetailActivity.kt', 'AppDetailActivity.kt', 'GuestActivity.kt', 'QuizDashboardActivity.kt', 'QuizRecordActivity.kt']) {
+    must('S01 ' + file + ' 去掉 DEMO_MODE 提前 return', v2Read(file), /override fun onCreate[\s\S]{0,400}super\.onCreate\(savedInstanceState\)/);
+    mustNot('S01 ' + file + ' 不再含 DEMO_MODE return 守卫', v2Read(file), /if \(!(?:com\.kidscloud\.app\.)?BuildConfig\.DEMO_MODE\) return/);
+  }
+  must('S01 DemoSession 仍走示例数据分支（不被误伤）', v2Read('DeviceDetailActivity.kt'), /if \(!DemoV2Data\.isDemoMode\)[\s\S]{0,500}else \{[\s\S]{0,300}DemoV2Data\.device\(deviceId\)/);
+  must('S01 正式版应用/访客/答题页空态入口保留', v2Read('GuestActivity.kt'), /if \(!DemoV2Data\.isDemoMode\)[\s\S]{0,300}renderDemoOnlyEmpty\("网络与访客"/);
+
+  // S02：LAN-only 不触发云端刷新
+  must('S02 onResume 云端刷新前检查 hasSession', mainActivity, /override fun onResume\(\)[\s\S]{0,1200}if \(V2RealRepository\.hasSession\(this\)\)[\s\S]{0,200}refreshRealDevices\(\)[\s\S]{0,300}else if \(LanController\.isEnabled\(this\)\)[\s\S]{0,200}refreshLanStatus\(\)/);
+  must('S02 refreshRealDevices 无会话时不请求云端', mainActivity, /fun refreshRealDevices\(\)[\s\S]{0,500}if \(!V2RealRepository\.hasSession\(this\)\)[\s\S]{0,600}return/);
+  must('S02 refreshTelemetry 无会话时不请求云端', mainActivity, /fun refreshTelemetry\(\)[\s\S]{0,500}if \(!V2RealRepository\.hasSession\(this\)\)[\s\S]{0,600}return/);
+  must('S02 LAN-only 只刷新本地 status（refreshLanStatus）', mainActivity, /fun initLanOnly\(\)[\s\S]{0,600}refreshLanStatus\(\)/);
+  must('S02 首页按模式刷新', v2Read('HomePage.kt'), /refreshDevicesForCurrentMode\(\)/);
+  must('S02 DeviceDetail 仅云端会话时启动 MQTT 服务（LAN-only 不启动）', v2Read('DeviceDetailActivity.kt'), /if \(V2RealRepository\.hasSession\(this\)\) MqttForegroundService\.start\(this\)/);
+
+  // S03：401 清 token/MQTT 后强制登录；LoginActivity 不自动 goMain
+  must('S03 handleUnauthorized 先清账号缓存与 V2RealRepository.logout 再 goLogin(force=true)', mainActivity, /fun handleUnauthorized\(\)[\s\S]{0,600}clearAccountScopedCaches\(\)[\s\S]{0,200}V2RealRepository\.logout\(this\)[\s\S]{0,200}goLogin\(force = true\)/);
+  must('S03 设备 401 调用 handleUnauthorized（不再裸 goLogin）', mainActivity, /ApiErrorKind\.UNAUTHORIZED[\s\S]{0,300}handleUnauthorized\(\)/);
+  must('S03 遥测 401 调用 handleUnauthorized', mainActivity, /fun refreshTelemetry\(\)[\s\S]{0,2500}ApiErrorKind\.UNAUTHORIZED[\s\S]{0,300}handleUnauthorized\(\)/);
+  must('S03 goLogin 携带 force 标记', mainActivity, /putExtra\(EXTRA_FORCE_LOGIN, force\)/);
+  must('S03 LoginActivity 读取 forceLogin 并跳过自动 goMain', login, /val forceLogin = intent\.getBooleanExtra\(MainActivity\.EXTRA_FORCE_LOGIN, false\)[\s\S]{0,500}else if \(V2RealRepository\.hasSession/);
+  must('S03 forceLogin 时清会话（logout）再展示登录页', login, /if \(forceLogin\)[\s\S]{0,200}V2RealRepository\.logout\(this\)/);
+
+  // S04：加载设备后同步 MQTT 订阅集合
+  must('S04 设备列表成功后 MqttManager.setDevices(ids)', mainActivity, /val devices = V2RealRepository\.loadDevices\(\)[\s\S]{0,600}MqttManager\.setDevices\(devices\.map \{ it\.deviceId \}\)/);
+  must('S04 setDevices 位于云端刷新路径（无会话提前返回之前不调用）', mainActivity, /fun refreshRealDevices\(\)[\s\S]{0,1200}MqttManager\.setDevices/);
+  must('S04 MqttManager.setDevices 重新订阅 status 并保留移除设备取消订阅', read('app/src/main/java/com/kidscloud/app/mqtt/MqttManager.kt'), /fun setDevices\([\s\S]{0,1000}requestStatusRefresh\(\)/);
+
+  // S05：登出清账号级缓存
+  must('S05 clearAccountScopedCaches 清 summary/records/devices/Alerts/事件游标', mainActivity, /fun clearAccountScopedCaches\(\)[\s\S]{0,1000}realSummary = null[\s\S]{0,800}realRecords\.clear\(\)[\s\S]{0,400}AlertStore\.clear\(\)[\s\S]{0,300}AlertPrefs\.resetEventCursor\(this\)/);
+  must('S05 logout 清缓存 + 清 token/MQTT + 强制登录', mainActivity, /fun logout\(\)[\s\S]{0,400}clearAccountScopedCaches\(\)[\s\S]{0,200}V2RealRepository\.logout\(this\)[\s\S]{0,200}goLogin\(force = true\)/);
+  must('S05 AlertPrefs 提供 resetEventCursor 移除增量游标', alertPrefs, /fun resetEventCursor\(ctx: Context\)[\s\S]{0,200}remove\(KEY_LAST_EVENT_SINCE\)/);
+
+  // S06：401 停 MQTT/前台服务，下次 start 重读凭据
+  must('S06 V2RealRepository.logout 停 MQTT + 前台服务 + 清凭据', repo, /fun logout\(context: Context\)[\s\S]{0,300}MqttManager\.stop\(\)[\s\S]{0,200}MqttForegroundService\.stop[\s\S]{0,200}TokenStore\.get\(context\)\.clear\(\)/);
+  must('S06 MqttManager.stop 重置 started/凭据，start 重新读取 TokenStore', read('app/src/main/java/com/kidscloud/app/mqtt/MqttManager.kt'), /fun stop\(\)[\s\S]{0,600}started = false[\s\S]{0,600}mqttPassword = null/);
+  must('S06 401 处理路径调用 V2RealRepository.logout（停旧账号 MQTT）', mainActivity, /fun handleUnauthorized\(\)[\s\S]{0,600}V2RealRepository\.logout\(this\)/);
+  must('S06 登录后启动服务会重读凭据（start 从 TokenStore 读取）', read('app/src/main/java/com/kidscloud/app/mqtt/MqttManager.kt'), /fun start\(\)[\s\S]{0,800}store\.userId\(\)[\s\S]{0,300}store\.mqttPassword\(\)/);
+} catch (e) {
+  bad('U. 审计 P0 修复（S01–S06）检查', String(e.message || e));
 }
 
 // ---------------------------------------------------------------------------
