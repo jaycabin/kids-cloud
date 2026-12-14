@@ -103,6 +103,40 @@ start_service() {
 	else
 		logger -t kids-remote "quiz portal disabled by UCI (quiz_portal_enabled=$portal_enabled)"
 	fi
+
+	# 本地控制 API：独立 uhttpd 实例（与门户解耦；local_api_enabled=1 即启动）。
+	# 门户关闭时 APP 仍可走 LAN API；默认 8081，仅监听路由器 input 面（WAN 默认 reject）。
+	local api_enabled api_port api_bind api_listen
+	config_get_bool api_enabled main local_api_enabled 1
+	if [ "$api_enabled" = 1 ]; then
+		config_get api_port main local_api_port 8081
+		case "$api_port" in '' | *[!0-9]*) api_port=8081 ;; esac
+		{ [ "$api_port" -ge 1024 ] && [ "$api_port" -le 65535 ]; } 2>/dev/null || api_port=8081
+		config_get api_bind main local_api_bind '0.0.0.0'
+		case "$api_bind" in
+			'' | *[!0-9A-Fa-f:.]*)
+				logger -t kids-remote "local api: invalid local_api_bind, fallback 0.0.0.0"
+				api_bind='0.0.0.0'
+				;;
+		esac
+		case "$api_bind" in
+			*:*) api_listen="[$api_bind]:$api_port" ;;
+			*) api_listen="$api_bind:$api_port" ;;
+		esac
+		logger -t kids-remote "local api bind=$api_listen docroot=/usr/share/kids-remote/apiwww"
+		procd_open_instance localapi
+		procd_set_param command /usr/sbin/uhttpd -f -p "$api_listen" \
+			-h /usr/share/kids-remote/apiwww -x /cgi-bin \
+			-S -N 16 -t 15 -T 15
+		procd_set_param respawn 3600 5 5
+		procd_set_param stdout 1
+		procd_set_param stderr 1
+		procd_set_param file /etc/config/kids-remote
+		procd_close_instance
+		logger -t kids-remote "local api enabled on $api_listen (standalone uhttpd)"
+	else
+		logger -t kids-remote "local api disabled by UCI (local_api_enabled=$api_enabled)"
+	fi
 }
 
 reload_service() {

@@ -33,13 +33,28 @@ PAIR_WINDOW=600
 RUN_DIR=${KIDS_RUN_DIR:-/run/kids-remote}
 PAIR_DIR="$RUN_DIR/api_pair"
 
+http_reason() {
+	case "${1:-}" in
+		200) printf 'OK' ;;
+		400) printf 'Bad Request' ;;
+		401) printf 'Unauthorized' ;;
+		403) printf 'Forbidden' ;;
+		404) printf 'Not Found' ;;
+		405) printf 'Method Not Allowed' ;;
+		413) printf 'Payload Too Large' ;;
+		429) printf 'Too Many Requests' ;;
+		503) printf 'Service Unavailable' ;;
+		*) printf 'Error' ;;
+	esac
+}
+
 json_header() {
-	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1"
+	printf 'Status: %s %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1" "$(http_reason "$1")"
 	printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n%s\n' "$2"
 }
 reply() { json_header "$1" "$2"; exit 0; }
 reply_retry() { # status body retry-after
-	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1"
+	printf 'Status: %s %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1" "$(http_reason "$1")"
 	printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nRetry-After: %s\r\n\r\n%s\n' "$3" "$2"
 	exit 0
 }
@@ -83,6 +98,78 @@ write_token_atomic() { # token
 }
 
 token_hash() { printf '%s' "${1:-}" | sha256sum 2>/dev/null | cut -c1-64; }
+
+CMD_DIR="$RUN_DIR/api_cmd"
+CMD_MAX_PER_MIN=60
+CMD_ID_TTL=600
+
+cmd_bucket() {
+	mkdir -p "$CMD_DIR" 2>/dev/null || return 1
+	chmod 700 "$CMD_DIR" 2>/dev/null || true
+	_h=$(token_hash "${_auth:-unknown}")
+	[ -n "$_h" ] || return 1
+	printf '%s' "$CMD_DIR/cmd.${_h}"
+}
+
+cmd_count() { # bucket -> count in last 60s (prune)
+	_bf=$1
+	now=$(now_epoch)
+	if [ -f "$_bf" ]; then
+		awk -v now="$now" '$1 ~ /^[0-9]+$/ && now - $1 < 60' "$_bf" >"$_bf.tmp" 2>/dev/null
+		mv -f "$_bf.tmp" "$_bf" 2>/dev/null || rm -f "$_bf.tmp" 2>/dev/null
+	else
+		printf '0'
+		return 0
+	fi
+	wc -l <"$_bf" 2>/dev/null | tr -d ' '
+}
+
+cmd_record() { # bucket
+	printf '%s\n' "$(now_epoch)" >>"$1" 2>/dev/null || return 1
+	chmod 600 "$1" 2>/dev/null || true
+}
+
+id_file() { # id -> path
+	_h=$(printf '%s' "$1" | sha256sum 2>/dev/null | cut -c1-32)
+	[ -n "$_h" ] && printf '%s' "$CMD_DIR/id.${_h}"
+}
+
+id_lookup() { # id -> recent code or empty
+	_f=$(id_file "$1") || return 0
+	[ -f "$_f" ] || return 0
+	_now=$(now_epoch)
+	_code=''; _ts=''
+	read -r _code _ts <"$_f" 2>/dev/null || true
+	if [ -n "$_code" ] && [ -n "$_ts" ] && [ "$_now" -ge "$_ts" ] 2>/dev/null && [ $(( _now - _ts )) -le "$CMD_ID_TTL" ]; then
+		printf '%s' "$_code"
+	else
+		rm -f "$_f" 2>/dev/null || true
+	fi
+}
+
+id_store() { # id code
+	_f=$(id_file "$1") || return 0
+	[ -n "$_f" ] || return 0
+	printf '%s %s\n' "$2" "$(now_epoch)" >"$_f" 2>/dev/null || true
+	chmod 600 "$_f" 2>/dev/null || true
+}
+
+caps_json() {
+	printf '['
+	_sep=''
+	for _a in $KIDS_KNOWN_ACTIONS; do
+		printf '%s"%s"' "$_sep" "$_a"
+		_sep=','
+	done
+	printf ']'
+}
+
+status_json() {
+	printf '{"ok":true,"device_id":"%s","state":%s,"grade_default":"%s","fw":"%s","model":"%s","capabilities":%s,"lan_ip":"%s","portal_enabled":%s,"local_api_enabled":%s,"server_time":%s}' \
+		"$(json_escape "${DEVICE_ID:-}")" "$(state_summary_json)" "$(json_escape "${_grade:-}")" \
+		"$(json_escape "${KIDS_VERSION:-}")" "$(json_escape "${_model:-}")" "$(caps_json)" \
+		"$(json_escape "${_lan_ip:-}")" "${_portal_on:-0}" "${_api_on:-1}" "$(now_epoch)"
+}
 
 # 配对失败限速：按 IP 文件名（sha256 前缀，不含敏感字符）；失败 fail-closed（503）。
 pair_bucket() {
@@ -210,19 +297,36 @@ if [ "$op" = 'status' ]; then
 	[ "$method" = GET ] || reply 405 '{"ok":false,"code":"invalid_method"}'
 	state_init >/dev/null 2>&1
 	state_load 2>/dev/null
-	grade=$(uci -q get kids-remote.main.quiz_default_grade 2>/dev/null)
-	[ -n "$grade" ] || grade=g5
-	reply 200 "{\"ok\":true,\"device_id\":\"$(json_escape "${DEVICE_ID:-}")\",\"state\":$(state_summary_json),\"grade_default\":\"$(json_escape "$grade")\",\"fw\":\"$(json_escape "${KIDS_VERSION:-}")\"}"
+	_grade=$(uci -q get kids-remote.main.quiz_default_grade 2>/dev/null)
+	[ -n "$_grade" ] || _grade=g5
+	_model=$(cat /tmp/sysinfo/model 2>/dev/null | head -n1)
+	[ -n "$_model" ] || _model=$(ubus call system board 2>/dev/null | jsonfilter -e '@.model' 2>/dev/null | head -n1)
+	_lan_ip=$(uci -q get network.lan.ipaddr 2>/dev/null)
+	[ -n "$_lan_ip" ] || _lan_ip=$(ip -4 -o addr show br-lan 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -n1)
+	_portal_on=$(uci -q get kids-remote.main.quiz_portal_enabled 2>/dev/null)
+	case "$_portal_on" in 1) _portal_on=1 ;; *) _portal_on=0 ;; esac
+	_api_on=$(uci -q get kids-remote.main.local_api_enabled 2>/dev/null)
+	case "$_api_on" in 0) _api_on=0 ;; *) _api_on=1 ;; esac
+	reply 200 "$(status_json)"
 fi
 
 [ "$op" = 'cmd' ] || reply 400 '{"ok":false,"code":"invalid_op"}'
 [ "$method" = POST ] || reply 405 '{"ok":false,"code":"invalid_method"}'
 [ -n "$body" ] || reply 400 '{"ok":false,"code":"invalid_payload"}'
 
+	_bf=$(cmd_bucket) || reply 503 '{"ok":false,"code":"cmd_unavailable"}'
+	_n=$(cmd_count "$_bf")
+	case "$_n" in '' | *[!0-9]*) _n=0 ;; esac
+	[ "$_n" -lt "$CMD_MAX_PER_MIN" ] || reply_retry 429 '{"ok":false,"code":"cmd_rate_limited"}' 60
+	cmd_record "$_bf"
+
 validate_payload "$body"
 if [ "$V_CODE" != 0 ]; then
 	reply 400 "$(result_json "${V_ID:-}" "$V_CODE")"
 fi
+
+_cached=$(id_lookup "${V_ID:-}")
+[ -z "$_cached" ] || reply 200 "$(result_json "$V_ID" "$_cached")"
 
 D=$KIDS_ACTION_DIR
 _rc=0
@@ -253,10 +357,35 @@ case "$V_ACTION" in
 	net.whitelist.set)
 		"$D/net.whitelist.set.sh" --cidr "$V_CIDR"
 		;;
+	app.block)
+		"$D/app.block.sh" --apps "$V_APPS" --minutes "${V_MINUTES:-0}"
+		;;
+	app.allow)
+		"$D/app.allow.sh" --apps "$V_APPS"
+		;;
+	category.block)
+		"$D/category.block.sh" --categories "$V_CATEGORIES" --minutes "${V_MINUTES:-0}"
+		;;
+	category.allow)
+		"$D/category.allow.sh" --categories "$V_CATEGORIES"
+		;;
+	net.domain.block)
+		"$D/net.domain.block.sh" --domain "$V_DOMAIN" --minutes "${V_MINUTES:-0}"
+		;;
+	net.domain.allow)
+		"$D/net.domain.allow.sh" --domain "$V_DOMAIN"
+		;;
+	exam.begin)
+		"$D/exam.begin.sh" --paper-id "$V_PAPER_ID" --duration-sec "$V_DURATION" --paper-token "$V_PAPER_TOKEN"
+		;;
+	ota.update)
+		"$D/ota.update.sh" --manifest-id "$V_MANIFEST_ID" --version "$V_VERSION"
+		;;
 	*)
 		reply 200 "$(result_json "$V_ID" 1002)"
 		;;
 esac
 _rc=$?
 code=$(exit_status_code "$_rc")
+id_store "$V_ID" "$code"
 reply 200 "$(result_json "$V_ID" "$code")"

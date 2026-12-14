@@ -95,3 +95,18 @@ Content-Type: application/json
 2. 没用过 token：弹窗输入 Wi-Fi 密码 → `op=pair` → 保存 token。
 3. 指令走 `op=cmd`；回执按 `id` 配对，超时按 `ttl + 5s`。
 4. 离开家庭网络自动切云端 MQTT；两条链路共用同一套 action/params。
+
+## 9. 固件侧实现更新（docs/22 A，2026-12-14）
+
+- **独立 uhttpd 实例**：`local_api_enabled=1` 时启动，端口 `local_api_port`（默认 **8081**），docroot
+  `/usr/share/kids-remote/apiwww`（只暴露 `/cgi-bin/api`）；**门户关闭不影响 API**。
+  绑定 `local_api_bind`（默认 `0.0.0.0`，WAN 默认 input reject）。
+- **状态字段扩展**（旧字段保留）：`model`、`capabilities[]`（16 动作）、`lan_ip`、`portal_enabled`、
+  `local_api_enabled`、`server_time`。
+- **动作分发补齐**：`app.block/allow`、`category.block/allow`、`net.domain.block/allow`、`exam.begin`、
+  `ota.update` 均可经本地 API 调用，与 MQTT 动作集/参数一致。
+- **限速与幂等**：`cmd` 按 token 60 次/分钟（超出 `429 cmd_rate_limited`）；同 `id` 600 秒内重放缓存 code。
+- **HTTP 语义**：`Status` 带 reason phrase（401/403/429 不再被 uhttpd 当 200）。
+- **测试**：`router-agent/tests/local-api-v1.sh`（15 项）。
+- `ota.update` 无 OTA 任务/地址时返回 `1005 internal_error`（已分发，不是 `1002`）。
+- LAN HTTPS（v2）与 mDNS 发现未实现，不影响 v1 联调。
