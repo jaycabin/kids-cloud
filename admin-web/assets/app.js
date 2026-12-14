@@ -10,7 +10,7 @@
  *       不在此文件硬编码任何账号、密码或密钥。
  */
 
-import { api, clearCsrf, hasCsrf, onCsrfMissing, onUnauthorized, setCsrf } from './api.js?v=1.5.0';
+import { api, clearCsrf, hasCsrf, onCsrfMissing, onUnauthorized, setCsrf } from './api.js?v=1.9.0';
 import {
   PAGES,
   ROLE_LABELS,
@@ -23,7 +23,7 @@ import {
   roleBadge,
   toast,
   toastApiError,
-} from './pages.js?v=1.5.0';
+} from './pages.js?v=1.9.0';
 
 // ---------------------------------------------------------------------------
 // 路由表（契约 §6；静态检查依赖这些字面量）
@@ -38,7 +38,7 @@ export const ROUTES = Object.freeze([
   { path: '#/orders', name: 'orders', title: '订单', capability: 'orders:read' },
   { path: '#/codes', name: 'codes', title: '激活码', capability: 'codes:read' },
   { path: '#/service', name: 'service', title: '服务/续费', capability: 'service:read' },
-  { path: '#/firmware', name: 'firmware', title: '固件 / OTA', capability: 'firmware:read' },
+  { path: '#/firmware', name: 'firmware', title: '路由器固件', capability: 'firmware:read' },
   { path: '#/content', name: 'content', title: '内容中心', capability: 'content:read' },
   { path: '#/tickets', name: 'tickets', title: '工单', capability: 'tickets:read' },
   { path: '#/exam/bank', name: 'examBank', title: '题库管理', capability: 'exam:read' },
@@ -47,8 +47,8 @@ export const ROUTES = Object.freeze([
   { path: '#/telemetry', name: 'telemetry', title: '遥测看板', capability: 'telemetry:read' },
   { path: '#/events', name: 'events', title: '事件中心', capability: 'events:read' },
   { path: '#/commands', name: 'commands', title: '命令中心', capability: 'events:read' },
-  { path: '#/ota', name: 'ota', title: 'OTA 执行器', capability: 'ota:read' },
-  { path: '#/app-versions', name: 'appVersions', title: 'APP 版本', capability: 'appver:read' },
+  { path: '#/ota', name: 'ota', title: '路由器 OTA', capability: 'ota:read' },
+  { path: '#/app-versions', name: 'appVersions', title: '软件 OTA', capability: 'appver:read' },
   { path: '#/alerts', name: 'alerts', title: '告警', capability: 'alerts:read' },
   { path: '#/audit', name: 'audit', title: '审计', capability: 'audit:read' },
   { path: '#/operators', name: 'operators', title: '操作员', capability: 'operators:read' },
@@ -65,7 +65,6 @@ const NAV_GROUPS = Object.freeze([
       { path: '#/orders', label: '订单', icon: 'order', capability: 'orders:read', names: ['orders'] },
       { path: '#/codes', label: '激活码', icon: 'code', capability: 'codes:read', names: ['codes'] },
       { path: '#/service', label: '服务/续费', icon: 'service', capability: 'service:read', names: ['service'] },
-      { path: '#/firmware', label: '固件/OTA', icon: 'chip', capability: 'firmware:read', names: ['firmware'] },
       { path: '#/content', label: '内容中心', icon: 'layers', capability: 'content:read', names: ['content'] },
       { path: '#/tickets', label: '工单', icon: 'message', capability: 'tickets:read', names: ['tickets'] },
     ],
@@ -84,8 +83,14 @@ const NAV_GROUPS = Object.freeze([
       { path: '#/telemetry', label: '遥测', icon: 'chart', capability: 'telemetry:read', names: ['telemetry'] },
       { path: '#/events', label: '事件', icon: 'alert', capability: 'events:read', names: ['events'] },
       { path: '#/commands', label: '命令', icon: 'terminal', capability: 'events:read', names: ['commands'] },
-      { path: '#/ota', label: 'OTA', icon: 'chip', capability: 'ota:read', names: ['ota'] },
-      { path: '#/app-versions', label: 'APP 版本', icon: 'phone', capability: 'appver:read', names: ['appVersions'] },
+    ],
+  },
+  {
+    group: '发布管理',
+    items: [
+      { path: '#/firmware', label: '路由器固件', icon: 'chip', capability: 'firmware:read', names: ['firmware'] },
+      { path: '#/ota', label: '路由器 OTA', icon: 'download', capability: 'ota:read', names: ['ota'] },
+      { path: '#/app-versions', label: '软件 OTA', icon: 'phone', capability: 'appver:read', names: ['appVersions'] },
     ],
   },
   {
@@ -382,6 +387,19 @@ function navHtml(route) {
   return groups || `<div class="nav-group-title">无可用功能</div>`;
 }
 
+function mobileNavHtml(route) {
+  const parts = [];
+  for (const group of NAV_GROUPS) {
+    const items = group.items.filter((item) => app.can(item.capability));
+    if (items.length === 0) continue;
+    if (parts.length > 0) parts.push('<span class="mobile-nav-sep" aria-hidden="true"></span>');
+    for (const item of items) {
+      parts.push(`<a class="mobile-nav-item${isNavActive(item, route) ? ' active' : ''}" href="${item.path}">${esc(item.label)}</a>`);
+    }
+  }
+  return parts.join('');
+}
+
 function renderShell() {
   const root = appRoot();
   const profile = app.profile || {};
@@ -393,6 +411,7 @@ function renderShell() {
       <div class="sidebar-brand">
         <div class="brand-mark">${icon('shield', 19)}</div>
         <div class="brand-text"><b>kids-cloud</b><span>商家后台</span></div>
+        <button class="icon-btn nav-close" type="button" data-act="close-sidebar" aria-label="关闭导航">${icon('close', 18)}</button>
       </div>
       <nav class="nav" data-nav-root>${navHtml(app.route)}</nav>
       <div class="sidebar-foot">
@@ -415,6 +434,7 @@ function renderShell() {
         <button class="icon-btn" type="button" data-act="security" title="安全设置（两步验证）" aria-label="安全设置">${icon('security', 18)}</button>
         <button class="icon-btn" type="button" data-act="logout" title="退出登录" aria-label="退出登录">${icon('logout', 18)}</button>
       </header>
+      <div class="mobile-nav" data-mobile-nav role="navigation" aria-label="移动端快捷导航">${mobileNavHtml(app.route)}</div>
       <main class="content">
         <div data-banner-host></div>
         <div id="page" tabindex="-1"></div>
@@ -423,9 +443,17 @@ function renderShell() {
 
   app.mountEl = root.querySelector('#page');
   bindActs(root, {
-    'toggle-sidebar': () => setBodySidebar(!document.body.classList.contains('sidebar-open')),
     security: () => openSecurityDrawer(app),
     logout: () => handleLogoutClick(),
+  });
+  // 直接绑定菜单/关闭按钮，避免页面级 bindActs 在移动端失效时整栏无法打开
+  root.querySelector('[data-act="toggle-sidebar"]')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    setBodySidebar(!document.body.classList.contains('sidebar-open'));
+  });
+  root.querySelector('[data-act="close-sidebar"]')?.addEventListener('click', (event) => {
+    event.preventDefault();
+    setBodySidebar(false);
   });
   root.querySelectorAll('[data-nav]').forEach((link) => {
     link.addEventListener('click', () => setBodySidebar(false));
@@ -441,6 +469,8 @@ function updateShellForRoute(route) {
   if (crumbEl) crumbEl.textContent = `管理后台 / ${(route && route.title) || ''}`;
   const navRoot = document.querySelector('[data-nav-root]');
   if (navRoot) navRoot.innerHTML = navHtml(route);
+  const mobileNav = document.querySelector('[data-mobile-nav]');
+  if (mobileNav) mobileNav.innerHTML = mobileNavHtml(route);
   document.querySelectorAll('[data-nav]').forEach((link) => {
     link.addEventListener('click', () => setBodySidebar(false));
   });

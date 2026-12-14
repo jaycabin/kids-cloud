@@ -12,7 +12,7 @@
  * 不使用内联事件处理器（CSP 友好）；会话不写入 localStorage/sessionStorage。
  */
 
-import { ApiError, api } from './api.js?v=1.5.0';
+import { ApiError, api } from './api.js?v=1.9.0';
 
 export { ApiError, api };
 
@@ -1060,11 +1060,45 @@ export async function renderDashboard(app) {
 // ---------------------------------------------------------------------------
 // 2.3 设备列表（#/devices）
 // ---------------------------------------------------------------------------
+function csvField(value) {
+  const text = value === null || value === undefined ? '' : String(value);
+  return '"' + text.replace(/"/g, '""') + '"';
+}
+
+/** 导出当前筛选页为 CSV（管理端本地导出，带 BOM 兼容 Excel）。 */
+export function downloadCsvFile(filename, rows) {
+  if (!rows || rows.length < 2) {
+    toast('当前没有可导出的数据', { type: 'info' });
+    return;
+  }
+  const csv = '\ufeff' + rows.map((row) => row.map(csvField).join(',')).join('\r\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1500);
+}
+
+function exportDevicesCsv(items) {
+  const header = ['device_id', 'display_name', 'model', 'fw_version', 'status', 'online', 'owner_user', 'family_id', 'last_seen_at'];
+  const rows = items.map((row) => [
+    row.device_id, row.display_name, row.model, row.fw_version, row.status,
+    row.online === true ? 'online' : row.online === false ? 'offline' : '',
+    row.owner_user, row.family_id, row.last_seen_at,
+  ]);
+  downloadCsvFile('devices-' + new Date().toISOString().slice(0, 10) + '.csv', [header, ...rows]);
+}
+
 export async function renderDevices(app) {
   const view = mountView(app);
   const state = { q: '', status: 'all', online: '', page: 1, pageSize: 20 };
 
-  view.innerHTML = `${pageHead('设备管理', '按设备编号 / 家庭搜索，查看在线与授权状态，执行远程动作')}
+  view.innerHTML = `${pageHead('设备管理', '按设备编号 / 家庭搜索，查看在线与授权状态，执行远程动作', `<button class="btn btn-ghost btn-sm" type="button" data-act="export-devices">${icon('download', 14)}导出 CSV</button>`)}
     <div class="card mb-14">
       <div class="toolbar">
         <div class="search-box">
@@ -1094,6 +1128,8 @@ export async function renderDevices(app) {
   const searchInput = view.querySelector('[data-search]');
   const statusSelect = view.querySelector('[data-filter-status]');
   const onlineSelect = view.querySelector('[data-filter-online]');
+  let lastItems = [];
+  view.querySelector('[data-act="export-devices"]').addEventListener('click', () => exportDevicesCsv(lastItems));
 
   async function load() {
     showLoading(list, 7);
@@ -1113,6 +1149,7 @@ export async function renderDevices(app) {
     const page = normalizePage(payload);
     state.page = page.page || state.page;
     state.pageSize = page.pageSize || state.pageSize;
+    lastItems = page.items;
 
     if (page.items.length === 0 && (state.q || state.status !== 'all' || state.online)) {
       list.innerHTML = `<div class="card">${emptyStateHtml({
@@ -3245,10 +3282,11 @@ export async function renderFirmware(app) {
   const canWriteOta = app.can('ota:write');
 
   view.innerHTML = `${pageHead(
-    '固件 / OTA',
-    '固件版本登记与 OTA 任务下发（V1.5 仅登记任务，路由器 OTA 未实现，不会真实下发）',
+    '路由器固件与 OTA',
+    '登记固件（sha256/签名/通道/下载 URL），创建 OTA 灰度任务；执行、暂停与进度在「路由器 OTA」页',
     `${canWriteFw ? `<button class="btn btn-primary btn-sm" type="button" data-act="create-firmware">${icon('plus', 14)}新建固件</button>` : ''}
      ${canWriteOta ? `<button class="btn btn-soft btn-sm" type="button" data-act="create-ota">${icon('chip', 14)}创建 OTA 任务</button>` : ''}
+     <a class="btn btn-ghost btn-sm" href="#/ota">${icon('download', 14)}去执行 OTA</a>
      <button class="btn btn-ghost btn-sm" type="button" data-act="refresh">${icon('refresh', 14)}刷新</button>`,
   )}
     <div class="card mb-14">
@@ -6737,8 +6775,8 @@ export async function renderOta(app) {
   const canWrite = app.can('ota:write');
 
   view.innerHTML = `${pageHead(
-    'OTA 执行器',
-    '按目标与灰度选择 active 设备，生成 ota.update 命令；执行/暂停/进度（T50b）。新建任务请到「固件/OTA」页',
+    '路由器 OTA',
+    '按目标与灰度生成 ota.update 命令，执行/暂停/查看进度。新建任务与固件登记在「路由器固件」页',
     `<a class="btn btn-soft btn-sm" href="#/firmware">${icon('chip', 14)}固件/OTA 页</a>
      <button class="btn btn-ghost btn-sm" type="button" data-act="refresh">${icon('refresh', 14)}刷新</button>`,
   )}
@@ -6980,8 +7018,8 @@ export async function renderAppVersions(app) {
   const canWrite = app.can('appver:write');
 
   view.innerHTML = `${pageHead(
-    'APP 版本',
-    'Android APK 版本/渠道/灰度/强更；发布与归档写审计（下载统计需客户端上报，当前 API 暂未提供）',
+    '软件 OTA / APP 版本',
+    'Android APK 版本、渠道、灰度与强更；发布/归档写审计。客户端通过 /api/app/version 检查升级（下载统计待客户端上报）',
     `${canWrite ? `<button class="btn btn-primary btn-sm" type="button" data-act="create-appver">${icon('plus', 14)}新建版本</button>` : ''}
      <button class="btn btn-ghost btn-sm" type="button" data-act="refresh">${icon('refresh', 14)}刷新</button>`,
   )}
