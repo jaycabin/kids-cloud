@@ -172,4 +172,31 @@ export function registerOperatorRoutes(app, deps) {
 
     return reply.send({ ok: true, operator: operatorView(result.operator), audit_id: result.auditId });
   });
+
+  // 超管重置操作员 2FA（操作员丢失验证器时使用；仅 superadmin）
+  app.post('/api/admin/operators/:id/2fa/reset', { preHandler: [requireAdmin, requireCsrf] }, async (request, reply) => {
+    if (request.admin.role !== 'superadmin') throw new AppError(403, 'forbidden');
+    const operatorId = Number(request.params.id);
+    if (!Number.isInteger(operatorId) || operatorId < 1) {
+      throw new AppError(400, 'invalid_request', { message: 'invalid_operator_id' });
+    }
+    const result = await db.withTransaction(async (tx) => {
+      const { rows } = await tx.query('SELECT id, username, role FROM admins WHERE id = $1 FOR UPDATE', [operatorId]);
+      const target = rows[0];
+      if (!target) throw new AppError(404, 'operator_not_found');
+      await tx.query('UPDATE admins SET totp_secret = NULL, totp_enabled = false, token_version = token_version + 1 WHERE id = $1', [operatorId]);
+      const auditId = await audit.write(
+        {
+          ...actor(request),
+          action: 'operator.2fa_reset',
+          targetType: 'admin',
+          targetId: String(operatorId),
+          detail: { username: target.username, reason: 'superadmin_reset' },
+        },
+        tx,
+      );
+      return { operator: target, auditId };
+    });
+    return reply.send({ ok: true, operator: { id: Number(result.operator.id), username: result.operator.username }, audit_id: result.auditId });
+  });
 }

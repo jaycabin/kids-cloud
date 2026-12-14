@@ -478,6 +478,9 @@ export const api = {
   patchOperator(id, payload) {
     return request('PATCH', `/api/admin/operators/${enc(id)}`, { body: payload });
   },
+  resetOperator2fa(id) {
+    return request('POST', `/api/admin/operators/${enc(id)}/2fa/reset`, {});
+  },
 
   // ---- V1.5 固件 / OTA（docs/15 §2.1）----
   firmware(params = {}) {

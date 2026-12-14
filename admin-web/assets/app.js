@@ -10,7 +10,7 @@
  *       不在此文件硬编码任何账号、密码或密钥。
  */
 
-import { api, clearCsrf, hasCsrf, onCsrfMissing, onUnauthorized, setCsrf } from './api.js?v=1.9.0';
+import { api, clearCsrf, hasCsrf, onCsrfMissing, onUnauthorized, setCsrf } from './api.js?v=2.1.0';
 import {
   PAGES,
   ROLE_LABELS,
@@ -23,7 +23,7 @@ import {
   roleBadge,
   toast,
   toastApiError,
-} from './pages.js?v=1.9.0';
+} from './pages.js?v=2.1.0';
 
 // ---------------------------------------------------------------------------
 // 路由表（契约 §6；静态检查依赖这些字面量）

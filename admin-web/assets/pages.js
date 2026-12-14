@@ -12,7 +12,7 @@
  * 不使用内联事件处理器（CSP 友好）；会话不写入 localStorage/sessionStorage。
  */
 
-import { ApiError, api } from './api.js?v=1.9.0';
+import { ApiError, api } from './api.js?v=2.1.0';
 
 export { ApiError, api };
 
@@ -1057,41 +1057,367 @@ export async function renderDashboard(app) {
   void renderV15Cards(app, body.querySelector('[data-v15-cards]'));
 }
 
+
+// ---------------------------------------------------------------------------
+// 2.2b 经营仪表盘 v2（KPI + 趋势图 + 状态环图 + 快捷入口）
+// ---------------------------------------------------------------------------
+function _chartCanvas(canvas) {
+  const dpr = window.devicePixelRatio || 1;
+  const rect = canvas.getBoundingClientRect();
+  const w = Math.max(240, Math.round(rect.width));
+  const h = Math.max(120, Math.round(rect.height));
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  return { ctx, w, h };
+}
+
+function _fmtDay(day) {
+  const parts = String(day || '').split('-');
+  return parts.length >= 2 ? `${Number(parts[0])}/${Number(parts[1])}` : String(day || '');
+}
+
+/** 折线图：series = [{label,color,data:number[]}]，labels = string[] */
+export function drawTrendChart(canvas, labels, series) {
+  if (!canvas || typeof canvas.getContext !== 'function') return;
+  const { ctx, w, h } = _chartCanvas(canvas);
+  const pad = { l: 34, r: 14, t: 14, b: 24 };
+  const cw = w - pad.l - pad.r;
+  const ch = h - pad.t - pad.b;
+  const max = Math.max(1, ...series.flatMap((s) => (s.data || []).map((v) => Number(v) || 0)));
+  const stepX = labels.length > 1 ? cw / (labels.length - 1) : cw;
+  ctx.clearRect(0, 0, w, h);
+  // grid
+  ctx.strokeStyle = '#EEF1F5';
+  ctx.lineWidth = 1;
+  ctx.fillStyle = '#9AA3AF';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.textAlign = 'right';
+  for (let i = 0; i <= 4; i++) {
+    const y = pad.t + (ch * i) / 4;
+    ctx.beginPath(); ctx.moveTo(pad.l, y); ctx.lineTo(w - pad.r, y); ctx.stroke();
+    ctx.fillText(String(Math.round((max * (4 - i)) / 4)), pad.l - 6, y + 4);
+  }
+  // x labels
+  ctx.textAlign = 'center';
+  labels.forEach((label, i) => {
+    if (labels.length > 8 && i % 2 === 1) return;
+    const x = pad.l + stepX * i;
+    ctx.fillText(_fmtDay(label), x, h - 6);
+  });
+  // lines + area
+  series.forEach((s) => {
+    const vals = (s.data || []).map((v) => Number(v) || 0);
+    if (vals.length === 0) return;
+    const pts = vals.map((v, i) => [pad.l + stepX * i, pad.t + ch - (v / max) * ch]);
+    ctx.beginPath();
+    pts.forEach(([x, y], i) => (i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y)));
+    ctx.strokeStyle = s.color;
+    ctx.lineWidth = 2.2;
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+    ctx.stroke();
+    const grad = ctx.createLinearGradient(0, pad.t, 0, pad.t + ch);
+    grad.addColorStop(0, s.color + '33');
+    grad.addColorStop(1, s.color + '00');
+    ctx.beginPath();
+    ctx.moveTo(pts[0][0], pad.t + ch);
+    pts.forEach(([x, y]) => ctx.lineTo(x, y));
+    ctx.lineTo(pts[pts.length - 1][0], pad.t + ch);
+    ctx.closePath();
+    ctx.fillStyle = grad;
+    ctx.fill();
+  });
+}
+
+/** 环图：segments = [{label,value,color}] */
+export function drawDonutChart(canvas, segments, centerText) {
+  if (!canvas || typeof canvas.getContext !== 'function') return;
+  const { ctx, w, h } = _chartCanvas(canvas);
+  const cx = w / 2;
+  const cy = h / 2;
+  const radius = Math.min(w, h) / 2 - 12;
+  const inner = radius * 0.64;
+  const total = segments.reduce((s, seg) => s + (Number(seg.value) || 0), 0);
+  ctx.clearRect(0, 0, w, h);
+  if (total <= 0) {
+    ctx.beginPath();
+    ctx.arc(cx, cy, (radius + inner) / 2, 0, Math.PI * 2);
+    ctx.strokeStyle = '#EEF1F5';
+    ctx.lineWidth = radius - inner;
+    ctx.stroke();
+  } else {
+    let start = -Math.PI / 2;
+    segments.forEach((seg) => {
+      const value = Number(seg.value) || 0;
+      if (value <= 0) return;
+      const angle = (value / total) * Math.PI * 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, radius, start, start + angle);
+      ctx.arc(cx, cy, inner, start + angle, start, true);
+      ctx.closePath();
+      ctx.fillStyle = seg.color;
+      ctx.fill();
+      start += angle;
+    });
+  }
+  ctx.fillStyle = '#1A1D21';
+  ctx.font = '600 22px system-ui, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(String(total), cx, cy + 2);
+  ctx.fillStyle = '#9AA3AF';
+  ctx.font = '11px system-ui, sans-serif';
+  ctx.fillText(centerText || '总计', cx, cy + 20);
+}
+
+function dashKpi(items) {
+  return `<div class="kpi-grid">${items
+    .map(
+      (it) => `<button class="kpi${it.tone ? ' is-' + it.tone : ''}" type="button" data-act="go" data-href="${esc(it.href || '#/')}">
+        <span class="kpi-icon">${icon(it.icon || 'chart', 18)}</span>
+        <span class="kpi-body">
+          <span class="kpi-label">${esc(it.label)}</span>
+          <span class="kpi-value">${fmtNumber(it.value ?? 0)}${it.unit ? `<small>${esc(it.unit)}</small>` : ''}</span>
+          <span class="kpi-sub">${esc(it.sub || '')}</span>
+        </span>
+      </button>`,
+    )
+    .join('')}</div>`;
+}
+
+export async function renderDashboardV2(app) {
+  const view = mountView(app);
+  const hour = new Date().getHours();
+  const greet = hour < 6 ? '夜深了' : hour < 12 ? '早上好' : hour < 18 ? '下午好' : '晚上好';
+  const nickname = (app.profile && (app.profile.display_name || app.profile.username)) || '';
+  view.innerHTML = pageHead(
+    `经营总览`,
+    `${greet}${nickname ? `，${nickname}` : ''} · 设备 / 客户 / 服务 / 收入的一站式看板`,
+    `<button class="btn btn-ghost btn-sm" type="button" data-act="refresh">${icon('refresh', 14)}刷新</button>`,
+  );
+  const body = document.createElement('div');
+  view.appendChild(body);
+  bindActs(view, { refresh: () => renderDashboardV2(app) });
+  showLoading(body, 10);
+
+  let data;
+  try {
+    data = await app.api.dashboard();
+  } catch (error) {
+    showError(body, error, () => renderDashboardV2(app));
+    return;
+  }
+  const stats = (data && data.stats) || {};
+  const expiring = Array.isArray(data && data.expiring) ? data.expiring : [];
+  const recentAudit = Array.isArray(data && data.recent_audit) ? data.recent_audit : [];
+  const versions = Array.isArray(data && data.version_distribution) ? data.version_distribution : [];
+  const trend = Array.isArray(data && data.trend) ? data.trend : [];
+  const total = Number(stats.devices_total || 0);
+  const online = Number(stats.devices_online || 0);
+  const unactivated = Number(stats.devices_unactivated || 0);
+  const offline = Math.max(0, total - online - unactivated);
+  const onlineRate = total > 0 ? Math.round((online / total) * 100) : 0;
+
+  const kpis = dashKpi([
+    { label: '设备总数', value: total, icon: 'device', sub: '已登记设备', href: '#/devices', tone: 'brand' },
+    { label: '在线设备', value: online, icon: 'wifi', sub: `在线率 ${onlineRate}%`, href: '#/devices', tone: 'info' },
+    { label: '家庭/客户', value: stats.families_total ?? 0, icon: 'family', sub: '已购买客户', href: '#/families' },
+    { label: '待激活设备', value: unactivated, icon: 'clock', sub: '待首次绑定', href: '#/devices', tone: 'warn' },
+    { label: '30 天内到期', value: stats.services_expiring_30d ?? 0, icon: 'service', sub: '需跟进续费', href: '#/service', tone: 'warn' },
+    { label: '待处理订单', value: stats.orders_pending ?? 0, icon: 'order', sub: '等待处理', href: '#/orders' },
+    { label: '待处理工单', value: stats.open_tickets ?? 0, icon: 'message', sub: '客服待响应', href: '#/tickets' },
+    { label: '未处理告警', value: stats.open_alerts ?? 0, icon: 'alert', sub: '需运营处理', href: '#/alerts', tone: 'danger' },
+  ]);
+
+  const quick = `<div class="quick-bar">
+    <span class="quick-title">快捷操作</span>
+    <button class="btn btn-primary btn-sm" type="button" data-act="go" data-href="#/orders">${icon('order', 14)}登记订单</button>
+    <button class="btn btn-soft btn-sm" type="button" data-act="go" data-href="#/tickets">${icon('message', 14)}新建工单</button>
+    <button class="btn btn-soft btn-sm" type="button" data-act="go" data-href="#/service">${icon('service', 14)}登记续费</button>
+    <button class="btn btn-soft btn-sm" type="button" data-act="go" data-href="#/alerts">${icon('alert', 14)}生成告警</button>
+    <button class="btn btn-ghost btn-sm" type="button" data-act="go" data-href="#/devices">${icon('device', 14)}设备管理</button>
+  </div>`;
+
+  const trendLabels = trend.map((row) => row.day);
+  const trendSeries = [
+    { label: '新增设备', color: '#1FA971', data: trend.map((row) => Number(row.devices) || 0) },
+    { label: '新增订单', color: '#3B82F6', data: trend.map((row) => Number(row.orders) || 0) },
+    { label: '续费', color: '#F59E0B', data: trend.map((row) => Number(row.renewals) || 0) },
+  ];
+  const hasTrend = trend.length > 0;
+
+  const donutSegs = [
+    { label: '在线', value: online, color: '#1FA971' },
+    { label: '离线', value: offline, color: '#94A3B8' },
+    { label: '待激活', value: unactivated, color: '#F59E0B' },
+  ];
+  const donutLegend = donutSegs
+    .map(
+      (seg) => `<li><i style="background:${seg.color}"></i><span>${esc(seg.label)}</span><b>${fmtNumber(seg.value)}</b></li>`,
+    )
+    .join('');
+
+  const totalVersionCount = versions.reduce((sum, item) => sum + (Number(item.count) || 0), 0);
+  const versionHtml = versions.length
+    ? `<div class="bar-list">${versions
+        .map((item) => {
+          const count = Number(item.count) || 0;
+          const percent = totalVersionCount > 0 ? Math.max(2, Math.round((count / totalVersionCount) * 100)) : 0;
+          return `<div class="bar-row">
+            <span class="bar-label mono" title="${esc(item.fw_version || '')}">${esc(item.fw_version || '未知')}</span>
+            <span class="bar-track"><i class="bar-fill" style="width:${percent}%"></i></span>
+            <span class="bar-num">${fmtNumber(count)}</span>
+          </div>`;
+        })
+        .join('')}</div>`
+    : `<div class="chart-empty">暂无固件版本数据</div>`;
+
+  const expiringHtml = expiring.length
+    ? dataTable({
+        columns: [
+          {
+            label: '家庭',
+            render: (row) => `<div class="cell-main">${esc(row.parent_nick || row.family_id || '—')}</div>
+              <div class="cell-sub mono">${esc(row.family_id || '')}</div>`,
+          },
+          { label: '到期', render: (row) => fmtDate(row.service_expires_at) },
+          {
+            label: '剩余',
+            render: (row) =>
+              badge(
+                row.days_left === undefined || row.days_left === null ? daysLeftText(row.service_expires_at) : `剩余 ${row.days_left} 天`,
+                daysLeftTone(row.service_expires_at),
+              ),
+          },
+          {
+            label: '',
+            class: 'actions',
+            render: (row) => `<button class="btn btn-soft btn-sm" type="button" data-act="renew" data-id="${esc(row.family_id || '')}">续费</button>`,
+          },
+        ],
+        rows: expiring.slice(0, 6),
+      })
+    : `<div class="chart-empty">30 天内没有到期家庭</div>`;
+
+  const auditHtml = recentAudit.length
+    ? dataTable({
+        columns: [
+          { label: '时间', class: 'nowrap', render: (row) => fmtDateTime(row.ts) },
+          { label: '操作员', render: (row) => esc(row.operator_name || '—') },
+          { label: '动作', render: (row) => `<span class="mono small">${esc(row.action || '—')}</span>` },
+          { label: '结果', render: (row) => auditResultBadge(row.result) },
+        ],
+        rows: recentAudit.slice(0, 7),
+      })
+    : `<div class="chart-empty">暂无审计记录</div>`;
+
+  const attention = [
+    { label: '未处理告警', value: stats.open_alerts ?? 0, href: '#/alerts', tone: 'danger', icon: 'alert' },
+    { label: '待处理工单', value: stats.open_tickets ?? 0, href: '#/tickets', tone: 'warn', icon: 'message' },
+    { label: '待处理订单', value: stats.orders_pending ?? 0, href: '#/orders', tone: 'info', icon: 'order' },
+    { label: '待激活设备', value: unactivated, href: '#/devices', tone: 'warn', icon: 'device' },
+    { label: 'OTA 排队', value: stats.ota_jobs_queued ?? 0, href: '#/ota', tone: 'info', icon: 'chip' },
+  ]
+    .map(
+      (it) => `<button class="mini-stat is-${it.tone}" type="button" data-act="go" data-href="${esc(it.href)}">
+        <span class="mini-icon">${icon(it.icon, 16)}</span>
+        <span class="mini-value">${fmtNumber(it.value)}</span>
+        <span class="mini-label">${esc(it.label)}</span>
+      </button>`,
+    )
+    .join('');
+
+  body.innerHTML = `
+    ${quick}
+    ${kpis}
+    <div class="dash-grid">
+      <div class="card chart-card">
+        <div class="card-hd"><h3>近 14 天经营趋势</h3><span class="card-sub">新增设备 / 订单 / 续费</span><span class="spacer"></span>
+          <div class="legend">${trendSeries.map((s) => `<span><i style="background:${s.color}"></i>${esc(s.label)}</span>`).join('')}</div>
+        </div>
+        <div class="card-bd chart-bd">
+          <canvas data-chart="trend" aria-label="近14天经营趋势"></canvas>
+          ${hasTrend ? '' : '<div class="chart-empty-overlay">暂无趋势数据</div>'}
+        </div>
+      </div>
+      <div class="card">
+        <div class="card-hd"><h3>设备状态</h3><span class="card-sub">在线率 ${onlineRate}%</span><span class="spacer"></span><a class="btn-link" href="#/devices">管理设备</a></div>
+        <div class="card-bd donut-bd">
+          <canvas data-chart="donut" aria-label="设备状态分布"></canvas>
+          <ul class="donut-legend">${donutLegend}</ul>
+        </div>
+      </div>
+    </div>
+    <div class="dash-grid">
+      <div class="card">
+        <div class="card-hd"><h3>即将到期（30 天内）</h3><span class="card-sub">点击续费</span><span class="spacer"></span><a class="btn-link" href="#/service">全部</a></div>
+        <div class="card-bd">${expiringHtml}</div>
+      </div>
+      <div class="card">
+        <div class="card-hd"><h3>固件版本分布</h3><span class="card-sub">升级覆盖率</span><span class="spacer"></span><a class="btn-link" href="#/firmware">固件</a></div>
+        <div class="card-bd">${versionHtml}</div>
+      </div>
+    </div>
+    <div class="dash-grid dash-grid-2-1">
+      <div class="card">
+        <div class="card-hd"><h3>最近审计</h3><span class="card-sub">后台写操作留痕</span><span class="spacer"></span><a class="btn-link" href="#/audit">查看全部</a></div>
+        <div class="card-bd">${auditHtml}</div>
+      </div>
+      <div class="card">
+        <div class="card-hd"><h3>待处理提醒</h3><span class="card-sub">优先处理红黄项</span></div>
+        <div class="card-bd mini-grid">${attention}</div>
+      </div>
+    </div>`;
+
+  bindActs(body, {
+    go: (el) => app.navigate(el.dataset.href || '#/'),
+    renew: (el, event) => {
+      event.stopPropagation();
+      openRenewModal(app, el.dataset.id, { onDone: () => renderDashboardV2(app) });
+    },
+  });
+
+  const trendCanvas = body.querySelector('[data-chart="trend"]');
+  const donutCanvas = body.querySelector('[data-chart="donut"]');
+  const drawAll = () => {
+    drawTrendChart(trendCanvas, trendLabels, trendSeries);
+    drawDonutChart(donutCanvas, donutSegs, '设备');
+  };
+  requestAnimationFrame(drawAll);
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(drawAll);
+    if (trendCanvas) ro.observe(trendCanvas);
+    if (donutCanvas) ro.observe(donutCanvas);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // 2.3 设备列表（#/devices）
 // ---------------------------------------------------------------------------
-function csvField(value) {
+function adminCsvField(value) {
   const text = value === null || value === undefined ? '' : String(value);
   return '"' + text.replace(/"/g, '""') + '"';
 }
 
-/** 导出当前筛选页为 CSV（管理端本地导出，带 BOM 兼容 Excel）。 */
-export function downloadCsvFile(filename, rows) {
-  if (!rows || rows.length < 2) {
-    toast('当前没有可导出的数据', { type: 'info' });
-    return;
-  }
-  const csv = '\ufeff' + rows.map((row) => row.map(csvField).join(',')).join('\r\n');
+function exportDevicesCsv(items) {
+  if (!items || items.length === 0) { toast('当前没有可导出的数据', { type: 'info' }); return; }
+  const header = ['device_id', 'display_name', 'model', 'fw_version', 'status', 'online', 'owner_user', 'last_seen_at'];
+  const rows = items.map((row) => [
+    row.device_id, row.display_name, row.model, row.fw_version, row.status,
+    row.online === true ? 'online' : row.online === false ? 'offline' : '',
+    row.owner_user, row.last_seen_at,
+  ]);
+  const csv = '\ufeff' + [header, ...rows].map((row) => row.map(adminCsvField).join(',')).join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = filename;
-  a.rel = 'noopener';
+  a.download = 'devices-' + new Date().toISOString().slice(0, 10) + '.csv';
   document.body.appendChild(a);
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1500);
-}
-
-function exportDevicesCsv(items) {
-  const header = ['device_id', 'display_name', 'model', 'fw_version', 'status', 'online', 'owner_user', 'family_id', 'last_seen_at'];
-  const rows = items.map((row) => [
-    row.device_id, row.display_name, row.model, row.fw_version, row.status,
-    row.online === true ? 'online' : row.online === false ? 'offline' : '',
-    row.owner_user, row.family_id, row.last_seen_at,
-  ]);
-  downloadCsvFile('devices-' + new Date().toISOString().slice(0, 10) + '.csv', [header, ...rows]);
 }
 
 export async function renderDevices(app) {
@@ -2968,6 +3294,7 @@ export async function renderOperators(app) {
         },
         { label: '角色', render: (row) => roleBadge(row.role) },
         { label: '状态', render: (row) => (row.status === 'active' ? badge('正常', 'success') : badge('已停用', 'muted')) },
+        { label: '2FA', render: (row) => (row.totp_enabled ? badge('已启用', 'success') : badge('未启用', 'muted')) },
         { label: '最后登录', render: (row) => fmtDateTime(row.last_login_at) },
         { label: '创建时间', render: (row) => fmtDateTime(row.created_at) },
         {
@@ -2975,7 +3302,9 @@ export async function renderOperators(app) {
           class: 'actions',
           render: (row) => {
             const isSelf = row.username === app.profile.username;
+            const canReset2fa = row.totp_enabled && app.profile && app.profile.role === 'superadmin';
             return `<button class="btn btn-ghost btn-sm" type="button" data-act="edit" data-id="${esc(row.id)}">编辑</button>
+              ${canReset2fa ? `<button class="btn btn-soft btn-sm" type="button" data-act="reset-2fa" data-id="${esc(row.id)}">重置 2FA</button>` : ''}
               <button class="btn ${row.status === 'active' ? 'btn-danger' : 'btn-soft'} btn-sm" type="button" data-act="toggle" data-id="${esc(row.id)}" ${isSelf ? 'disabled title="不能停用当前登录账号"' : ''}>
                 ${row.status === 'active' ? '停用' : '启用'}
               </button>`;
@@ -3010,6 +3339,24 @@ export async function renderOperators(app) {
           await load();
         } catch (error) {
           toastApiError(error, '操作失败');
+        }
+      },
+      'reset-2fa': async (el) => {
+        const operator = state.items.find((item) => String(item.id) === String(el.dataset.id));
+        if (!operator) return;
+        const confirmed = await confirmModal({
+          title: '重置操作员两步验证',
+          message: `确认重置操作员 ${operator.username} 的 2FA？\n重置后该账号登录不再需要动态码，需重新绑定；其当前会话将立即失效。`,
+          confirmText: '确认重置',
+          danger: true,
+        });
+        if (!confirmed) return;
+        try {
+          await app.api.resetOperator2fa(operator.id);
+          toast('已重置该操作员的 2FA');
+          await load();
+        } catch (error) {
+          toastApiError(error, '重置失败');
         }
       },
     });
@@ -3132,7 +3479,7 @@ export function renderNotFound(app) {
 /** 路由名 → 页面渲染函数（由 app.js 的路由表调用）。 */
 export const PAGES = Object.freeze({
   login: renderLogin,
-  dashboard: renderDashboard,
+  dashboard: renderDashboardV2,
   devices: renderDevices,
   device: renderDeviceDetail,
   families: renderFamilies,
@@ -4563,6 +4910,11 @@ export function openSecurityDrawer(app) {
           <div class="form-grid">
             ${formField({ label: '6 位动态验证码', name: 'totp_code', required: true, placeholder: '000000', hint: 'TOTP：SHA1 / 6 位 / 30 秒' })}
           </div>
+          <div class="banner warn mt-14">${icon('alertTriangle', 16)}<div><b>开启前请务必完成导入</b>：请先在验证器 App 中扫描/录入上面的 secret，并确认能生成 6 位动态码。开启后每次登录都必须输入动态码；<b>如果验证器丢失，将无法登录</b>，普通操作员需超级管理员在「操作员管理」重置 2FA（超管自己丢失需服务器管理员重置）。</div></div>
+          <label class="row mt-14 small" style="gap:8px;align-items:flex-start">
+            <input type="checkbox" data-2fa-ack style="margin-top:3px" />
+            <span>我已将密钥导入验证器，并确认能生成 6 位动态码（未导入就启用会导致账号无法登录）</span>
+          </label>
           <div class="row mt-14">
             <button class="btn btn-ghost btn-sm" type="button" data-act="cancel-setup">取消</button>
             <button class="btn btn-primary btn-sm" type="button" data-act="enable-2fa">${icon('check', 14)}启用两步验证</button>
@@ -4654,6 +5006,19 @@ export function openSecurityDrawer(app) {
           if (input) input.focus();
           return;
         }
+        const ack = body.querySelector('[data-2fa-ack]');
+        if (!ack || !ack.checked) {
+          toast('请先勾选确认：已将密钥导入验证器', { type: 'error', code: 'need_ack' });
+          return;
+        }
+        const confirmed = await confirmModal({
+          title: '二次确认：开启两步验证',
+          message:
+            '开启后每次登录都必须输入验证器动态码。\n如果你丢失验证器，将无法登录：普通操作员需超级管理员在「操作员管理」重置 2FA；超级管理员自己丢失需服务器管理员重置。\n\n请确认验证器里已经能看到本账号的动态码，确定开启？',
+          confirmText: '我已确认，开启',
+          danger: true,
+        });
+        if (!confirmed) return;
         busy = true;
         try {
           await app.api.enable2fa({ code });
