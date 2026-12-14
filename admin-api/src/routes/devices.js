@@ -45,7 +45,7 @@ const DEVICE_SELECT = `
            d.owner_user
          ) AS parent_nick,
          d.status, d.bound_at,
-         COALESCE(m.online, false) AS online,
+         (COALESCE(m.online, false) AND m.last_seen_at >= now() - interval '5 minutes') AS online,
          m.last_seen_at,
          fs.service_expires_at
     FROM devices d
@@ -80,7 +80,7 @@ export function registerDeviceRoutes(app, deps) {
       }
     }
     if (query.online) {
-      where.push(`COALESCE(m.online, false) = $${values.length + 1}`);
+      where.push(`(COALESCE(m.online, false) AND m.last_seen_at >= now() - interval '5 minutes') = $${values.length + 1}`);
       values.push(query.online === 'true');
     }
     const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
@@ -135,11 +135,14 @@ export function registerDeviceRoutes(app, deps) {
       (entry) => entry.action.startsWith('device.') || entry.action === 'device.action',
     );
 
+    const meta = metaResult.rows[0] ?? null;
+    // 原始 meta.online 可能因没有收到 offline/LWT 而永久为 true；详情统一按 5 分钟 TTL 展示。
+    if (meta) meta.online = device.online === true;
     return reply.send({
       ok: true,
       device,
       family: familyResult.rows[0] ?? null,
-      meta: metaResult.rows[0] ?? null,
+      meta,
       recent_audit: recentAudit.rows,
       recent_actions: recentActions,
     });

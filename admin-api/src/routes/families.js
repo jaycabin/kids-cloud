@@ -86,7 +86,7 @@ export function registerFamilyRoutes(app, deps) {
     const [devices, orders, renewals] = await Promise.all([
       db.query(
         `SELECT d.device_id, d.model, d.fw_version, d.display_name, d.status, d.bound_at,
-                COALESCE(m.online, false) AS online, m.last_seen_at
+                (COALESCE(m.online, false) AND m.last_seen_at >= now() - interval '5 minutes') AS online, m.last_seen_at
            FROM devices d LEFT JOIN devices_admin_meta m ON m.device_id = d.device_id
           WHERE d.owner_user = $1 ORDER BY d.device_id ASC`,
         [userId],

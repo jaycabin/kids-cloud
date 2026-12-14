@@ -1633,3 +1633,53 @@ body { background: linear-gradient(180deg, #F7F9FC 0%, #F2F5F9 100%); }
   .donut-legend { width: 100%; max-width: none; gap: 8px; }
   .donut-legend li { padding: 7px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
 }
+
+/* ==========================================================================
+   商家后台可用性优化 V2.5
+   - 手机端 KPI 两列紧凑，减少一屏只看到一个大卡的浪费
+   - 顶部栏吸顶，滚动时菜单/退出始终可达
+   - 卡片、快捷操作、设备动作的触控尺寸收紧
+   ========================================================================== */
+@media (max-width: 1024px) {
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 45;
+    background: rgba(255, 255, 255, 0.94);
+    backdrop-filter: saturate(180%) blur(12px);
+    border-bottom: 1px solid var(--border);
+  }
+}
+@media (max-width: 760px) {
+  .content { padding: 14px 12px calc(36px + env(safe-area-inset-bottom)); }
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .kpi { min-height: 0; padding: 12px; border-radius: 14px; }
+  .kpi-icon { width: 32px; height: 32px; border-radius: 10px; }
+  .kpi-label { font-size: 11.5px; }
+  .kpi-value { font-size: 24px; line-height: 1.15; margin-top: 2px; }
+  .kpi-sub { font-size: 11px; margin-top: 2px; }
+  .quick-bar { padding: 10px; gap: 8px; }
+  .quick-title { width: 100%; margin-bottom: 2px; }
+  .quick-bar .btn { flex: 1 1 calc(50% - 8px); justify-content: center; }
+  .card { border-radius: 14px; }
+  .card-hd { padding: 13px 14px; }
+  .card-bd { padding: 14px; }
+  .donut-bd { padding: 14px; }
+  .page-head { gap: 8px; margin-bottom: 12px; }
+  .page-head h1 { font-size: 19px; }
+  .action-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .action-btn { padding: 10px; min-height: 68px; }
+  .topbar-title { font-weight: 700; }
+}
+@media (max-width: 420px) {
+  .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .kpi-value { font-size: 21px; }
+  .action-grid { grid-template-columns: 1fr; }
+}
+
+/* 单个/少量页面动作按钮不再撑满整行；只保留可读触控尺寸 */
+@media (max-width: 760px) {
+  .page-head-actions { margin-left: auto; width: auto; }
+  .page-head-actions .btn { flex: 0 0 auto; min-height: 38px; }
+  .page-head-actions .btn-sm { padding-left: 14px; padding-right: 14px; }
+}

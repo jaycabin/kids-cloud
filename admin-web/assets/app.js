@@ -10,7 +10,7 @@
  *       不在此文件硬编码任何账号、密码或密钥。
  */
 
-import { api, clearCsrf, hasCsrf, onCsrfMissing, onUnauthorized, setCsrf } from './api.js?v=2.4.1';
+import { api, clearCsrf, hasCsrf, onCsrfMissing, onUnauthorized, setCsrf } from './api.js?v=2.5.1';
 import {
   PAGES,
   ROLE_LABELS,
@@ -23,7 +23,7 @@ import {
   roleBadge,
   toast,
   toastApiError,
-} from './pages.js?v=2.4.1';
+} from './pages.js?v=2.5.1';
 
 // ---------------------------------------------------------------------------
 // 路由表（契约 §6；静态检查依赖这些字面量）
@@ -617,6 +617,9 @@ async function boot() {
   // 点击侧栏遮罩区域（body::after）时关闭移动端侧栏
   document.addEventListener('click', (event) => {
     if (!document.body.classList.contains('sidebar-open')) return;
+    // 关键：汉堡按钮自己负责 toggle；如果这里再按“点在侧栏外”关闭，
+    // 同一次 click 会先开再关，表现为按钮点击完全无效。
+    if (event.target.closest && event.target.closest('[data-act="toggle-sidebar"]')) return;
     const sidebar = document.getElementById('sidebar');
     if (sidebar && !sidebar.contains(event.target)) setBodySidebar(false);
   });
