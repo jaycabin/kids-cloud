@@ -313,3 +313,15 @@ node scripts/ota-batch2-readiness.mjs --device-id KIDS-CLOUD01 \
 - 最终产物：`2,887,160e9b9c3dd89bee7cf79c5f78f1460137fd2a5f40e23abfc59f4892eb2c`（sha256），size **15,619,702**；`deliverables/firmware-ota-final/` 与线上 `firmware.id=1` 已同步。
 - QEMU（192MB，无 KVM）最终镜像实测：1.3.2 启动 → 配网/路由 → 设置 `device_id=KIDS-CLOUD01`、真实 secret、`clientid/username=dev:KIDS-CLOUD01`（工厂脚本会同时写入；只改 device_id 会沿用首次启动的 `ow-*` username 导致 MQTT auth `unknown_principal`）→ MQTT 连接成功 → `published retained status online=true` → `devices_admin_meta.online=true`，商家侧可见在线。
 - 注意：F02 慢设备兜底仍会在 SUBACK 未观测时继续（QEMU TCG 约 10s）；`mosquitto_sub -d` 的调试行进入 stdout FIFO 会产生 `unexpected topic ignored: Client` 警告，不影响在线/命令/OTA；可在后续版本移除 `-d` 并更新对应测试消除日志噪音。
+
+## 17. OTA 任务台全自动路径闭环（2026-12-15 05:40–05:55）
+
+- 修复任务台真缺口：`POST /api/admin/ota-jobs` 原先只建 `ota_jobs`（`dispatch: stub`），不生成 `/command_jobs`/`ota_devices`，永远到不了设备。现在：解析目标设备（all/model 仅 active；devices 校验存在）→ 事务写 `ota_jobs(running/running)` + 每台 `ota_devices(pending)` + 每台 `command_jobs(action=ota.update, params={manifest_id,version}, expires=+30m)`；响应 `dispatched` 台数；审计 `dispatch=command_jobs`。
+- 修复回执时序：升级重启后 QoS1 重投的 `ota.update` 会在新版本上再次执行并回 1005；ingest 记录回执时若 `devices.fw_version == 目标版本` 则按成功；并新增 `reconcileOtaJobs()` 每 5s 扫 `ota_devices`（非 installed 且 `fw_version == firmware.version` → installed/100、命令 done、重算 stats/job）；不依赖回执到达顺序。
+- 实测（QEMU 1.3.1 基线，真实 job）：
+  - job 2：设备收到并回 1003（窗口外）→ 失败（链路通，业务按窗口拒绝）；
+  - job 3：升级到 1.3.2，但重启后重投回执 1005 → 曾误判 failed（暴露时序 bug）；
+  - job 4：窗口外再次 1003 → 失败；
+  - job 5：设窗口=00:00–23:59 → 设备收到 → 真实 sysupgrade → 重启 1.3.2 → 对账后：`ota_devices.status=installed, progress=100`、`ota_jobs.status=done, executor_state=done, stats={installed:1,failed:0}`、`command_jobs.status=done, msg=installed_after_reboot`、`devices.fw_version=1.3.2`。
+- 测试：admin `v15-firmware-ota.test.js` 10/10；ingest `worker.test.js` 全绿（新增对账逻辑无回归）。
+- 清理：删除旧测试 job 1–4 及对应命令，保留 job 5 作为成功证据；QEMU 已停，`testadmin` 已禁用；磁盘 3.9GB（90%）。

@@ -158,7 +158,7 @@ describe('OTA 任务', () => {
     firmwareId = created.json().firmware.id;
   });
 
-  test('创建 OTA（target=all，默认 rollout 100、status=queued + 审计 stub）', async () => {
+  test('创建 OTA（target=all，默认 rollout 100、status=running + 下发 command_jobs）', async () => {
     const response = await api(h.app, 'POST', '/api/admin/ota-jobs', {
       cookie: operatorSession.cookie,
       csrf: operatorSession.csrf,
@@ -166,14 +166,15 @@ describe('OTA 任务', () => {
     });
     assert.equal(response.statusCode, 201);
     const job = response.json().job;
-    assert.equal(job.status, 'queued');
+    assert.equal(job.status, 'running');
     assert.equal(job.rollout_percent, 100);
     assert.deepEqual(job.target, { type: 'all' });
     assert.equal(job.firmware_version, '9.9.9');
     assert.ok(response.json().audit_id);
     const audit = await lastAudit(h.db, 'ota.create');
     assert.equal(audit.target_type, 'ota_job');
-    assert.equal(audit.detail.dispatch, 'stub');
+    assert.equal(audit.detail.dispatch, 'command_jobs');
+    assert.ok(response.json().dispatched >= 1);
   });
 
   test('OTAx 目标校验：model 缺 model 400；devices 设备不存在 400；合法 devices 去重', async () => {
@@ -227,10 +228,10 @@ describe('OTA 任务', () => {
   });
 
   test('列表/详情：状态筛选、firmware 版本机型、未知 404、固件 ota_jobs_count', async () => {
-    const list = await api(h.app, 'GET', '/api/admin/ota-jobs?status=queued', { cookie: rootSession.cookie });
+    const list = await api(h.app, 'GET', '/api/admin/ota-jobs?status=running', { cookie: rootSession.cookie });
     assert.equal(list.statusCode, 200);
     assert.ok(list.json().total >= 3);
-    assert.ok(list.json().items.every((item) => item.status === 'queued' && item.firmware_version === '9.9.9'));
+    assert.ok(list.json().items.every((item) => item.status === 'running' && item.firmware_version === '9.9.9'));
 
     const firmware = await api(h.app, 'GET', '/api/admin/firmware?status=published', { cookie: rootSession.cookie });
     const target = firmware.json().items.find((item) => item.id === firmwareId);

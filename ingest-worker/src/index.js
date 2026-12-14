@@ -20,7 +20,11 @@ export async function start(env = process.env) {
     clientId: config.mqttClientId, logger,
     onMessage: (topic, payload) => worker.processMessage(topic, payload),
   });
-  const pump = setInterval(() => { void worker.pumpCommands().catch((error) => logger.error({ event: 'pump_failed', err: error && error.message }, 'pump failed')); }, config.pumpIntervalMs);
+  const pump = setInterval(() => {
+    void worker.pumpCommands()
+      .then(() => worker.reconcileOtaJobs())
+      .catch((error) => logger.error({ event: 'pump_failed', err: error && error.message }, 'pump failed'));
+  }, config.pumpIntervalMs);
   pump.unref();
   const health = createServer((request, response) => {
     if (request.url !== '/healthz') { response.writeHead(404).end('not found'); return; }

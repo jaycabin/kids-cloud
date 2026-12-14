@@ -5,6 +5,8 @@
  * cancel 仅 queued/running，否则 409。
  */
 
+import { randomBytes } from 'node:crypto';
+
 import { z } from 'zod';
 
 import { AppError } from '../errors.js';
@@ -108,36 +110,72 @@ export function registerOtaJobRoutes(app, deps) {
       target = { type: 'all' };
     }
 
+    // 解析实际目标设备（全量/按型号时排除 disabled；devices 已校验存在）
+    let deviceRows;
+    if (target.type === 'devices') {
+      deviceRows = target.device_ids.map((deviceId) => ({ device_id: deviceId }));
+    } else if (target.type === 'model') {
+      ({ rows: deviceRows } = await db.query("SELECT device_id FROM devices WHERE model = $1 AND status = 'active' ORDER BY device_id", [target.model]));
+    } else {
+      ({ rows: deviceRows } = await db.query("SELECT device_id FROM devices WHERE status = 'active' ORDER BY device_id"));
+    }
+    if (deviceRows.length === 0) throw new AppError(400, 'no_target_devices', { message: 'no_active_devices_match_target' });
+
     const result = await db.withTransaction(async (tx) => {
       const { rows } = await tx.query(
-        `INSERT INTO ota_jobs (firmware_id, target_json, rollout_percent, status, created_by)
-         VALUES ($1, $2::jsonb, $3, 'queued', $4)
+        `INSERT INTO ota_jobs (firmware_id, target_json, rollout_percent, status, executor_state, started_at, created_by)
+         VALUES ($1, $2::jsonb, $3, 'running', 'running', now(), $4)
          RETURNING *`,
         [body.firmware_id, JSON.stringify(target), body.rollout_percent, request.admin.id],
       );
+      const jobId = rows[0].id;
+      const commandIds = [];
+      // 任务台真正下发：为每台目标设备生成 ota.update command_job（ingest 泵送、离线重试）与 ota_devices 进度行。
+      for (const device of deviceRows) {
+        const commandId = randomBytes(8).toString('hex');
+        commandIds.push(commandId);
+        await tx.query(
+          `INSERT INTO ota_devices (job_id, device_id, status, progress, updated_at)
+           VALUES ($1, $2, 'pending', 0, now())
+           ON CONFLICT (job_id, device_id) DO NOTHING`,
+          [jobId, device.device_id],
+        );
+        await tx.query(
+          `INSERT INTO command_jobs (id, caller_type, caller_id, device_id, action, params, status, expires_at)
+           VALUES ($1, 'admin', $2, $3, 'ota.update', $4::jsonb, 'pending', now() + interval '30 minutes')`,
+          [commandId, String(request.admin.id), device.device_id, JSON.stringify({ manifest_id: String(body.firmware_id), version: firmwareResult.rows[0].version })],
+        );
+      }
       const auditId = await audit.write(
         {
           ...actor(request),
           action: 'ota.create',
           targetType: 'ota_job',
-          targetId: String(rows[0].id),
+          targetId: String(jobId),
           detail: {
             firmware_id: body.firmware_id,
             firmware_version: firmwareResult.rows[0].version,
             target,
             rollout_percent: body.rollout_percent,
-            dispatch: 'stub', // 真实 OTA 下发未实现（路由器 OTA P1）
+            dispatch: 'command_jobs',
+            devices: deviceRows.length,
+            command_ids: commandIds,
           },
         },
         tx,
       );
-      return { job: rows[0], auditId };
+      return { job: rows[0], auditId, deviceCount: deviceRows.length };
     });
     logger.info(
-      { event: 'ota.create', id: Number(result.job.id), firmware_id: body.firmware_id, target_type: target.type, dispatch: 'stub' },
-      'OTA job created (queued, stub dispatch)',
+      { event: 'ota.create', id: Number(result.job.id), firmware_id: body.firmware_id, target_type: target.type, dispatch: 'command_jobs', devices: result.deviceCount },
+      'OTA job created and dispatched to command_jobs',
     );
-    return reply.code(201).send({ ok: true, job: jobView({ ...result.job, firmware_version: firmwareResult.rows[0].version, firmware_model: firmwareResult.rows[0].model }), audit_id: result.auditId });
+    return reply.code(201).send({
+      ok: true,
+      job: jobView({ ...result.job, firmware_version: firmwareResult.rows[0].version, firmware_model: firmwareResult.rows[0].model }),
+      audit_id: result.auditId,
+      dispatched: result.deviceCount,
+    });
   });
 
   app.get('/api/admin/ota-jobs/:id', { preHandler: [requireAdmin] }, async (request, reply) => {

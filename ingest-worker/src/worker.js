@@ -195,21 +195,37 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
     const parsed = resultSchema.safeParse(frame);
     if (!parsed.success) return { status: 'invalid', error: parsed.error.issues[0]?.message ?? 'invalid_result' };
     const data = parsed.data;
-    const status = data.code === 0 ? 'done' : 'failed';
+    let status = data.code === 0 ? 'done' : 'failed';
     const updated = await db.query(
       `UPDATE command_jobs
           SET status = $2, result = $3::jsonb, result_at = now(), updated_at = now()
         WHERE id = $1 AND status IN ('pending','sent','offline')
-        RETURNING id, action, device_id`,
+        RETURNING id, action, device_id, params`,
       [data.id, status, JSON.stringify(data)],
     );
     if (updated.rows.length === 0) return { status: 'ignored', id: data.id };
 
     const job = updated.rows[0];
     let otaProgress = null;
-    if (job.action === 'ota.update' && data.data) {
-      const progress = Number(data.data.progress ?? 0);
-      const otaStatus = String(data.data.status ?? (data.code === 0 ? 'installed' : 'failed'));
+    // OTA 升级成功后设备会重启；QoS1 重投的同一 ota.update 在 1.3.2 上再次执行会被防降级/校验拒绝（1005），
+    // 从而把已成功的升级误报 failed。以设备当前版本 == 目标版本为准，回写 installed/100 并把命令改 done。
+    if (job.action === 'ota.update' && data.code !== 0) {
+      const targetVersion = job.params && job.params.version ? String(job.params.version) : '';
+      const { rows: deviceRows } = await db.query('SELECT fw_version FROM devices WHERE device_id = $1', [deviceId]);
+      const runningVersion = deviceRows[0] ? String(deviceRows[0].fw_version ?? '') : '';
+      if (targetVersion && runningVersion === targetVersion) {
+        status = 'done';
+        data.code = 0;
+        data.msg = 'installed_after_reboot';
+        await db.query(
+          "UPDATE command_jobs SET status = 'done', result = $2::jsonb, updated_at = now() WHERE id = $1",
+          [data.id, JSON.stringify(data)],
+        );
+      }
+    }
+    if (job.action === 'ota.update') {
+      const progress = data.code === 0 && data.msg === 'installed_after_reboot' ? 100 : Number(data.data?.progress ?? 0);
+      const otaStatus = String(data.data?.status ?? (data.code === 0 ? 'installed' : 'failed'));
       const { rows: otaJob } = await db.query(
         `SELECT d.job_id, j.firmware_id FROM ota_devices d JOIN ota_jobs j ON j.id = d.job_id WHERE d.device_id = $1 ORDER BY d.updated_at DESC LIMIT 1`,
         [deviceId],
@@ -230,7 +246,9 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
         const s = stats.rows[0];
         const done = s.installed + s.failed >= s.total && s.total > 0;
         await db.query(
-          `UPDATE ota_jobs SET stats_json = $2::jsonb, executor_state = $3, updated_at = now(), finished_at = CASE WHEN $3 = 'done' THEN now() ELSE finished_at END
+          `UPDATE ota_jobs SET stats_json = $2::jsonb, executor_state = $3,
+                  status = CASE WHEN $3 = 'done' THEN 'done' ELSE status END,
+                  updated_at = now(), finished_at = CASE WHEN $3 = 'done' THEN now() ELSE finished_at END
             WHERE id = $1`,
           [targetJob.job_id, JSON.stringify({ total: s.total, installed: s.installed, failed: s.failed, updated_at: new Date().toISOString() }), done ? 'done' : 'running'],
         );
@@ -315,5 +333,57 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
     }
   }
 
-  return { processMessage, insertTelemetry, insertEvent, recordCommandResult, markDeviceOnline, pumpCommands };
+
+  /**
+   * OTA 对账（不依赖回执到达顺序）：设备重启后 fw_version 已等于任务固件版本，
+   * 即使 QoS1 重投的 ota.update 回执为 1005/失败，也把 ota_devices 置 installed、任务收口。
+   */
+  async function reconcileOtaJobs() {
+    const { rows } = await db.query(
+      `SELECT d.job_id, d.device_id, f.version
+         FROM ota_devices d
+         JOIN ota_jobs j ON j.id = d.job_id
+         JOIN firmware f ON f.id = j.firmware_id
+         JOIN devices dev ON dev.device_id = d.device_id
+        WHERE d.status <> 'installed' AND dev.fw_version = f.version`,
+    );
+    const touched = new Set();
+    for (const row of rows) {
+      await db.query(
+        "UPDATE ota_devices SET status = 'installed', progress = 100, error = NULL, updated_at = now() WHERE job_id = $1 AND device_id = $2",
+        [row.job_id, row.device_id],
+      );
+      await db.query(
+        `UPDATE command_jobs
+            SET status = 'done',
+                result = COALESCE(result, '{}'::jsonb) || '{"code":0,"msg":"installed_after_reboot"}'::jsonb,
+                updated_at = now()
+          WHERE device_id = $1 AND action = 'ota.update' AND params->>'version' = $2
+            AND status IN ('pending','sent','offline','failed')`,
+        [row.device_id, row.version],
+      );
+      touched.add(String(row.job_id));
+    }
+    for (const jobId of touched) {
+      const stats = await db.query(
+        `SELECT count(*)::int AS total,
+                count(*) FILTER (WHERE status = 'installed')::int AS installed,
+                count(*) FILTER (WHERE status IN ('failed','rollback'))::int AS failed
+           FROM ota_devices WHERE job_id = $1`,
+        [jobId],
+      );
+      const s2 = stats.rows[0];
+      const allDone = s2.installed + s2.failed >= s2.total && s2.total > 0;
+      await db.query(
+        `UPDATE ota_jobs SET stats_json = $2::jsonb, executor_state = $3,
+                status = CASE WHEN $3 = 'done' THEN 'done' ELSE status END,
+                updated_at = now(), finished_at = CASE WHEN $3 = 'done' THEN now() ELSE finished_at END
+          WHERE id = $1`,
+        [jobId, JSON.stringify({ total: s2.total, installed: s2.installed, failed: s2.failed, updated_at: new Date().toISOString() }), allDone ? 'done' : 'running'],
+      );
+    }
+    return touched.size;
+  }
+
+  return { processMessage, insertTelemetry, insertEvent, recordCommandResult, markDeviceOnline, pumpCommands, reconcileOtaJobs };
 }
