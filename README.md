@@ -97,7 +97,7 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 | Android 单测 | `npm run verify:android-jvm` | 便携 JDK17+Kotlin 编译运行纯逻辑单测（**97** 个 @Test） |
 | Android APK | `npm run verify:android-apk` | 便携 SDK 真实构建 debug APK + aapt2 badging 校验（1.1.0 / 7.89MiB；release 2.28MiB，`verify:android-apk-staging` 为 R8 构建） |
 | 本地 MQTT E2E | `npm run verify:e2e` | aedes + 真 mqtt 客户端 + PGlite：A1–A14、retained、fail-closed（16 用例）+ TLS/证书 7 用例（近似 A15/A4） |
-| 商家后台 | `npm run verify:admin` | admin-api **114** + exam-api **21** + ingest-worker **10** 测试 + admin-web **344** 项静态契约（含考试/云运营页面） |
+| 商家后台 | `npm run verify:admin` | admin-api **115** + exam-api **21** + ingest-worker **10** 测试 + admin-web **344** 项静态契约（含考试/云运营页面） |
 | 全量 | `npm run verify` | 8 套件（static/backend/router/router-e2e/router-pack/android/android-jvm/e2e）；`npm run verify:full` 追加云侧（admin/exam/ingest）生命周期/并发/staging-mock/APK |
 
 首次运行需分别安装依赖：`cd bind-api && npm ci`、`cd tests/static && npm i`、`cd tests/router-e2e && npm i`、`cd tests/local-e2e && npm i`；Android JVM 单测首次会下载便携 JDK/Kotlin 到仓库外缓存（约 680MB，可 `KIDS_JVM_CACHE` 覆盖）；Android APK 构建需再缓存 SDK/Gradle（约 1.8G，可 `KIDS_APK_CACHE` 覆盖）。
@@ -168,7 +168,7 @@ npm run admin:dev      # 根目录执行：PGlite 内存库 + 自动建表 + see
   然后 `scripts/admin-migrate.sh`（幂等建表）→ `scripts/admin-init.sh`（只建超管）→ `docker compose up -d --build`；
   迁移/回滚/备份/改密/上线清单见 [docs/09 §3.5](docs/09-上线检查单.md) 与 [docs/03 §7.1](docs/03-编排与配置.md)。
 - **staging 演示数据**：`ADMIN_SEED=true + ADMIN_SEED_PASSWORD` 可写 demo 家庭/设备（仅 staging；seed 后必须改回 false 并删密码）。
-- 测试：`npm run verify:admin`（admin 114 + exam 21 + ingest 10 + 344 项静态契约）。
+- 测试：`npm run verify:admin`（admin 115 + exam 21 + ingest 10 + 344 项静态契约）。
 
 ## 文档索引
 

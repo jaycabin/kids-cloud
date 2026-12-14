@@ -12,7 +12,7 @@
  * 不使用内联事件处理器（CSP 友好）；会话不写入 localStorage/sessionStorage。
  */
 
-import { ApiError, api } from './api.js?v=2.1.0';
+import { ApiError, api } from './api.js?v=2.2.0';
 
 export { ApiError, api };
 
@@ -3379,9 +3379,9 @@ function openCreateOperatorModal(app, onDone) {
     title: '新建操作员',
     subtitle: '遵循最小权限：客服 support / 技术 tech / 只读 viewer',
     bodyHtml: `<div class="form-grid">
-      ${formField({ label: '用户名', name: 'username', required: true, placeholder: '3-32 位字母/数字/_/./-' })}
+      ${formField({ label: '登录用户名（唯一）', name: 'username', required: true, placeholder: '3-32 位字母/数字/_/./-', hint: '登录时输入这个，不是显示名称；创建后可在编辑中修改' })}
       ${formField({ label: '初始密码', name: 'password', type: 'password', required: true, placeholder: '至少 8 位' })}
-      ${formField({ label: '显示名称', name: 'display_name', placeholder: '如 客服小林' })}
+      ${formField({ label: '显示名称', name: 'display_name', placeholder: '如 客服小林', hint: '仅用于列表/右上角展示，不用于登录' })}
       ${formField({ label: '角色', name: 'role', type: 'select', value: 'operator', options: OPERATOR_ROLE_OPTIONS })}
     </div>`,
     submitText: '创建操作员',
@@ -3416,6 +3416,7 @@ function openEditOperatorModal(app, operator, onDone) {
     title: '编辑操作员',
     subtitle: `${operator.username}${isSelf ? ' · 当前登录账号' : ''}`,
     bodyHtml: `<div class="form-grid">
+      ${formField({ label: '登录用户名', name: 'username', value: operator.username, required: true, hint: '修改后旧会话立即失效，需用新用户名重新登录' })}
       ${formField({ label: '角色', name: 'role', type: 'select', value: operator.role, options: OPERATOR_ROLE_OPTIONS })}
       ${formField({ label: '状态', name: 'status', type: 'select', value: operator.status, options: [{ value: 'active', label: '正常' }, { value: 'disabled', label: '停用' }] })}
       ${formField({ label: '显示名称', name: 'display_name', value: operator.display_name || '', placeholder: '留空表示不修改' })}
@@ -3424,6 +3425,8 @@ function openEditOperatorModal(app, operator, onDone) {
     submitText: '保存修改',
     validate: (values) => {
       const errors = {};
+      const username = String(values.username || '').trim();
+      if (!/^[A-Za-z0-9_.-]{3,32}$/.test(username)) errors.username = '登录用户名需为 3-32 位字母/数字/_/./-';
       const password = String(values.password || '');
       if (password && password.length < 8) errors.password = '密码至少 8 位';
       if (isSelf && values.status === 'disabled') errors.status = '不能停用当前登录账号';
@@ -3431,6 +3434,8 @@ function openEditOperatorModal(app, operator, onDone) {
     },
     onSubmit: async (values) => {
       const payload = {};
+      const username = String(values.username || '').trim();
+      if (username && username !== operator.username) payload.username = username;
       if (values.role !== operator.role) payload.role = values.role;
       if (values.status !== operator.status) payload.status = values.status;
       const displayName = String(values.display_name ?? '').trim();
@@ -3442,7 +3447,7 @@ function openEditOperatorModal(app, operator, onDone) {
         return false;
       }
       const result = await app.api.patchOperator(operator.id, payload);
-      toast('操作员已更新');
+      toast(payload.username ? `登录用户名已改为 ${payload.username}，请重新登录` : '操作员已更新');
       if (onDone) await onDone();
       return result;
     },

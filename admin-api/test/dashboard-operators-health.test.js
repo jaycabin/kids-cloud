@@ -185,6 +185,44 @@ describe('操作员管理', () => {
     assert.equal((await api(h.app, 'GET', '/api/admin/auth/me', { cookie: targetSession.cookie })).statusCode, 401);
   });
 
+  test('改登录用户名：唯一冲突 409、成功 200、旧会话 401、新用户名可登录', async () => {
+    const created = await api(h.app, 'POST', '/api/admin/operators', {
+      cookie: adminSession.cookie,
+      csrf: adminSession.csrf,
+      body: { username: 'rename1', password: 'RenamePass123', role: 'operator' },
+    });
+    assert.equal(created.statusCode, 201);
+    const targetId = created.json().operator.id;
+    const oldSession = await loginAs(h.app, 'rename1', 'RenamePass123');
+    assert.equal((await api(h.app, 'GET', '/api/admin/auth/me', { cookie: oldSession.cookie })).statusCode, 200);
+
+    const conflict = await api(h.app, 'POST', '/api/admin/operators', {
+      cookie: adminSession.cookie,
+      csrf: adminSession.csrf,
+      body: { username: 'rename2', password: 'RenamePass123', role: 'operator' },
+    });
+    assert.equal(conflict.statusCode, 201);
+    const dup = await api(h.app, 'PATCH', `/api/admin/operators/${targetId}`, {
+      cookie: adminSession.cookie,
+      csrf: adminSession.csrf,
+      body: { username: 'rename2' },
+    });
+    assert.equal(dup.statusCode, 409);
+    assert.equal(dup.json().error.code, 'conflict');
+
+    const renamed = await api(h.app, 'PATCH', `/api/admin/operators/${targetId}`, {
+      cookie: adminSession.cookie,
+      csrf: adminSession.csrf,
+      body: { username: 'Docker' },
+    });
+    assert.equal(renamed.statusCode, 200);
+    assert.equal(renamed.json().operator.username, 'Docker');
+    assert.equal(renamed.json().operator.token_version, 1);
+    assert.equal((await api(h.app, 'GET', '/api/admin/auth/me', { cookie: oldSession.cookie })).statusCode, 401);
+    const newSession = await loginAs(h.app, 'Docker', 'RenamePass123');
+    assert.equal((await api(h.app, 'GET', '/api/admin/auth/me', { cookie: newSession.cookie })).statusCode, 200);
+  });
+
   test('改密/停用：新密码可登录、旧密码 401；停用后登录 401', async () => {
     const created = await api(h.app, 'POST', '/api/admin/operators', {
       cookie: adminSession.cookie,

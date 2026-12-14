@@ -31,6 +31,7 @@ const createSchema = z.object({
 
 const patchSchema = z
   .object({
+    username: usernameSchema.optional(),
     status: z.enum(['active', 'disabled']).optional(),
     role: z.enum(OPERATOR_ROLES).optional(),
     password: z.string().min(8).max(128).optional(),
@@ -128,6 +129,12 @@ export function registerOperatorRoutes(app, deps) {
 
       const sets = [];
       const values = [];
+      if (body.username !== undefined && body.username !== target.username) {
+        const exists = await tx.query('SELECT 1 FROM admins WHERE username = $1 AND id <> $2', [body.username, operatorId]);
+        if (exists.rows[0]) throw new AppError(409, 'conflict', { message: 'username_exists' });
+        values.push(body.username);
+        sets.push(`username = $${values.length}`);
+      }
       if (body.display_name !== undefined) {
         values.push(body.display_name);
         sets.push(`display_name = $${values.length}`);
@@ -144,7 +151,7 @@ export function registerOperatorRoutes(app, deps) {
         values.push(await hashPassword(body.password));
         sets.push(`password_hash = $${values.length}`);
       }
-      const bumpsToken = body.password !== undefined || body.role !== undefined || body.status !== undefined;
+      const bumpsToken = body.password !== undefined || body.role !== undefined || body.status !== undefined || (body.username !== undefined && body.username !== target.username);
       if (bumpsToken) sets.push('token_version = token_version + 1');
       values.push(operatorId);
       const { rows: updatedRows } = await tx.query(
@@ -159,7 +166,8 @@ export function registerOperatorRoutes(app, deps) {
           targetType: 'admin',
           targetId: String(operatorId),
           detail: {
-            username: target.username,
+            username: body.username ?? target.username,
+            previous_username: target.username,
             changed: Object.keys(body),
             status: nextStatus,
             role: nextRole,
