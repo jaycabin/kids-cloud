@@ -73,6 +73,9 @@ config agent 'main'
 	# 总开关默认开（仅当 portal uhttpd 启动时可达）；pair_key 为空且 allow_wifi_key=0
 	# 时配对被禁用（安全默认：Wi-Fi 密码对受管孩子是公开的，不能作为控制凭据）。
 	option local_api_enabled '1'
+# 本地控制 API 独立 uhttpd 实例（与答题门户解耦；仅 LAN 可达）
+option local_api_port '8081'
+option local_api_bind '0.0.0.0'
 	option pair_key ''
 	option pair_allow_wifi_key '0'
 	# P1-1 安全：默认题库随包公开（任何人可解包看答案），必须替换题库才允许放行。
