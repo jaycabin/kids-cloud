@@ -90,6 +90,7 @@ class DeveloperSettingsActivity : AppCompatActivity() {
         demoBtn.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 44f))
         demoBtn.setOnClickListener {
             if (DemoV2Data.demoSession) {
+                // 先落盘“已退出”，再导航；旧版只在内存里清且 finishAffinity 会闪退/重开仍演示。
                 DemoV2Data.exitDemo()
                 if (V2RealRepository.hasSession(this)) goMain() else goLogin()
             } else {

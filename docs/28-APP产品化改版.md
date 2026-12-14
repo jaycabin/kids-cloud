@@ -37,3 +37,15 @@
 3. 商家页显示的是**命令投递状态**，不是设备执行回执；ingest-worker 未部署，设备回执/进度仍未入库。
 4. `bind-api` 本次以“更新容器内文件 + 重启”方式上线注册接口，镜像 `kids-cloud/bind-api:test` 未重建；容器重建会丢注册接口，必须尽快重建镜像（已列为待办）。
 5. 演示/统计/计划/LAN 代码仍在仓库隐藏，不在主流程。
+
+## 5. 演示模式退出闪退/重开仍在演示（2026-12-15 修复）
+
+- 根因（旧 1.1.0 包）：`ProfilePage` 的“退出演示模式”确认后只调 `ctx.finishAffinity()`，**没有清 `DemoV2Data.demoSession`**，也没有落盘；`demoSession` 只在内存，进程未死时重开仍是演示模式。旧入口已在新产品版移除。
+- 另：新版此前 `demoSession` 仍只在内存；异常退出/重建时无法保证退出状态。
+- 修复：
+  - `DemoV2Data` 增加 `SharedPreferences("kids_demo_mode")` 持久化：`enterDemo()` 写 true，`exitDemo()` **先写 false**；`KidsCloudApp.onCreate` 与 `MainActivity.onCreate` 调 `bind()` 恢复/校正。
+  - `DeveloperSettingsActivity` 退出按钮：`exitDemo()` 落盘后再 `goMain()`/`goLogin()`，不再用 `finishAffinity()`。
+  - 退出登录/401 清理时同步 `exitDemo()`，避免残留演示开关。
+  - contract 新增 E 段 5 条断言：持久化 true/false、启动恢复、退出先落盘再跳转、无 `finishAffinity`、清理路径一致。contract 689/689、JVM 115/115。
+- 新 APK：`kidscloud-app-1.2.1-demoexit.apk`，2,322,587 B，sha256 `082a74cdfb35edcb69b499ae142d6d3ee520d986e62f9df483405a29ed8b1472`。
+- 说明：真机/模拟器仍不可用；本次为编译 + JVM + 静态契约验证；请在手机上用新包复测“进入演示→退出→杀进程重开”。

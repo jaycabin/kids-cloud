@@ -73,6 +73,8 @@ class MainActivity : AppCompatActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LanController.init(this)
+        // 进入任何页面先按持久化开关校正演示状态，避免旧内存状态/异常退出后卡在演示模式。
+        DemoV2Data.bind(this)
         val lanOnly = !BuildConfig.DEMO_MODE && !DemoV2Data.demoSession &&
             LanController.isEnabled(this) && !V2RealRepository.hasSession(this)
         if (BuildConfig.DEMO_MODE) {
@@ -429,7 +431,7 @@ class MainActivity : AppCompatActivity() {
 
     /** S05：清账号级内存/事件缓存，防止换账号仍显示旧账号数据。 */
     private fun clearAccountScopedCaches() {
-        DemoV2Data.demoSession = false
+        DemoV2Data.exitDemo()
         DemoV2Data.realDevices = emptyList()
         DemoV2Data.realLoading = false
         DemoV2Data.realError = null

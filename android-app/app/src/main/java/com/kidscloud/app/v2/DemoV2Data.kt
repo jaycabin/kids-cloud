@@ -1,5 +1,6 @@
 package com.kidscloud.app.v2
 
+import android.content.Context
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
 
@@ -19,6 +20,19 @@ object DemoV2Data {
     // （设备/状态/指令来自 ApiClient + MQTT；统计/计划/应用/访客后端未就绪 → 空态+示例）。
     // ------------------------------------------------------------------
     var demoSession: Boolean = false
+
+    // 演示模式开关持久化：旧版只存在内存，退出按钮只 finishAffinity 未清状态，
+    // 进程未死/重建时重开仍是演示模式，且旧退出路径会闪退。现在进入/退出都立即落盘。
+    private const val DEMO_PREFS = "kids_demo_mode"
+    private const val DEMO_KEY = "active"
+    private var appContext: Context? = null
+
+    fun bind(ctx: Context) {
+        appContext = ctx.applicationContext
+        if (!BuildConfig.DEMO_MODE) {
+            demoSession = appContext?.getSharedPreferences(DEMO_PREFS, Context.MODE_PRIVATE)?.getBoolean(DEMO_KEY, false) ?: false
+        }
+    }
 
     val isDemoMode: Boolean get() = BuildConfig.DEMO_MODE || demoSession
 
@@ -47,10 +61,12 @@ object DemoV2Data {
 
     fun enterDemo() {
         demoSession = true
+        appContext?.getSharedPreferences(DEMO_PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(DEMO_KEY, true)?.apply()
     }
 
     fun exitDemo() {
         demoSession = false
+        appContext?.getSharedPreferences(DEMO_PREFS, Context.MODE_PRIVATE)?.edit()?.putBoolean(DEMO_KEY, false)?.apply()
     }
 
     enum class DeviceMode { ONLINE_FREE, ONLINE_QUIZ, ONLINE_BLOCKED, OFFLINE }

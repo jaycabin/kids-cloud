@@ -1849,6 +1849,14 @@ try {
   mustNot('D MainActivity 不直接 MQTT/REST 下发家长动作', main, /MqttManager\.executeCommand|V2RealRepository\.execute\(/);
   must('D MainActivity 动作结果只显示人话（无 MQTT/云端/局域网术语）', main, /private fun humanResult[\s\S]{0,1000}操作失败，请检查网络后重试/);
   must('D CloudActionCatalog 白名单/描述 JVM 单测覆盖 net/quiz', read('app/src/test/java/com/kidscloud/app/v2/CloudActionCatalogTest.kt'), /dNetAndQuizActionsKeepMinutes[\s\S]{0,1200}fromAction\("net\.block"\)/);
+
+  // E. 演示模式退出：持久化开关 + 退出先落盘再跳转；不得再出现旧版 finishAffinity 退出
+  const demoData = v2Read('DemoV2Data.kt');
+  check('E 演示模式开关持久化（SharedPreferences）', /DEMO_PREFS/.test(demoData) && /getSharedPreferences\(DEMO_PREFS/.test(demoData) && /putBoolean\(DEMO_KEY, false\)/.test(demoData) && /putBoolean\(DEMO_KEY, true\)/.test(demoData));
+  check('E 启动恢复演示开关（Application/Main 绑定）', /DemoV2Data\.bind\(this\)/.test(read('app/src/main/java/com/kidscloud/app/KidsCloudApp.kt')) && /DemoV2Data\.bind\(this\)/.test(main));
+  must('E 退出演示先 exitDemo 落盘再导航', devSettings, /DemoV2Data\.exitDemo\(\)[\s\S]{0,200}hasSession\(this\)[\s\S]{0,100}goMain\(\)[\s\S]{0,80}else goLogin\(\)/);
+  mustNot('E 退出演示不再用 finishAffinity（旧闪退/重开仍演示根因）', devSettings + profile, /finishAffinity\(\)/);
+  mustNot('E 退出登录/401 清理时同步持久化退出演示', main, /private fun clearAccountScopedCaches\(\) \{[\s\S]{0,120}DemoV2Data\.demoSession = false/);
 } catch (e) {
   bad('X. 产品化改版（A–D）检查', String(e.message || e));
 }
