@@ -467,8 +467,8 @@ function main() {
     !!bankBytes && !!defBytes && bankBytes.data.equals(defBytes.data),
   )
   check(
-    'init.d generates independent uhttpd config (listen_http/bind/no_symlinks)',
-    /listen_http/.test(initdText) && /quiz_portal_bind/.test(initdText) && /no_symlinks/.test(initdText),
+    'init.d runs independent portal uhttpd via CLI (bind/no_symlinks/timeouts)',
+    /uhttpd -f -p/.test(initdText) && /quiz_portal_bind/.test(initdText) && /-S/.test(initdText) && /-N 32 -t 30 -T 30/.test(initdText),
   )
 
 

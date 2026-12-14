@@ -87,14 +87,23 @@ ota_version_gt() { # a b -> 0 if a>b
 	[ "$_a" -gt "$_b" ] 2>/dev/null
 }
 
+ota_window_minutes() { # HH:MM -> minutes; 非法/空 -> 0（避免 dash 把 08 当八进制）
+	_v=${1:-00:00}; _h=${_v%%:*}; _m=${_v#*:}
+	case "${_h}${_m}" in *[!0-9]*) printf '0\n'; return 0 ;; esac
+	# 去掉前导 0，避免 dash 把 08 当八进制/非法数
+	_h=$(printf '%s' "${_h:-0}" | sed 's/^0*//'); [ -n "$_h" ] || _h=0
+	_m=$(printf '%s' "${_m:-0}" | sed 's/^0*//'); [ -n "$_m" ] || _m=0
+	printf '%s\n' "$((_h * 60 + _m))"
+}
+
 ota_in_window() {
 	[ "${KIDS_OTA_FORCE_WINDOW:-0}" = 1 ] && return 0
 	_now=$(date +%H:%M 2>/dev/null || printf '00:00')
 	case "$_now" in [0-9][0-9]:[0-9][0-9]) : ;; *) return 0 ;; esac
 	_s=${OTA_WINDOW_START:-03:00}; _e=${OTA_WINDOW_END:-05:00}
-	_a=${_now%:*}; _a=$((_a + 0)); _am=${_now#*:}; _am=$((_am + 0)); _a=$((_a * 60 + _am))
-	_ss=${_s%:*}; _ss=$((_ss + 0)); _sm=${_s#*:}; _sm=$((_sm + 0)); _ss=$((_ss * 60 + _sm))
-	_ee=${_e%:*}; _ee=$((_ee + 0)); _em=${_e#*:}; _em=$((_em + 0)); _ee=$((_ee * 60 + _em))
+	_a=$(ota_window_minutes "$_now")
+	_ss=$(ota_window_minutes "$_s")
+	_ee=$(ota_window_minutes "$_e")
 	if [ "$_ss" -le "$_ee" ]; then [ "$_a" -ge "$_ss" ] && [ "$_a" -le "$_ee" ]; else [ "$_a" -ge "$_ss" ] || [ "$_a" -le "$_ee" ]; fi
 }
 
