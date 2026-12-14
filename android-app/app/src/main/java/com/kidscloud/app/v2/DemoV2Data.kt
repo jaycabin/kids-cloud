@@ -28,9 +28,13 @@ object DemoV2Data {
         val model: String,
         val online: Boolean,
         val statusLabel: String,
+        /** 产品化 C：当前是否被断网/限制（首页主按钮显示“恢复上网”）。 */
+        val restricted: Boolean = false,
     )
 
     var realDevices: List<RealDevice> = emptyList()
+    /** 产品化 C：管控页当前选中的设备 id（多设备时切换）。 */
+    var controlDeviceId: String? = null
     var realLoading: Boolean = false
     var realError: String? = null
     var realMqttLabel: String = "未连接"

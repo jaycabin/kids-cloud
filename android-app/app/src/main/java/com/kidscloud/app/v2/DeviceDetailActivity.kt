@@ -13,8 +13,6 @@ import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
-import com.kidscloud.app.lan.LanController
-import com.kidscloud.app.lan.LanPairActivity
 import com.kidscloud.app.lan.TransportRouter
 import com.kidscloud.app.mqtt.MqttForegroundService
 import com.kidscloud.app.mqtt.MqttManager
@@ -78,7 +76,6 @@ class DeviceDetailActivity : DemoBaseActivity() {
         val device = demoDevice
         val real = realDevice
         val content = pageContent()
-        content.addView(if (DemoV2Data.isDemoMode) demoBanner() else V2.sampleTopBanner(this))
         if (device != null) {
             content.addView(headerCard(device))
         } else if (real != null) {
@@ -148,10 +145,6 @@ class DeviceDetailActivity : DemoBaseActivity() {
             ),
         )
         card.addView(row)
-        card.addView(V2.caption(this, "MQTT：" + DemoV2Data.realMqttLabel))
-        card.addView(
-            V2.caption(this, "真实设备：剩余时长/今日额度由服务端提供（接口未就绪），当前仅展示在线状态与远程指令。"),
-        )
         return card
     }
 
@@ -183,7 +176,7 @@ class DeviceDetailActivity : DemoBaseActivity() {
         content.addView(card)
         content.addView(
             V2.softCard(this, R.color.v2_info_soft).apply {
-                addView(V2.caption(this@DeviceDetailActivity, "今日时间轴：07:00–08:00 自由 · 15:30–18:00 作业 · 18:00–21:00 自由 · 21:00 后锁定（演示）"))
+                addView(V2.caption(this@DeviceDetailActivity, "今日时间轴：07:00–08:00 自由 · 15:30–18:00 作业 · 18:00–21:00 自由 · 21:00 后锁定"))
             },
         )
     }
@@ -193,36 +186,19 @@ class DeviceDetailActivity : DemoBaseActivity() {
         card.addView(V2.h2(this, "当前状态"))
         val summary = DemoV2Data.realSummary
         val todayMinutes = if (summary != null) TelemetryRules.todayMinutes(summary, device.id) else 0
-        card.addView(V2.body(this, "在线状态：" + device.statusLabel + "（来自 MQTT retained status）"))
+        card.addView(V2.body(this, "当前状态：" + device.statusLabel))
         card.addView(
             V2.caption(
                 this,
-                if (summary == null) "今日网络时长：加载中…（网络时长口径）"
-                else "今日网络时长 " + TelemetryRules.formatMinutes(todayMinutes) + "（网络时长口径）",
+                if (summary == null) "今日上网时长：加载中…"
+                else "今日上网时长 " + TelemetryRules.formatMinutes(todayMinutes),
             ),
         )
-        card.addView(
-            V2.caption(this, "远程指令统一经 TransportRouter（局域网优先/云端回退）；LAN 固件不支持的动作为 1002。"),
-        )
-        card.addView(
-            V2.caption(this, "固件 OTA：由云端下发 manifest（ota.update），APP 统一经 TransportRouter 透传；本地固件不支持时提示升级。"),
-        )
-        if (LanController.isPaired(this)) {
-            val lanRow = V2.row(this)
-            lanRow.addView(
-                V2.caption(this, "当前通道：" + TransportRouter.label(this, device.id)),
-                LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
-            )
-            lanRow.addView(V2.chip(this, "局域网设备管理", false) {
-                startActivity(LanPairActivity.intent(this))
-            })
-            card.addView(lanRow)
-        }
         content.addView(card)
         val recordCard = V2.card(this)
-        recordCard.addView(V2.h2(this, "指令记录"))
+        recordCard.addView(V2.h2(this, "操作记录"))
         if (DemoV2Data.realRecords.isEmpty()) {
-            recordCard.addView(V2.caption(this, "暂无指令记录；使用底部快捷操作下发后会显示回执/超时。"))
+            recordCard.addView(V2.caption(this, "暂无操作记录；在下方操作后会显示在这里。"))
         } else {
             DemoV2Data.realRecords.take(6).forEach { record ->
                 recordCard.addView(V2.caption(this, record.time + " · " + record.text))
@@ -235,7 +211,7 @@ class DeviceDetailActivity : DemoBaseActivity() {
         val card = V2.card(this)
         card.addView(V2.h2(this, "指令与告警记录"))
         if (DemoV2Data.realRecords.isEmpty()) {
-            card.addView(V2.caption(this, "暂无指令记录；使用底部快捷操作下发后会显示回执/超时。"))
+            card.addView(V2.caption(this, "暂无操作记录。"))
         } else {
             DemoV2Data.realRecords.take(12).forEach { record ->
                 card.addView(V2.caption(this, record.time + " · " + record.text))
@@ -246,21 +222,9 @@ class DeviceDetailActivity : DemoBaseActivity() {
 
     /** 正式版应用管控：按类别 app/category 阻断走 POST /api/device/actions（云端 command_jobs + MQTT）。 */
     private fun realAppsTab(content: LinearLayout, device: DemoV2Data.RealDevice) {
-        content.addView(
-            V2.softCard(this, R.color.v2_info_soft).apply {
-                addView(V2.text(this@DeviceDetailActivity, "云端动作", 15f, V2.color(this@DeviceDetailActivity, R.color.v2_brand_dark), bold = true))
-                addView(
-                    V2.caption(
-                        this@DeviceDetailActivity,
-                        "阻断/放行经 POST /api/device/actions 下发（app.block/app.allow/category.block/category.allow），" +
-                            "云端 command_jobs 排队 + MQTT 执行；页面提示为云端受理状态，精确回执见「记录」。",
-                    ),
-                )
-            },
-        )
         val categoryCard = V2.card(this)
         categoryCard.addView(V2.h2(this, "按类别"))
-        categoryCard.addView(V2.caption(this, "类别来自路由器域名级识别（game/video/social/study/other）"))
+        categoryCard.addView(V2.caption(this, "按使用类别限制上网"))
         CloudActionCatalog.CATEGORIES.forEach { key ->
             val row = V2.row(this)
             row.setPadding(0, V2.dp(this, 8f), 0, V2.dp(this, 8f))
@@ -283,14 +247,8 @@ class DeviceDetailActivity : DemoBaseActivity() {
 
         val appCard = V2.card(this)
         appCard.addView(V2.h2(this, "按应用"))
-        appCard.addView(
-            V2.caption(
-                this,
-                "当前设备遥测未提供应用 key 明细（T50b summary 仅时长/设备）；可用下方输入应用 key 走 app.block/app.allow，" +
-                    "或等待应用明细接口接入后显示列表。",
-            ),
-        )
-        val appInput = V2.btn(this, "输入应用 key 阻断 30 分钟", V2.BtnStyle.OUTLINE)
+        appCard.addView(V2.caption(this, "输入应用标识，限制或放行 30 分钟"))
+        val appInput = V2.btn(this, "输入应用标识", V2.BtnStyle.OUTLINE)
         appInput.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 44f))
         appInput.setOnClickListener { showAppKeyDialog(device.id) }
         appCard.addView(appInput)
@@ -306,25 +264,27 @@ class DeviceDetailActivity : DemoBaseActivity() {
         }
         AlertDialog.Builder(this)
             .setTitle(if (request.action.contains("block")) "确认阻断" else "确认放行")
-            .setMessage(CloudActionCatalog.describe(request) + "？\n\n将经云端 /api/device/actions 下发到设备，可能需数秒生效。")
+            .setMessage(CloudActionCatalog.describe(request) + "？\n\n确认后会对这台设备生效，可能需要几秒。")
             .setNegativeButton("取消", null)
             .setPositiveButton("确认") { _, _ -> runCloudAction(deviceId, request) }
             .show()
     }
 
-    /** 统一走 TransportRouter：LAN 可用先本地，传输失败回退云端；固件 1002 显示不支持。 */
     private fun runCloudAction(deviceId: String, request: CloudActionRequest) {
         lifecycleScope.launch {
-            V2.toast(this@DeviceDetailActivity, "正在下发动作…")
+            V2.toast(this@DeviceDetailActivity, "正在处理…")
             try {
                 val routed = TransportRouter.executeCloudAction(this@DeviceDetailActivity, deviceId, request)
-                val text = CloudActionCatalog.describe(request) + " · " + routed.message +
-                    if (routed.firmwareUnsupported) "（局域网固件版本不支持，可升级固件或使用云端）" else ""
+                val text = when {
+                    routed.succeeded -> CloudActionCatalog.describe(request) + " · 已完成"
+                    routed.firmwareUnsupported -> "设备版本较旧，暂不支持此操作，请升级设备后再试"
+                    else -> "操作失败，请稍后重试"
+                }
                 DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, routed.succeeded))
                 V2.toast(this@DeviceDetailActivity, text)
                 render()
             } catch (e: Exception) {
-                val message = "动作失败：" + (e.message ?: "网络异常") + "；请检查网络/服务器设置后重试"
+                val message = "操作失败，请稍后重试"
                 DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", message, false))
                 V2.toast(this@DeviceDetailActivity, message)
                 render()
@@ -334,19 +294,19 @@ class DeviceDetailActivity : DemoBaseActivity() {
 
     private fun showAppKeyDialog(deviceId: String) {
         val input = EditText(this).apply {
-            hint = "应用 key（如 com.tencent.mm，逗号分隔 ≤20 个）"
+            hint = "应用标识（如 com.tencent.mm，逗号分隔，最多 20 个）"
             inputType = InputType.TYPE_CLASS_TEXT
             setPadding(V2.dp(this@DeviceDetailActivity, 16f), V2.dp(this@DeviceDetailActivity, 8f), V2.dp(this@DeviceDetailActivity, 16f), V2.dp(this@DeviceDetailActivity, 8f))
         }
         AlertDialog.Builder(this)
-            .setTitle("按应用阻断 30 分钟")
-            .setMessage("应用 key 由服务端应用库定义；多个用英文逗号分隔。")
+            .setTitle("按应用限制 30 分钟")
+            .setMessage("多个应用用英文逗号分隔。")
             .setView(input)
             .setNegativeButton("取消", null)
             .setPositiveButton("提交") { _, _ ->
                 val keys = input.text?.toString().orEmpty().split(',').map { it.trim() }.filter { it.isNotEmpty() }
                 if (keys.isEmpty()) {
-                    V2.toast(this, "请输入至少一个应用 key")
+                    V2.toast(this, "请输入至少一个应用标识")
                 } else {
                     confirmCloudAction(deviceId, CloudActionCatalog.appBlock(keys, 30))
                 }
@@ -355,16 +315,10 @@ class DeviceDetailActivity : DemoBaseActivity() {
     }
 
     private fun realEmptyTab(content: LinearLayout, feature: String) {
-        content.addView(
-            V2.backendEmptyState(
-                this,
-                feature + "暂未接入",
-                "该功能需要服务端接口，当前正式版尚未接入；可先查看示例了解界面。",
-            ) {
-                DemoV2Data.enterDemo()
-                recreate()
-            },
-        )
+        val card = V2.card(this)
+        card.addView(V2.h2(this, feature))
+        card.addView(V2.body(this, "这个功能正在准备中，敬请期待。"))
+        content.addView(card)
     }
 
     private fun appsTab(content: LinearLayout) {
@@ -481,7 +435,7 @@ class DeviceDetailActivity : DemoBaseActivity() {
             layoutParams = LinearLayout.LayoutParams(0, V2.dp(this@DeviceDetailActivity, 48f), 1f)
         }
 
-    /** 底部快捷动作：demo 直接改本地示例；正式版走真实 MQTT 指令并展示回执/超时。 */
+    /** 底部快捷动作：演示数据改内存；真实模式统一经统一通道，反馈用家长能懂的话。 */
     private fun quick(action: String) {
         if (DemoV2Data.isDemoMode) {
             when (action) {
@@ -489,7 +443,7 @@ class DeviceDetailActivity : DemoBaseActivity() {
                 "net.allow" -> DemoV2Data.allowDevice30(deviceId)
                 "quiz.unlock" -> DemoV2Data.allowDevice30(deviceId)
             }
-            V2.toast(this, "已更新演示数据")
+            V2.toast(this, "已处理")
             render()
             return
         }
@@ -499,15 +453,24 @@ class DeviceDetailActivity : DemoBaseActivity() {
             null
         }
         lifecycleScope.launch {
-            V2.toast(this@DeviceDetailActivity, "指令发送中…")
+            V2.toast(this@DeviceDetailActivity, "正在处理…")
             try {
                 val routed = TransportRouter.execute(this@DeviceDetailActivity, deviceId, action, params)
-                val text = routed.message + if (routed.firmwareUnsupported) "（固件版本不支持）" else ""
+                val text = when {
+                    routed.succeeded -> when (action) {
+                        "net.block" -> "已断网"
+                        "net.allow" -> "已恢复上网"
+                        "quiz.unlock" -> "已临时放行"
+                        else -> "操作成功"
+                    }
+                    routed.firmwareUnsupported -> "设备版本较旧，暂不支持此操作，请升级设备后再试"
+                    else -> "操作失败，请稍后重试"
+                }
                 DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, routed.succeeded))
                 V2.toast(this@DeviceDetailActivity, text)
                 render()
             } catch (e: Exception) {
-                V2.toast(this@DeviceDetailActivity, "指令发送失败：" + (e.message ?: "网络异常"))
+                V2.toast(this@DeviceDetailActivity, "操作失败，请稍后重试")
             }
         }
     }

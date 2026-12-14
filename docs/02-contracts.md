@@ -332,6 +332,7 @@ authorization {
 
 | # | 方法/路径 | 认证 | 请求 | 成功响应 | 错误 |
 |---|---|---|---|---|---|
+| P0 | `POST /api/auth/register` | 无 | `{user_id,password,nickname?}` | `201 {token, token_expires_at, user_id}`（与登录同形） | 400 `invalid_request` / `weak_password`；409 `user_exists`；429 `too_many_requests`（含 Retry-After） |
 | P1 | `POST /api/auth/login` | 无 | `{user_id,password}` | `200 {token, token_expires_at, user_id}` | 401 `invalid_credentials`；429 `locked`（含 Retry-After） |
 | P2 | `POST /api/auth/password` | Bearer | `{old_password,new_password}` | `204` | 401；400 `weak_password`；429 |
 | P3 | `GET /api/me` | Bearer | — | `200 {user_id, created_at, device_count}` | 401 |
@@ -340,6 +341,7 @@ authorization {
 | P6 | `POST /api/unbind` | Bearer | `{device_id}` | `204` | 401；403 `forbidden`（非 owner） |
 | P7 | `GET /healthz` | 无 | — | `200 {status:"ok", db:"ok", version}`｜`503` | — |
 
+- P0（自助注册，2026-12-14 新增）：`user_id` 满足 `^[A-Za-z0-9_-]{3,64}$`，且不得与已有家长或设备 ID 冲突（MQTT 裸 ID 防歧义）；**两种冲突统一返回 409 `user_exists`**（不泄露冲突对象/其他信息）。密码复用 P2 策略（≥10 位且含字母+数字，弱密码 400 `weak_password`）；`nickname` 可选 ≤32（仅展示用，存 `parents.nickname`，迁移 007，空白视为未设置）。创建 `parents(status='active', token_version=1)`，注册成功即签发与登录同形 JWT（可立即调用 P2–P6）；写 `auth.register` 审计。每 IP 10 分钟最多 20 次注册请求，超限 429 `too_many_requests` + Retry-After（nginx 层另有 IP 限制）；重复注册返回 409。
 - P1：失败计数 key=`login:{user_id}`；15 分钟窗口内 5 次失败 → 锁 15 分钟；成功清零。nginx 再叠加 IP 级限制。
 - P2：改密成功后 `token_version += 1`（所有旧 JWT 失效），并踢该家长 MQTT 会话；新密码 ≥10 位且含字母+数字。
 - P5：失败计数 key=`bind:{device_id}`；10 分钟窗口内 5 次失败 → 锁 30 分钟（**bind_code 仅 6 位，必须限次**）；同时 key=`bind:{user_id}` 1 小时 10 次失败 → 锁 1 小时。绑定成功清零并写 audit。并发绑定同一设备：条件 UPDATE，仅一人成功，其余 409。
@@ -467,6 +469,8 @@ CREATE INDEX audit_log_actor_idx ON audit_log (actor_type, actor_id, ts DESC);
 | 003_exam | `question_bank`、`exam_templates`、`exam_papers`、`exam_attempts`、`exam_events` |
 | 004_telemetry | `telemetry_raw`（按天分区，保留 7d）、`telemetry_hourly`（30d）、`telemetry_daily`（400d）、`telemetry_dlq`、`event_rules` |
 | 005_ota_appver | `command_jobs`、`ota_devices`、`app_versions`；`firmware` 增 `signature/min_version/channel`；`ota_jobs` 增 `executor_state/started_at/finished_at`；`alerts.type` CHECK 扩展；`devices_admin_meta` 增 `wan_state/category_summary` |
+| 006_telemetry_categories | `telemetry_daily.top_categories`（分类 Top10）、`event_acks`（家长事件已读，`(event_id,user_id)` 唯一） |
+| 007_parents_nickname | `parents.nickname`（可选 ≤32；自助注册昵称，仅展示用；`002_schema.sql` 不复制该列） |
 
 - 迁移**只加不删**、幂等；进入 `scripts/admin-migrate.sh`（当前 001→002；新增 003→005）；生产先备份。
 - 答案字段（`question_bank.answer`、`exam_papers.answers_cipher`）不得出现在日志/遥测/导出试卷；管理端导出必须剔除答案。
@@ -593,7 +597,7 @@ CREATE INDEX audit_log_actor_idx ON audit_log (actor_type, actor_id, ts DESC);
 | D10 | OpenWrt（已确认） | **多型号**；插件按 OpenWrt 23.05 通用包（procd/UCI + `mosquitto-client-ssl`）设计，M4 做型号矩阵验证 |
 | D11 | Android（已确认） | **minSdk 24 + 内测分发**；Paho `MqttAndroidClient`；凭据存 Keystore |
 | D12 | 路由器插件业务目标（2026-12-12 用户提供参考） | **「答题上网」插件**：答题通过才放行上网；判定与放行在路由器本地，云端只做远程控制/状态。动作清单与状态机在 M4 拆解（见 docs/06 §2.1） |
-| D13 | 家长账号开通（已确认） | MVP **内部开通（I4）**，无自助注册 |
+| D13 | 家长账号开通（2026-12-14 变更，用户反馈新增） | 支持**家长自助注册**（P0 `POST /api/auth/register`，注册即登录；昵称可选）；内部开通 I4 保留（运营/批量场景） |
 | D14 | M4b 本地答题页默认值（已实现，UCI 可配） | portal **默认关闭**；captive redirect **默认关闭**；`quiz_questions_required=5`（8 题随机抽 5，全对才放行）；unlock 默认 15min；每桶失败 10 次/10min→锁 30min；全局失败 30 次/10min；GET 软限速 60 次/60s；IPv6 按 /64 聚合；**默认题库必须替换（`quiz_bank_customized=1` 且与随包示例不同，否则 503）**；`net.block` 清 `quiz_enabled`（家长断网权威） |
 | D6 | 服务器/证书 | 单机 Docker + Let's Encrypt（webroot 或 DNS-01）；若有 CDN，MQTT 必须用独立直连域名 |
 | D15 | 答题模式/默认值（v1.8 用户确认） | 新出厂镜像默认 `exam_mode=paper`：10 题×10 分=100，通过 60，答题 30min，放行 **30min**，冷却 **10min**，日限 **3 次**（UCI/后台可调）；存量 v1.2.5 保持 legacy（5 题全对/15min），升级不强制改，迁移脚本显式开启 |

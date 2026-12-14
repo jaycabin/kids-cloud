@@ -12,12 +12,12 @@ import com.kidscloud.app.R
 import androidx.core.content.ContextCompat
 
 /**
- * 自绘底部导航（docs/12 §7.3：4 Tab，高 58dp，图标 24dp 线性，选中填充）。
+ * 自绘底部导航（产品化 C：3 Tab 首页/管控/我的，高 58dp）。
  * 不依赖 Material BottomNavigationView，避免额外样式依赖。
  */
 class BottomNavView(context: Context) : View(context) {
 
-    private val labels = listOf("首页", "管控", "统计", "计划", "我的")
+    private val labels = listOf("首页", "管控", "我的")
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeWidth = dp(2f)
@@ -78,11 +78,10 @@ class BottomNavView(context: Context) : View(context) {
     }
 
     private fun drawIcon(canvas: Canvas, index: Int, cx: Float, cy: Float, selected: Boolean) {
+        // 产品化 C：主流程 3 Tab（首页/管控/我的）
         when (index) {
             0 -> drawHome(canvas, cx, cy, selected)
             1 -> drawControl(canvas, cx, cy, selected)
-            2 -> drawStats(canvas, cx, cy, selected)
-            3 -> drawPlan(canvas, cx, cy, selected)
             else -> drawProfile(canvas, cx, cy, selected)
         }
     }

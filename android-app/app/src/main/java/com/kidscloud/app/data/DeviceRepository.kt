@@ -41,6 +41,14 @@ class DeviceRepository(context: Context) {
         return session
     }
 
+    /** 产品化 A：注册并保存会话（token + MQTT 密码），与登录一致。 */
+    suspend fun register(userId: String, password: String): SessionToken {
+        val session = api.register(userId, password)
+        tokenStore.saveSession(session.token, session.userId, session.expiresAtEpochMs)
+        tokenStore.saveMqttPassword(password)
+        return session
+    }
+
     /** P4 设备列表。 */
     suspend fun listDevices(): List<DeviceInfo> = api.devices()
 

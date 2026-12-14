@@ -143,9 +143,25 @@ object TransportRouter {
         commandId: String,
     ): RoutedCommandResult? {
         if (!V2RealRepository.hasSession(context)) return null
-        return try {
-            if (cloudRequest != null && cloudRequest.action in CloudActionCatalog.PARENT_CLOUD_ACTIONS) {
-                val ack = V2RealRepository.deviceAction(deviceId, cloudRequest)
+        // 产品化 D：家长动作（net/quiz/app/category）必须经 bind-api POST /api/device/actions 下发，
+        // 服务端落 command_jobs/audit_log（商家可见）；不得再对家长动作直接 MQTT。
+        if (action in CloudActionCatalog.PARENT_CLOUD_ACTIONS) {
+            val minutes = cloudRequest?.minutes
+                ?: params?.optInt("minutes", Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }
+            val request = cloudRequest?.takeIf { it.action == action }
+                ?: CloudActionCatalog.fromAction(action, minutes)
+                ?: CloudActionRequest(action, minutes = minutes)
+            CloudActionCatalog.validate(request)?.let { error ->
+                return RoutedCommandResult(
+                    via = LanTransport.CLOUD,
+                    succeeded = false,
+                    code = 0,
+                    commandId = commandId,
+                    message = "操作参数无效：" + error,
+                )
+            }
+            return try {
+                val ack = V2RealRepository.deviceAction(deviceId, request)
                 // S19：成功必须 ok=true 且已发布（published=true）；仅受理未发布 → 未成功并明确提示稍后重试
                 val succeeded = ack.ok && ack.published
                 val message = when {
@@ -160,23 +176,33 @@ object TransportRouter {
                     commandId = ack.commandId.ifBlank { commandId },
                     message = message,
                 )
-            } else {
-                val execution = MqttManager.executeCommand(deviceId, action, params, commandId = commandId)
-                val result = execution.result
-                val message = when {
-                    result != null -> "云端回执：" + result.describe()
-                    execution.timedOut -> "云端等待设备回执超时（约 8s），请检查设备在线/网络"
-                    execution.offline -> "设备离线或 MQTT 未连接，无法下发"
-                    else -> execution.errorMessage ?: "云端下发失败，请重试"
-                }
+            } catch (e: Exception) {
                 RoutedCommandResult(
                     via = LanTransport.CLOUD,
-                    succeeded = result?.succeeded == true,
-                    code = result?.code ?: 0,
-                    commandId = result?.id ?: commandId,
-                    message = message,
+                    succeeded = false,
+                    code = 0,
+                    commandId = commandId,
+                    message = "云端下发失败：" + (e.message ?: "网络异常"),
                 )
             }
+        }
+        // 非家长动作（如 ota.update）保持原 MQTT 兼容通道。
+        return try {
+            val execution = MqttManager.executeCommand(deviceId, action, params, commandId = commandId)
+            val result = execution.result
+            val message = when {
+                result != null -> "云端回执：" + result.describe()
+                execution.timedOut -> "云端等待设备回执超时（约 8s），请检查设备在线/网络"
+                execution.offline -> "设备离线或 MQTT 未连接，无法下发"
+                else -> execution.errorMessage ?: "云端下发失败，请重试"
+            }
+            RoutedCommandResult(
+                via = LanTransport.CLOUD,
+                succeeded = result?.succeeded == true,
+                code = result?.code ?: 0,
+                commandId = result?.id ?: commandId,
+                message = message,
+            )
         } catch (e: Exception) {
             RoutedCommandResult(
                 via = LanTransport.CLOUD,

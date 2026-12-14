@@ -15,6 +15,7 @@
 #   2d) admin-api/sql/004_telemetry.sql —— V1.8 遥测/事件/规则（幂等），永远执行
 #   2e) admin-api/sql/005_ota_appver.sql —— V1.8 命令/OTA/APP 版本/设备 secret_version（幂等），永远执行
 #   2f) admin-api/sql/006_telemetry_categories.sql —— T58 分类聚合 + 家长事件已读（幂等），永远执行
+#   2g) admin-api/sql/007_parents_nickname.sql —— 家长注册昵称（幂等），永远执行
 #   2d) admin-api/sql/004_telemetry.sql  —— V1.8 遥测/事件表（存在则执行，幂等）
 #   2e) admin-api/sql/005_ota_appver.sql  —— V1.8 OTA/APP 版本/命令表（存在则执行，幂等）
 #   3) GRANT 兜底：给 DB_APP_USER 补齐 public schema 的 DML/sequence 权限 + 默认权限
@@ -49,6 +50,7 @@ EXAM_SQL="${PROJECT_DIR}/admin-api/sql/003_exam.sql"
 TELEMETRY_SQL="${PROJECT_DIR}/admin-api/sql/004_telemetry.sql"
 OTA_APPVER_SQL="${PROJECT_DIR}/admin-api/sql/005_ota_appver.sql"
 TELEMETRY_CATEGORIES_SQL="${PROJECT_DIR}/admin-api/sql/006_telemetry_categories.sql"
+PARENTS_NICKNAME_SQL="${PROJECT_DIR}/admin-api/sql/007_parents_nickname.sql"
 
 # V1.8 增量迁移（004 telemetry / 005 ota_appver）：文件存在才执行/校验，
 # 避免 cloud 任务尚未落地 SQL 时阻断既有环境；文件一旦加入即自动纳入 --check/apply。
@@ -119,6 +121,7 @@ env_get() {
 [[ -r "$TELEMETRY_SQL" ]] || die "缺少 V1.8 telemetry schema：${TELEMETRY_SQL}" 2
 [[ -r "$OTA_APPVER_SQL" ]] || die "缺少 V1.8 OTA/APP schema：${OTA_APPVER_SQL}" 2
 [[ -r "$TELEMETRY_CATEGORIES_SQL" ]] || die "缺少 T58 telemetry categories schema：${TELEMETRY_CATEGORIES_SQL}" 2
+[[ -r "$PARENTS_NICKNAME_SQL" ]] || die "缺少 parents nickname schema：${PARENTS_NICKNAME_SQL}" 2
 grep -q 'CREATE TABLE IF NOT EXISTS admins' "$ADMIN_SQL" \
   || die "admin-api/sql/001_admin.sql 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS admins）" 2
 grep -q 'CREATE TABLE IF NOT EXISTS firmware' "$V15_SQL" \
@@ -131,6 +134,8 @@ grep -q 'CREATE TABLE IF NOT EXISTS command_jobs' "$OTA_APPVER_SQL" \
   || die "admin-api/sql/005_ota_appver.sql 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS command_jobs）" 2
 grep -q 'ADD COLUMN IF NOT EXISTS top_categories' "$TELEMETRY_CATEGORIES_SQL" \
   || die "admin-api/sql/006_telemetry_categories.sql 未找到预期幂等 DDL（top_categories）" 2
+grep -q 'ADD COLUMN IF NOT EXISTS nickname' "$PARENTS_NICKNAME_SQL" \
+  || die "admin-api/sql/007_parents_nickname.sql 未找到预期幂等 DDL（nickname）" 2
 for _f in "${V18_EXTRA_SQLS[@]}"; do
   grep -qE 'CREATE TABLE IF NOT EXISTS|ALTER TABLE' "$_f" \
     || die "$(basename "$_f") 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS / ALTER TABLE）" 2
@@ -255,6 +260,9 @@ log "V1.8 OTA/APP schema 完成"
 log "执行 T58 telemetry categories schema：${TELEMETRY_CATEGORIES_SQL} ..."
 run_sql_file "$TELEMETRY_CATEGORIES_SQL" || die "T58 telemetry categories schema 执行失败（admin-api/sql/006_telemetry_categories.sql）" 1
 log "T58 telemetry categories schema 完成"
+log "执行 parents nickname schema：${PARENTS_NICKNAME_SQL} ..."
+run_sql_file "$PARENTS_NICKNAME_SQL" || die "parents nickname schema 执行失败（admin-api/sql/007_parents_nickname.sql）" 1
+log "parents nickname schema 完成"
 for _f in "${V18_EXTRA_SQLS[@]}"; do
   log "执行 V1.8 增量 schema：$(basename "$_f") ..."
   run_sql_file "$_f" || die "V1.8 增量 schema 执行失败（$(basename "$_f")）" 1

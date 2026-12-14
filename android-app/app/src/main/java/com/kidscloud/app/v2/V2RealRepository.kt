@@ -38,6 +38,18 @@ object V2RealRepository {
         return repo.login(userId, password)
     }
 
+    /** 产品化 A：注册（POST /api/auth/register；后端未上线时抛普通 ApiException 由 UI 友好提示）。 */
+    suspend fun register(userId: String, password: String): com.kidscloud.app.net.SessionToken {
+        val repo = repository ?: throw IllegalStateException("服务未初始化")
+        return repo.register(userId, password)
+    }
+
+    /** 产品化 B：绑定设备（现有 POST /api/bind，device_id + 6 位 bind_code）。 */
+    suspend fun bindDevice(deviceId: String, bindCode: String): com.kidscloud.app.net.BindResult {
+        val repo = repository ?: throw IllegalStateException("服务未初始化")
+        return repo.bindDevice(deviceId, bindCode)
+    }
+
     @Throws(ApiException::class)
     suspend fun loadDevices(): List<DeviceInfo> {
         val repo = repository ?: throw IllegalStateException("服务器未初始化，请重新登录")

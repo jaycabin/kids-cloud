@@ -17,6 +17,8 @@ import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
 import com.kidscloud.app.lan.LanController
 import com.kidscloud.app.lan.LanPairActivity
+import com.kidscloud.app.lan.LanTransport
+import com.kidscloud.app.lan.RoutedCommandResult
 import com.kidscloud.app.lan.TransportRouter
 import com.kidscloud.app.mqtt.DeviceConnection
 import com.kidscloud.app.mqtt.DeviceStatusEvent
@@ -182,7 +184,7 @@ class MainActivity : AppCompatActivity() {
                 statusLabel = when (connection) {
                     DeviceConnection.ONLINE -> "在线"
                     DeviceConnection.OFFLINE -> "离线"
-                    DeviceConnection.UNKNOWN -> "状态未知（超过 2 分钟未更新）"
+                    DeviceConnection.UNKNOWN -> "暂时无法确认"
                 },
             )
         }
@@ -190,7 +192,7 @@ class MainActivity : AppCompatActivity() {
 
     /** 仅局域网模式：无云端登录，设备来自 pair/status；云端数据页为空态。 */
     private fun initLanOnly() {
-        DemoV2Data.realMqttLabel = "局域网直连"
+        DemoV2Data.realMqttLabel = "已连接"
         DemoV2Data.realSummary = null
         DemoV2Data.realSummaryError = "局域网模式：无云端统计/事件（云端数据页显示空态）"
         refreshLanStatus()
@@ -226,8 +228,8 @@ class MainActivity : AppCompatActivity() {
         DemoV2Data.realDevices = ordered.map { pairing ->
             val status = statuses[pairing.deviceId]
             val stateText = when {
-                !pairing.enabled -> "已停用"
-                status == null -> "不可达"
+                !pairing.enabled -> "离线"
+                status == null -> "离线"
                 status.state.state == "locked" -> "已锁定"
                 status.state.state == "unlocked" -> "已放行"
                 status.state.state == "answering" -> "答题中"
@@ -236,9 +238,10 @@ class MainActivity : AppCompatActivity() {
             DemoV2Data.RealDevice(
                 id = pairing.deviceId,
                 name = if (ordered.size > 1) "家庭路由器 · " + pairing.deviceId.takeLast(4) else "家庭路由器",
-                model = "局域网直连" + (status?.fw?.takeIf { it.isNotBlank() }?.let { " · " + it } ?: ""),
+                model = "已绑定",
                 online = pairing.enabled && status != null,
                 statusLabel = stateText,
+                restricted = status?.state?.state == "locked" || status?.state?.state == "answering",
             )
         }
     }
@@ -310,6 +313,8 @@ class MainActivity : AppCompatActivity() {
                 val statuses = MqttManager.deviceStatuses.value
                 // S04：设备列表成功后同步 MQTT 订阅集合（status/cmd/result），绑定/解绑/刷新一致
                 MqttManager.setDevices(devices.map { it.deviceId })
+                if (devices.isNotEmpty()) OnboardingPrefs.markDone(this@MainActivity)
+                val previousRestricted = DemoV2Data.realDevices.associate { it.id to it.restricted }
                 val now = System.currentTimeMillis()
                 DemoV2Data.realDevices = devices.map { info ->
                     val status = statuses[info.deviceId]
@@ -320,11 +325,12 @@ class MainActivity : AppCompatActivity() {
                         model = "已绑定 · " + (if (info.role == "owner") "所有者" else "成员"),
                         online = connection == DeviceConnection.ONLINE,
                         statusLabel = when (connection) {
-                            null -> "状态未知"
+                            null -> "暂时无法确认"
                             DeviceConnection.ONLINE -> "在线"
                             DeviceConnection.OFFLINE -> "离线"
-                            DeviceConnection.UNKNOWN -> "状态未知（超过 2 分钟未更新）"
+                            DeviceConnection.UNKNOWN -> "暂时无法确认"
                         },
+                        restricted = previousRestricted[info.deviceId] ?: false,
                     )
                 }
                 DemoV2Data.realLoading = false
@@ -340,16 +346,16 @@ class MainActivity : AppCompatActivity() {
                 throw e
             } catch (e: Exception) {
                 DemoV2Data.realLoading = false
-                DemoV2Data.realError = "加载设备失败：${e.message ?: e.javaClass.simpleName}；请检查网络/服务器设置后重试"
+                DemoV2Data.realError = "设备列表没能加载出来，请检查网络后重试"
             }
             if (::content.isInitialized) switchTab(tabIndex)
         }
     }
 
     /**
-     * 首页/管控/设备详情快捷动作：
-     * - demo：直接更新本地示例数据；
-     * - 正式：MQTT 下发并等待回执（8s 超时），回执/超时通过 Toast 展示并写入记录。
+     * 首页/管控/设备详情快捷动作（产品化 C/D）：
+     * - 本地演示数据时直接改内存示例；
+     * - 真实模式统一走 TransportRouter（LAN 优先；云端口令经 bind-api 动作接口），UI 用家长能懂的话反馈。
      */
     fun quickAction(deviceId: String, action: String, minutes: Int? = null) {
         if (DemoV2Data.isDemoMode) {
@@ -357,32 +363,50 @@ class MainActivity : AppCompatActivity() {
                 "net.block" -> DemoV2Data.blockDevice(deviceId)
                 "net.allow" -> DemoV2Data.allowDevice30(deviceId)
                 "quiz.unlock" -> DemoV2Data.allowDevice30(deviceId)
+                "quiz.enable" -> DemoV2Data.allowDevice30(deviceId)
+                "quiz.disable" -> DemoV2Data.blockDevice(deviceId)
+                "quiz.extend" -> DemoV2Data.allowDevice30(deviceId)
                 "restore" -> DemoV2Data.restoreDevice(deviceId)
             }
             switchTab(tabIndex)
-            Toast.makeText(this, "已更新演示数据", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "已处理", Toast.LENGTH_SHORT).show()
             return
         }
         lifecycleScope.launch {
-            Toast.makeText(this@MainActivity, "指令发送中…", Toast.LENGTH_SHORT).show()
-            val params = when (action) {
-                "net.allow", "quiz.unlock" -> JSONObject().put("minutes", minutes ?: 30)
+            Toast.makeText(this@MainActivity, "正在处理…", Toast.LENGTH_SHORT).show()
+            val effectiveMinutes = when (action) {
+                "net.allow", "quiz.unlock", "quiz.extend" -> minutes ?: 30
                 else -> null
             }
+            val params = effectiveMinutes?.let { JSONObject().put("minutes", it) }
             val routed = TransportRouter.execute(this@MainActivity, deviceId, action, params)
-            DemoV2Data.realRecords.add(
-                0,
-                DemoV2Data.Record("刚刚", routed.message, routed.succeeded),
-            )
-            Toast.makeText(this@MainActivity, routed.message, Toast.LENGTH_LONG).show()
-            if (routed.firmwareUnsupported) {
-                // 固件本地 API 当前只分发 8 个旧动作：显示不支持，不崩溃、不重复下发
-                Toast.makeText(this@MainActivity, "路由器固件版本不支持该动作，可升级固件或使用云端模式", Toast.LENGTH_LONG).show()
+            val text = humanResult(action, routed)
+            if (routed.succeeded && (action == "net.block" || action == "net.allow")) {
+                DemoV2Data.realDevices = DemoV2Data.realDevices.map { device ->
+                    if (device.id == deviceId) device.copy(restricted = action == "net.block") else device
+                }
             }
-            DemoV2Data.realMqttLabel = TransportRouter.label(this@MainActivity)
+            DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, routed.succeeded))
+            Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
             if (V2RealRepository.hasSession(this@MainActivity)) refreshRealDevices()
             if (::content.isInitialized) switchTab(tabIndex)
         }
+    }
+
+    /** 产品化：家长主流程只显示人话结果，不暴露 MQTT/云端/局域网/固件版本号等术语。 */
+    private fun humanResult(action: String, routed: RoutedCommandResult): String = when {
+        routed.succeeded -> when (action) {
+            "net.block" -> "已断网"
+            "net.allow" -> "已恢复上网"
+            "quiz.enable" -> "已开启答题"
+            "quiz.disable" -> "已关闭答题"
+            "quiz.unlock" -> "已临时放行"
+            "quiz.extend" -> "已延长答题时间"
+            else -> "操作成功"
+        }
+        routed.firmwareUnsupported -> "设备版本较旧，暂不支持此操作，请升级设备后再试"
+        routed.via == LanTransport.NONE -> "操作失败，请检查网络后重试"
+        else -> "操作失败，请稍后重试"
     }
 
     /** 退出登录：清账号级缓存 + token/MQTT/前台服务，再回登录页（force 防止自动回主界面）。 */
@@ -437,23 +461,37 @@ class MainActivity : AppCompatActivity() {
     // Tab / 导航
     // ------------------------------------------------------------------
     private fun switchTab(index: Int) {
-        tabIndex = index
+        // 产品化 C：主流程仅 3 个 Tab（首页 / 管控 / 我的）；统计/计划代码保留但不在导航。
+        val safeIndex = index.coerceIn(0, 2)
+        tabIndex = safeIndex
         content.removeAllViews()
-        val page = when (index) {
+        val page = when (safeIndex) {
             0 -> HomePage.build(this)
             1 -> ControlPage.build(this)
-            2 -> StatsPage.build(this)
-            3 -> PlanPage.build(this)
             else -> ProfilePage.build(this)
         }
         content.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
-        nav.selectedIndex = index
+        nav.selectedIndex = safeIndex
     }
 
     fun refreshCurrentTab() = switchTab(tabIndex)
 
     /** 供页面内入口切换 Tab（如管控中心 → 计划）。 */
-    fun selectTab(index: Int) = switchTab(index)
+    fun selectTab(index: Int) = switchTab(index.coerceIn(0, 2))
+
+    /** 产品化：添加设备（登录后走 6 位绑定码；主流程不出现局域网/演示入口）。 */
+    fun openAddDevice() {
+        if (!V2RealRepository.hasSession(this)) {
+            Toast.makeText(this, "请先登录账号后再添加设备", Toast.LENGTH_SHORT).show()
+            return
+        }
+        startActivity(OnboardingActivity.bindOnlyIntent(this))
+    }
+
+    /** 隐藏入口：关于/版本号连点 7 次后打开开发者设置。 */
+    fun openDeveloperSettings() {
+        startActivity(Intent(this, DeveloperSettingsActivity::class.java))
+    }
 
     fun openDeviceDetail(deviceId: String, tab: Int = 0) {
         startActivity(DeviceDetailActivity.intent(this, deviceId, tab))
@@ -536,7 +574,7 @@ class MainActivity : AppCompatActivity() {
     fun transportLabel(): String {
         val count = LanController.enabledCount(this)
         return if (count > 0 && LanController.anyCanAttempt(this)) {
-            "局域网直连" + if (count > 1) " · " + count + " 台" else ""
+            "已连接" + if (count > 1) " · " + count + " 台" else ""
         } else {
             TransportRouter.label(this)
         }

@@ -50,7 +50,21 @@
             android:theme="@style/Theme.KidsCloud.V2"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- 新 UI 登录页（内部页，不导出）：账号密码 + 服务器设置 + 体验演示。 -->
+        <!-- 产品化 B：首次使用 4 步引导（可跳过；不导出）。 -->
+        <activity
+            android:name=".v2.OnboardingActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 产品化 A：隐藏的开发者设置（服务器/MQTT/演示/LAN/构建信息；仅 7 连点进入，不导出）。 -->
+        <activity
+            android:name=".v2.DeveloperSettingsActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 新 UI 登录页（内部页，不导出）：品牌/账号/密码/登录/注册 + 隐藏开发者入口。 -->
         <activity
             android:name=".v2.LoginActivity"
             android:exported="false"

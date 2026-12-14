@@ -25,6 +25,7 @@ const renewSchema = z.object({
 
 const NICK_SQL = `
   COALESCE(
+    NULLIF(p.nickname, ''),
     (SELECT o.buyer_nick FROM orders o WHERE o.family_id = p.user_id ORDER BY o.created_at DESC LIMIT 1),
     p.user_id
   )`;

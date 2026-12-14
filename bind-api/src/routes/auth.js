@@ -1,5 +1,5 @@
 /**
- * routes/auth.js — 家长 HTTP 认证：P1 登录、P2 改密、P3 我的信息（契约 §6.2）。
+ * routes/auth.js — 家长 HTTP 认证：P0 注册、P1 登录、P2 改密、P3 我的信息（契约 §6.2）。
  * 安全要点：
  *   - 不区分「用户不存在/密码错」；不存在用户也执行一次等耗时 argon2（verifyDummy）；
  *   - 失败计数/锁定走 auth_failures（scope=login），429 带 Retry-After；
@@ -23,6 +23,16 @@ const changePasswordSchema = z.object({
   new_password: z.string().min(1).max(256),
 });
 
+const registerSchema = z.object({
+  user_id: z.string().min(3).max(64),
+  password: z.string().min(1).max(256),
+  nickname: z.string().max(32).optional(),
+});
+
+/** 注册防刷：每 IP 10 分钟最多 20 次（nginx 层另有 IP 限制；成功/失败均计数）。 */
+const REGISTER_WINDOW_MS = 10 * 60 * 1000;
+const REGISTER_MAX_PER_IP = 20;
+
 function parseOrThrow(request, schema, statusCode, code) {
   const parsed = schema.safeParse(request.body ?? {});
   if (!parsed.success) throw new AppError(statusCode, code);
@@ -31,6 +41,92 @@ function parseOrThrow(request, schema, statusCode, code) {
 
 export function registerAuthRoutes(app, deps) {
   const { db, audit, tokens, lockout, lockoutPolicies, emqx } = deps;
+  /** 注册限流桶（单实例内存；多实例需换共享存储，nginx 层兜底）。 */
+  const registerBuckets = new Map();
+
+  /** 记录一次注册请求；超限返回需等待秒数（0=放行）。 */
+  function consumeRegister(ip, nowMs) {
+    const windowStart = nowMs - REGISTER_WINDOW_MS;
+    const timestamps = (registerBuckets.get(ip) ?? []).filter((ts) => ts > windowStart);
+    if (timestamps.length >= REGISTER_MAX_PER_IP) {
+      const retryAfter = Math.max(1, Math.ceil((timestamps[0] + REGISTER_WINDOW_MS - nowMs) / 1000));
+      registerBuckets.set(ip, timestamps);
+      return retryAfter;
+    }
+    timestamps.push(nowMs);
+    registerBuckets.set(ip, timestamps);
+    if (registerBuckets.size > 10_000) {
+      for (const [key, list] of registerBuckets) {
+        if (list.every((ts) => ts <= windowStart)) registerBuckets.delete(key);
+      }
+    }
+    return 0;
+  }
+
+  // P0 POST /api/auth/register — 家长自助注册（契约 §6.2；token_version=1；nickname 可选 ≤32）
+  app.post('/api/auth/register', async (request, reply) => {
+    const ip = typeof request.ip === 'string' ? request.ip : 'unknown';
+    const retryAfter = consumeRegister(ip, Date.now());
+    if (retryAfter > 0) {
+      throw new AppError(429, 'too_many_requests', {
+        message: 'too many registration attempts',
+        headers: { 'retry-after': String(retryAfter) },
+      });
+    }
+
+    const parsed = registerSchema.safeParse(request.body ?? {});
+    if (!parsed.success) {
+      throw new AppError(400, 'invalid_request', {
+        message: parsed.error.issues.map((issue) => `${issue.path.join('.') || 'body'}: ${issue.message}`).join('; '),
+      });
+    }
+    const userId = parsed.data.user_id;
+    if (!ID_RE.test(userId)) throw new AppError(400, 'invalid_request', { message: 'invalid_user_id' });
+
+    // 密码策略复用现有 P2 规则（≥10 位且含字母+数字）
+    const strength = checkPasswordStrength(parsed.data.password);
+    if (!strength.ok) throw new AppError(400, 'weak_password', { message: `password_${strength.reason}` });
+
+    const nickname = typeof parsed.data.nickname === 'string' ? parsed.data.nickname.trim() : '';
+    const nick = nickname.length > 0 ? nickname : null;
+    if (nick !== null && nick.length > 32) throw new AppError(400, 'invalid_request', { message: 'nickname_too_long' });
+
+    // 唯一性：parent 主键 + devices 主键（避免与设备 ID 同名造成 MQTT 裸 ID 歧义）。
+    // 两种冲突统一 409 user_exists，不暴露具体冲突对象。
+    const conflict = await db.query(
+      'SELECT 1 FROM parents WHERE user_id = $1 UNION ALL SELECT 1 FROM devices WHERE device_id = $1 LIMIT 1',
+      [userId],
+    );
+    if (conflict.rows.length > 0) throw new AppError(409, 'user_exists');
+
+    const passwordHash = await hashSecret(parsed.data.password);
+    try {
+      await db.query(
+        "INSERT INTO parents (user_id, password_hash, nickname, status, token_version) VALUES ($1, $2, $3, 'active', 1)",
+        [userId, passwordHash, nick],
+      );
+    } catch (error) {
+      if (error && error.causeCode === '23505') throw new AppError(409, 'user_exists');
+      throw error;
+    }
+
+    const issued = tokens.issue({ userId, tokenVersion: 1 });
+    audit.writeBestEffort({
+      actorType: 'parent',
+      actorId: userId,
+      action: 'auth.register',
+      result: 'ok',
+      ip,
+      detail: { nickname: nick },
+    });
+    request.log.info({ event: 'auth.register', result: 'allow', user_id: userId }, 'register ok');
+    return reply.code(201).send({
+      token: issued.token,
+      token_expires_at: issued.expiresAt.toISOString(),
+      user_id: userId,
+      request_id: request.id,
+    });
+  });
 
   // P1 POST /api/auth/login
   app.post('/api/auth/login', async (request, reply) => {

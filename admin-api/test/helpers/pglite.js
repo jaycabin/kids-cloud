@@ -14,10 +14,11 @@ const ADMIN_EXAM_SCHEMA_PATH = fileURLToPath(new URL('../../sql/003_exam.sql', i
 const ADMIN_TELEMETRY_SCHEMA_PATH = fileURLToPath(new URL('../../sql/004_telemetry.sql', import.meta.url));
 const ADMIN_OTA_APPVER_SCHEMA_PATH = fileURLToPath(new URL('../../sql/005_ota_appver.sql', import.meta.url));
 const ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH = fileURLToPath(new URL('../../sql/006_telemetry_categories.sql', import.meta.url));
+const ADMIN_PARENTS_NICKNAME_SCHEMA_PATH = fileURLToPath(new URL('../../sql/007_parents_nickname.sql', import.meta.url));
 
 /**
  * @param {{withSchema?: boolean}} [options]
  */
 export async function createPgliteDb({ withSchema = true } = {}) {
-  return createAdapter({ schemaFiles: withSchema ? [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH] : [] });
+  return createAdapter({ schemaFiles: withSchema ? [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH, ADMIN_PARENTS_NICKNAME_SCHEMA_PATH] : [] });
 }

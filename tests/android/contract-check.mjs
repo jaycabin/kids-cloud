@@ -1142,17 +1142,18 @@ try {
 
   // 5 Tab（自绘底部导航）
   const navView = v2Read('widgets/BottomNavView.kt');
-  must('底部导航 5 Tab：首页/管控/统计/计划/我的', navView, /listOf\("首页", "管控", "统计", "计划", "我的"\)/);
+  must('底部导航 3 Tab：首页/管控/我的', navView, /listOf\("首页", "管控", "我的"\)/);
   must('底部导航 Canvas 自绘（onDraw）', navView, /class BottomNavView[\s\S]{0,3000}override fun onDraw\(/);
   must('管控 Tab 有自绘图标（盾牌）', navView, /drawControl\(/);
 
   // MainActivity：5 Tab + 真实接线
   const mainActivity = v2Read('MainActivity.kt');
   must(
-    'MainActivity 5 个 Tab 页面（首页/管控/统计/计划/我的）',
+    'MainActivity 3 个 Tab 页面（首页/管控/我的）',
     mainActivity,
-    /HomePage\.build[\s\S]{0,200}ControlPage\.build[\s\S]{0,200}StatsPage\.build[\s\S]{0,200}PlanPage\.build[\s\S]{0,200}ProfilePage\.build/,
+    /HomePage\.build[\s\S]{0,200}ControlPage\.build[\s\S]{0,200}ProfilePage\.build/,
   );
+  mustNot('统计/计划不再进入底部导航', mainActivity, /StatsPage\.build|PlanPage\.build/);
   must('MainActivity 复用真实 MQTT（MqttForegroundService/MqttManager）', mainActivity, /MqttForegroundService\.start\(this\)[\s\S]{0,2500}MqttManager\.state/);
   must('MainActivity 真实设备列表（V2RealRepository.loadDevices）', mainActivity, /V2RealRepository\.loadDevices\(\)/);
   must('MainActivity 真实指令走 TransportRouter（LAN 优先/云端回退）', mainActivity, /TransportRouter\.execute\(/);
@@ -1162,17 +1163,14 @@ try {
   // 管控中心
   const controlPage = v2Read('ControlPage.kt');
   must('管控中心存在（第 2 个 Tab 页面）', controlPage, /object ControlPage/);
-  must('管控中心：设备快捷操作（断网/放行30分/答题）', controlPage, /"断网"[\s\S]{0,1200}"放行30分"[\s\S]{0,1200}"答题/);
-  must(
-    '管控中心：应用管控/时段计划/网络与访客/答题设置 入口',
-    controlPage,
-    /应用管控[\s\S]{0,2500}时段计划[\s\S]{0,2500}网络与访客[\s\S]{0,2500}答题设置/,
-  );
+  must('管控中心：断网/限时放行/答题开启关闭', controlPage, /"断网"[\s\S]{0,1500}"限时放行"[\s\S]{0,1500}"开启答题"[\s\S]{0,1500}"关闭答题"/);
+  must('管控中心：应用与分类入口', controlPage, /"应用与分类"/);
+  mustNot('管控中心不再显示时段/访客/答题设置等旧入口', controlPage, /时段计划|网络与访客|答题设置|示例|演示/);
   must('管控中心：真实指令走 host.quickAction（MQTT）', controlPage, /quickAction\(/);
 
   // 首页设备卡 4 个快捷动作 + 排版
   const homePage = v2Read('HomePage.kt');
-  must('首页设备卡 4 快捷动作：断网/放行30分/应用/详情', homePage, /"断网"[\s\S]{0,1200}"放行30分"[\s\S]{0,1200}"应用"[\s\S]{0,1200}"详情"/);
+  must('首页设备卡：主按钮断网/恢复上网 + 查看详情', homePage, /"恢复上网"[\s\S]{0,600}"断网"[\s\S]{0,1500}"查看详情"/);
   must('首页设备动作 >=48dp 点击区', homePage, /V2\.dp\(ctx, 48f\)/);
   must('首页真实设备卡（RealDevice）与示例设备卡共用', homePage, /realDeviceCard|RealDevice/);
 
@@ -1187,10 +1185,10 @@ try {
   const loginActivity = v2Read('LoginActivity.kt');
   must('新 UI 登录页（家长登录）', loginActivity, /class LoginActivity[\s\S]{0,4000}家长登录/);
   must('登录页复用真实登录（V2RealRepository.login）', loginActivity, /V2RealRepository\.login\(/);
-  must('登录页服务器设置：API 基址/MQTT host/端口可改', loginActivity, /API 基址[\s\S]{0,2500}MQTT host[\s\S]{0,2500}MQTT 端口/);
-  must('服务器设置持久化（ServerSettings.save）', loginActivity, /ServerSettings\.save\(/);
-  must('登录页「体验演示（本地数据，不联网）」入口', loginActivity, /体验演示/);
-  must('登录错误可操作（服务器/认证错误提示）', loginActivity, /无法连接服务器|请检查服务器设置/);
+  must('登录页只保留品牌/账号/密码/登录/注册入口', loginActivity, /家长登录[\s\S]{0,600}新用户？创建账号/);
+  mustNot('登录页不再含服务器/MQTT/演示/LAN 入口', loginActivity, /ServerSettings|MQTT|体验演示|enterDemo|LanController|局域网直连/);
+  must('登录错误友好提示（不出现服务器/MQTT 术语）', loginActivity, /账号或密码不正确[\s\S]{0,800}网络不稳定/);
+  must('登录页品牌/关于 7 连点隐藏入口', loginActivity, /secretTaps >= 7[\s\S]{0,300}DeveloperSettingsActivity/);
 
   // 服务设置与真实仓库
   const serverSettings = v2Read('ServerSettings.kt');
@@ -1320,7 +1318,8 @@ try {
   must('免打扰跨零点规则 + 类型订阅（纯逻辑）', v2Read('AlertEvent.kt'), /fun withinDnd\([\s\S]{0,600}fun shouldNotify\(/);
   must('告警去重（eventId / 10 分钟窗口）', v2Read('AlertStore.kt'), /it\.eventId == event\.eventId/);
   must('首页红点入口（告警未读）', v2Read('HomePage.kt'), /alertEntry\([\s\S]{0,600}unreadCount\(\)/);
-  must('我的：告警中心/通知设置/检查更新入口', v2Read('ProfilePage.kt'), /告警中心[\s\S]{0,800}通知设置[\s\S]{0,800}检查更新/);
+  must('我的：添加设备/切换设备/帮助/关于', v2Read('ProfilePage.kt'), /添加设备[\s\S]{0,800}切换设备[\s\S]{0,800}帮助[\s\S]{0,800}关于小树守护/);
+  must('我的：账号卡片', v2Read('ProfilePage.kt'), /家长账号/);
   must('通知设置可打开系统通知设置', v2Read('NotificationSettingsActivity.kt'), /ACTION_APP_NOTIFICATION_SETTINGS/);
 
   // MQTT usr 事件订阅
@@ -1375,20 +1374,20 @@ try {
   mustNot('统计页真实模式不再使用「查看示例」占位', statsPage, /查看示例（示例数据）/);
 
   const homePage = v2Read('HomePage.kt');
-  must('首页设备卡真实今日网络时长（summary）', homePage, /todayMinutes\(summary, device\.id\)[\s\S]{0,500}网络时长口径/);
+  must('首页设备卡只显示名称/在线状态/主操作/详情', homePage, /realDeviceCard[\s\S]{0,1500}断网[\s\S]{0,1000}查看详情/);
   must('首页刷新按模式刷新（云端设备+遥测 / LAN-only 仅本地 status）', homePage, /refreshDevicesForCurrentMode\(\)/);
   const mainActivity = read('app/src/main/java/com/kidscloud/app/v2/MainActivity.kt');
   must('MainActivity 拉取 30 天遥测并缓存', mainActivity, /fun refreshTelemetry\(\)[\s\S]{0,900}telemetrySummary\(30\)[\s\S]{0,600}realSummary = summary/);
 
   const cloudCatalog = v2Read('CloudActionCatalog.kt');
-  must('云端动作白名单：app.block/app.allow/category.block/category.allow', cloudCatalog, /APP_BLOCK[\s\S]{0,200}APP_ALLOW[\s\S]{0,200}CATEGORY_BLOCK[\s\S]{0,200}CATEGORY_ALLOW/);
+  must('云端动作白名单：net/quiz + app/category', cloudCatalog, /NET_BLOCK[\s\S]{0,300}QUIZ_ENABLE[\s\S]{0,300}APP_BLOCK[\s\S]{0,200}APP_ALLOW[\s\S]{0,200}CATEGORY_BLOCK[\s\S]{0,200}CATEGORY_ALLOW/);
   must('动作参数约束（≤20 项/±分钟 1–240/类别合法）', cloudCatalog, /MAX_ITEMS = 20[\s\S]{0,5000}request\.minutes !in 1\.\.240/);
   const deviceDetail = v2Read('DeviceDetailActivity.kt');
   must('设备详情按类别阻断/放行走 TransportRouter（LAN 先，云端 /api/device/actions 回退）', deviceDetail, /confirmCloudAction\([\s\S]{0,1200}TransportRouter\.executeCloudAction/);
-  must('设备详情二次确认 + 结果回显（routed.message）', deviceDetail, /AlertDialog\.Builder\(this\)[\s\S]{0,600}CloudActionCatalog\.describe[\s\S]{0,1800}routed\.message/);
-  must('设备详情应用级 app.block 入口（输入 app key）', deviceDetail, /showAppKeyDialog[\s\S]{0,600}appBlock\/app\.allow|输入应用 key/);
+  must('设备详情二次确认 + 人话结果回显', deviceDetail, /AlertDialog\.Builder\(this\)[\s\S]{0,600}CloudActionCatalog\.describe[\s\S]{0,1800}操作失败，请稍后重试/);
+  must('设备详情应用级限制入口（输入应用标识）', deviceDetail, /private fun showAppKeyDialog[\s\S]{0,1600}CloudActionCatalog\.appBlock/);
   const controlPage = v2Read('ControlPage.kt');
-  must('管控中心应用管控入口打开设备详情应用 Tab（正式版）', controlPage, /realDevices\.isNotEmpty\(\)[\s\S]{0,300}openDeviceDetail\(DemoV2Data\.realDevices\.first\(\)\.id, 1\)/);
+  must('管控中心应用与分类入口打开设备详情应用 Tab', controlPage, /openDeviceDetail\(device\.id, 1\)/);
 
   const eventSync = v2Read('EventSyncClient.kt');
   must('EventSyncClient 使用 /api/events?since= 分页 + 合并 next_since', eventSync, /V2RealRepository\.events\(since, limit = 100\)[\s\S]{0,1200}mergePages/);
@@ -1500,10 +1499,10 @@ must('Keystore MasterKey AES256_GCM', tokenStore, /KeyScheme\.AES256_GCM/);
   must('TransportRouter：LAN 优先 + 云端回退', router, /LanController\.canAttempt[\s\S]{0,5000}executeCloud\(/);
   must('同一 commandId 用于 LAN 与云端 MQTT', router, /val commandId = LanCommandIds\.newId\(\)[\s\S]{0,8000}MqttManager\.executeCommand\(deviceId, action, params, commandId = commandId\)/);
   must('LAN 业务 1002 不重复下发（firmwareUnsupported）', router, /ack\.code == 1002[\s\S]{0,500}firmwareUnsupported = true/);
-  must('应用/类别阻断走统一 Router（LAN 先、云端 actions 回退）', router, /executeCloudAction[\s\S]{0,600}PARENT_CLOUD_ACTIONS/);
+  must('产品化 D：家长动作全部走 /api/device/actions（LAN 先，云端 REST 回退）', router, /action in CloudActionCatalog\.PARENT_CLOUD_ACTIONS[\s\S]{0,1500}V2RealRepository\.deviceAction\(deviceId, request\)/);
   must('LAN 失败明确提示“已回退云端”', router, /局域网不可用，已回退云端/);
   must('OTA 经 TransportRouter（ota.update）', router, /fun otaUpdate\([\s\S]{0,500}ota\.update/);
-  must('设备详情状态页标注 OTA/统一通道', read('app/src/main/java/com/kidscloud/app/v2/DeviceDetailActivity.kt'), /固件 OTA[\s\S]{0,400}TransportRouter/);
+  must('设备详情显示家长可读的操作记录', read('app/src/main/java/com/kidscloud/app/v2/DeviceDetailActivity.kt'), /操作记录/);
 
   const mqtt = read('app/src/main/java/com/kidscloud/app/mqtt/MqttManager.kt');
   const commandBuilder = read('app/src/main/java/com/kidscloud/app/command/CommandBuilder.kt');
@@ -1523,8 +1522,9 @@ mustNot('network_security_config 未开放全局 cleartext', nscActive, /clearte
   must('MainActivity 本地-only 模式（无云端登录可进主界面）', mainActivity, /lanOnly[\s\S]{0,600}initLanOnly/);
   must('MainActivity 快捷动作走 TransportRouter', mainActivity, /fun quickAction[\s\S]{0,1200}TransportRouter\.execute/);
   const login = read('app/src/main/java/com/kidscloud/app/v2/LoginActivity.kt');
-  must('登录页「局域网直连（无需服务器）」入口', login, /局域网直连（无需服务器）/);
-  must('Home 显示传输方式标识（局域网直连/云端）', read('app/src/main/java/com/kidscloud/app/v2/HomePage.kt'), /host\.transportLabel\(\)/);
+  must('LAN 配对/直连接口移入隐藏开发者设置', read('app/src/main/java/com/kidscloud/app/v2/DeveloperSettingsActivity.kt'), /局域网配对 \/ 多设备管理[\s\S]{0,300}LanPairActivity/);
+  mustNot('登录页不再出现局域网直连入口', login, /局域网直连/);
+  mustNot('首页主流程不显示连接方式/技术标识', read('app/src/main/java/com/kidscloud/app/v2/HomePage.kt'), /transportLabel|realMqttLabel|MQTT|局域网/);
   must('设备详情应用/类别阻断走 TransportRouter', read('app/src/main/java/com/kidscloud/app/v2/DeviceDetailActivity.kt'), /TransportRouter\.executeCloudAction/);
 
   const runner = read('../tests/android/run-jvm-tests.sh');
@@ -1634,9 +1634,9 @@ try {
 
   // M3 UI：配对页列表/切换/测试/启停/解除；首页/设备页入口
   must('M3 配对页多设备列表 + 设为当前/测试/启停/解除', pairActivity, /pairingBlock\([\s\S]{0,1900}设为当前[\s\S]{0,1600}测试[\s\S]{0,600}停用[\s\S]{0,600}解除/);
-  must('M3 首页「局域网 N 台」多设备管理入口', v2Read('HomePage.kt'), /局域网 " \+ lanCount \+ " 台[\s\S]{0,300}openLanPairing\(\)/);
-  must('M3 设备详情显示每设备通道 + 局域网设备管理', v2Read('DeviceDetailActivity.kt'), /TransportRouter\.label\(this, device\.id\)[\s\S]{0,600}LanPairActivity\.intent\(this\)/);
-  must('M3 我的页显示已配对 N 台', v2Read('ProfilePage.kt'), /已配对 " \+ lanAll\.size \+ " 台/);
+  must('M3 多设备管理入口在隐藏开发者设置页', v2Read('DeveloperSettingsActivity.kt'), /局域网配对 \/ 多设备管理[\s\S]{0,300}LanPairActivity\.intent/);
+  mustNot('设备详情主流程不再出现局域网设备管理', v2Read('DeviceDetailActivity.kt'), /LanPairActivity|局域网设备管理|局域网直连/);
+  mustNot('我的页不再出现局域网直连入口', v2Read('ProfilePage.kt'), /局域网直连|LanController/);
   must('M3 LAN-only 设备列表来自全部已配对设备（current 优先）', mainActivity, /private fun applyLanStatuses\([\s\S]{0,600}LanController\.pairings\(this\)[\s\S]{0,600}activeId/);
   must('M3 云端设备刷新路径保持独立（不受 LAN 多配对影响）', mainActivity, /V2RealRepository\.loadDevices\(\)[\s\S]{0,300}MqttManager\.setDevices\(devices\.map/);
 
@@ -1668,9 +1668,9 @@ try {
   must('S10 JVM 时区回归单测（+08/-05:30/无时区）', read('app/src/test/java/com/kidscloud/app/net/Iso8601Test.kt'), /parsesPositiveOffsetAsUtc[\s\S]{0,600}parsesNegativeOffsetAsUtc[\s\S]{0,600}missingOrInvalidTimezoneFailsClosed/);
   must('S10 runner 纳入 Iso8601 与单测', read('../tests/android/run-jvm-tests.sh'), /net\/Iso8601\.kt[\s\S]{0,3000}net\/Iso8601Test\.kt/);
 
-  // S11：登录保存设置比较 API/MQTT host/port
-  must('S11 登录保存设置比较 API + MQTT host + MQTT port', v2Read('LoginActivity.kt'), /apiText != ServerSettings\.apiBaseUrl\(this\) \|\|[\s\S]{0,200}mqttHostText != ServerSettings\.mqttHost\(this\)[\s\S]{0,200}mqttPortText != ServerSettings\.mqttPort\(this\)\.toString\(\)/);
-  must('S11 任一变化或已自定义即保存三字段', v2Read('LoginActivity.kt'), /if \(ServerSettings\.isCustomized\(this\) \|\| settingsChanged\)[\s\S]{0,200}saveSettings\(\)/);
+  // S11：服务器设置迁入开发者页；保存时校验并写入三字段（不存在只改 MQTT 不生效的问题）
+  must('S11 开发者设置保存 API + MQTT host + MQTT port 三字段', v2Read('DeveloperSettingsActivity.kt'), /fun saveSettings\(\)[\s\S]{0,1500}ServerSettings\.save\(this, api, host, port\)/);
+  must('S11 保存入口调用 saveSettings（校验后写入）', v2Read('DeveloperSettingsActivity.kt'), /save\.setOnClickListener[\s\S]{0,500}saveSettings\(\)/);
 } catch (e) {
   bad('V. 批次2（M3 + S07–S11）检查', String(e.message || e));
 }
@@ -1749,6 +1749,108 @@ try {
   must('S20 登出清空 ack 队列', mainActivity, /clearAccountScopedCaches\(\)[\s\S]{0,1600}AckQueue\.clear\(this\)/);
 } catch (e) {
   bad('W. 批次3（S12/S13/S14/S15/S16/S17/S19/S20）检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// X. 产品化改版：登录/引导/3 Tab/家长动作 REST（A–D）
+// ---------------------------------------------------------------------------
+try {
+  const v2Dir = A('app/src/main/java/com/kidscloud/app/v2');
+  const v2Read = (rel) => {
+    const file = path.join(v2Dir, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const apiClient = read('app/src/main/java/com/kidscloud/app/net/ApiClient.kt');
+  const deviceRepo = read('app/src/main/java/com/kidscloud/app/data/DeviceRepository.kt');
+  const realRepo = v2Read('V2RealRepository.kt');
+  const login = v2Read('LoginActivity.kt');
+  const onboarding = v2Read('OnboardingActivity.kt');
+  const devSettings = v2Read('DeveloperSettingsActivity.kt');
+  const home = v2Read('HomePage.kt');
+  const control = v2Read('ControlPage.kt');
+  const profile = v2Read('ProfilePage.kt');
+  const main = v2Read('MainActivity.kt');
+  const nav = v2Read('widgets/BottomNavView.kt');
+  const manifest = read('app/src/main/AndroidManifest.xml');
+  const cloudCatalog = v2Read('CloudActionCatalog.kt');
+  const router = read('app/src/main/java/com/kidscloud/app/lan/TransportRouter.kt');
+
+  const stringLiterals = (text) => text.match(/"(?:[^"\\\\]|\\\\.)*"/g) || [];
+  const loginProfileCopy = stringLiterals(login).concat(stringLiterals(profile)).join('\n');
+  const homeCopy = stringLiterals(home).join('\n');
+  const profileCopy = stringLiterals(profile).join('\n');
+
+  // A. 登录/注册/隐藏开发者
+  check('A 登录页只保留品牌/账号/密码/登录/注册结构', /家长登录/.test(login) && /新用户？创建账号/.test(login) && /V2RealRepository\.login\(/.test(login) && /V2RealRepository\.register\(/.test(login));
+  check('A 登录页无服务器/MQTT/演示/LAN/引导入口代码', !/ServerSettings|LanController|enterDemo|体验演示|局域网直连/.test(login));
+  must('A 注册接口 POST /api/auth/register（user_id/password）', apiClient, /\/api\/auth\/register[\s\S]{0,200}put\("user_id"[\s\S]{0,200}put\("password"/);
+  must('A 注册成功后保存会话（token + MQTT 密码）', deviceRepo, /suspend fun register\([\s\S]{0,600}tokenStore\.saveSession[\s\S]{0,300}saveMqttPassword/);
+  must('A V2RealRepository 暴露 register（UI 可调用）', realRepo, /suspend fun register\(userId: String, password: String\)/);
+  check('A 登录/引导注册错误按友好提示（不出现服务器/MQTT）', /账号或密码不正确/.test(login) && /网络不稳定/.test(login) && /注册未成功|注册暂时不可用/.test(onboarding));
+  check('A 7 连点品牌/关于进入开发者设置（Login）', /secretTaps >= 7/.test(login) && /DeveloperSettingsActivity/.test(login));
+  check('A 7 连点版本号进入开发者设置（我的）', /versionTaps >= 7/.test(profile) && /openDeveloperSettings\(\)/.test(profile));
+  check('A 开发者设置含服务器/MQTT/演示/局域网/构建信息', /ServerSettings\.apiBaseUrl/.test(devSettings) && /MQTT host/.test(devSettings) && /演示模式/.test(devSettings) && /LanPairActivity/.test(devSettings) && /构建信息/.test(devSettings));
+  check('A 主流程页面无可见开发者入口文案', !/开发者设置|开发者模式/.test(loginProfileCopy));
+  must('A Manifest 声明隐藏开发者页（exported=false）', manifest, /android:name="\.v2\.DeveloperSettingsActivity"[\s\S]{0,200}android:exported="false"/);
+  check('A 服务器设置保存校验 https/端口（S11 逻辑迁入开发者页）', /fun saveSettings\(\)/.test(devSettings) && /https:\/\//.test(devSettings) && /val error = saveSettings\(\)/.test(devSettings));
+
+  // B. 新用户引导
+  check('B OnboardingActivity 存在且 4 步内容齐全', /class OnboardingActivity/.test(onboarding) && /欢迎使用小树守护/.test(onboarding) && /插电并连接 Wi-Fi/.test(onboarding) && /创建账号或登录/.test(onboarding) && /添加你的设备/.test(onboarding));
+  check('B 引导可跳过', /跳过引导/.test(onboarding) && /OnboardingPrefs\.markDone/.test(onboarding));
+  check('B 引导账号步骤可注册或登录', /submitAccount\(register = true/.test(onboarding) && /submitAccount\(register = false/.test(onboarding) && /V2RealRepository\.register/.test(onboarding) && /V2RealRepository\.login/.test(onboarding));
+  check('B 引导绑定步骤调现有 /api/bind（V2RealRepository.bindDevice）', /V2RealRepository\.bindDevice\(deviceId, code\)/.test(onboarding) && /suspend fun bindDevice\([\s\S]{0,300}repo\.bindDevice/.test(realRepo));
+  must('B 引导仅首次且无会话时弹出', login, /OnboardingPrefs\.isDone\(this\)[\s\S]{0,300}OnboardingActivity/);
+  must('B 已有会话标记完成、不重复弹', login, /V2RealRepository\.hasSession\(this\)[\s\S]{0,300}OnboardingPrefs\.markDone\(this\)/);
+  must('B 已有设备自动完成引导', main, /if \(devices\.isNotEmpty\(\)\) OnboardingPrefs\.markDone/);
+  check('B 引导持久化标记（SharedPreferences）', /object OnboardingPrefs/.test(v2Read('OnboardingPrefs.kt')) && /markDone/.test(v2Read('OnboardingPrefs.kt')));
+  must('B Manifest 声明引导页（exported=false）', manifest, /android:name="\.v2\.OnboardingActivity"[\s\S]{0,200}android:exported="false"/);
+  check('B 引导流程无技术词（MQTT/服务器/节点/回执/端侧）', !/mqtt|MQTT|服务器|节点|回执|端侧/.test(onboarding));
+
+  // C. 主界面干净：3 Tab、首页、管控、我的、主流程文案扫描
+  check('C 底部导航仅 3 Tab（首页/管控/我的）', /listOf\("首页", "管控", "我的"\)/.test(nav) && /drawIcon\([\s\S]{0,300}else -> drawProfile/.test(nav));
+  check('C MainActivity 仅 3 个页面映射，统计/计划不在导航', /0 -> HomePage\.build[\s\S]{0,200}1 -> ControlPage\.build[\s\S]{0,200}else -> ProfilePage\.build/.test(main) && !/StatsPage\.build|PlanPage\.build/.test(main));
+  check('C 首页：无设备显示添加设备大卡片', /addDeviceCard/.test(home) && /添加设备/.test(home) && /realDevices\.isEmpty\(\)[\s\S]{0,200}addDeviceCard/.test(home));
+  check('C 首页：设备卡=名称+在线/离线+断网/恢复上网+查看详情', /realDeviceCard/.test(home) && /断网/.test(home) && /恢复上网/.test(home) && /查看详情/.test(home) && /在线/.test(home) && /离线/.test(home));
+  check('C 首页无统计/在线率/连接方式/刷新等技术信息', !/今日概览|已绑定|在线率|transportLabel|realMqttLabel|刷新/.test(homeCopy));
+  check('C 管控页仅骨干：断网/限时放行/答题开启关闭/应用与分类', /限时放行/.test(control) && /开启答题/.test(control) && /关闭答题/.test(control) && /应用与分类/.test(control) && /chooseMinutes/.test(control));
+  check('C 管控页去掉长技术说明/旧入口/示例提示', !/时段计划|网络与访客|答题设置|示例|演示|MQTT|服务器|command_jobs/.test(control));
+  check('C 管控/首页/我的不显示内部动作名（net.block 等仅作内部参数）', !/V2\.(?:btn|text|h2|body|caption|chip)\([^\n]*"(?:net|quiz|app|category)\./.test(control + home + profile));
+  check('C 我的：账号/添加设备/切换设备/帮助/关于，版本号连点入口隐藏', /家长账号/.test(profile) && /添加设备/.test(profile) && /切换设备/.test(profile) && /帮助/.test(profile) && /关于小树守护/.test(profile) && /versionTaps/.test(profile));
+  check('C 我的不再含服务器/局域网/演示/示例入口', !/服务器|局域网直连|演示|示例|检查更新|告警中心/.test(profileCopy));
+
+  // 主流程文案扫描（开发者设置页除外）：字符串字面量不得出现 mqtt/服务器/演示/示例/局域网直连
+  const mainFlowFiles = [
+    'LoginActivity.kt', 'OnboardingActivity.kt', 'HomePage.kt', 'ControlPage.kt', 'ProfilePage.kt',
+    'MainActivity.kt', 'DeviceDetailActivity.kt', 'AlertCenterActivity.kt', 'widgets/BottomNavView.kt',
+  ];
+  const copyOffenders = [];
+  for (const rel of mainFlowFiles) {
+    const text = v2Read(rel);
+    const literals = text.match(/"(?:[^"\\]|\\.)*"/g) || [];
+    for (const literal of literals) {
+      if (/mqtt|服务器|演示|示例|局域网直连/i.test(literal)) copyOffenders.push(rel + ': ' + literal.slice(0, 60));
+    }
+  }
+  check('C 主流程文案无 mqtt/服务器/演示/示例/局域网直连（开发者页除外）', copyOffenders.length === 0, copyOffenders.join('; '));
+  check('C 开发者设置页可含上述技术文案（白名单）', /服务器设置/.test(devSettings) && /局域网直连/.test(devSettings) && /演示模式/.test(devSettings));
+
+  // D. 家长动作全部经 bind-api /api/device/actions（商家可见）；LAN 仍优先；S19 保留
+  must('D 家长动作清单含 net/quiz/app/category 全部', cloudCatalog, /NET_BLOCK[\s\S]{0,200}NET_ALLOW[\s\S]{0,200}QUIZ_ENABLE[\s\S]{0,200}QUIZ_DISABLE[\s\S]{0,200}QUIZ_UNLOCK[\s\S]{0,200}QUIZ_EXTEND[\s\S]{0,300}APP_BLOCK[\s\S]{0,100}APP_ALLOW[\s\S]{0,100}CATEGORY_BLOCK[\s\S]{0,100}CATEGORY_ALLOW/);
+  must('D CloudActionRequest 可带 minutes', cloudCatalog, /val minutes: Int\? = null/);
+  must('D fromAction 支持 net/quiz 动作（保留 minutes）', cloudCatalog, /fun fromAction\([\s\S]{0,1000}NET_BLOCK -> netBlock\(minutes\)[\s\S]{0,800}QUIZ_UNLOCK -> quizUnlock\(minutes\)/);
+  must('D TransportRouter 家长动作全走 V2RealRepository.deviceAction（REST）', router, /if \(action in CloudActionCatalog\.PARENT_CLOUD_ACTIONS\)[\s\S]{0,1600}V2RealRepository\.deviceAction\(deviceId, request\)/);
+  must('D MQTT 仅保留给非家长动作（ota.update 兼容）', router, /非家长动作（如 ota\.update）[\s\S]{0,400}MqttManager\.executeCommand/);
+  mustNot('D 不再按 app/category 特例绕过统一 REST', router, /cloudRequest != null && cloudRequest\.action in CloudActionCatalog\.PARENT_CLOUD_ACTIONS/);
+  mustNot('D 家长动作不再有直接 MQTT 分支', router, /if \(action in CloudActionCatalog\.PARENT_CLOUD_ACTIONS\) \{[\s\S]{0,1200}MqttManager\.executeCommand/);
+  must('D 保留 S19：成功需 ok && published', router, /succeeded = ack\.ok && ack\.published/);
+  must('D LAN 优先逻辑保留（canAttempt → execute）', router, /LanController\.canAttempt\(context, deviceId\)[\s\S]{0,800}LanController\.execute\(context, deviceId/);
+  must('D MainActivity 快捷动作经 TransportRouter 且带 minutes', main, /fun quickAction\([\s\S]{0,1200}TransportRouter\.execute\(this@MainActivity, deviceId, action, params\)/);
+  mustNot('D MainActivity 不直接 MQTT/REST 下发家长动作', main, /MqttManager\.executeCommand|V2RealRepository\.execute\(/);
+  must('D MainActivity 动作结果只显示人话（无 MQTT/云端/局域网术语）', main, /private fun humanResult[\s\S]{0,1000}操作失败，请检查网络后重试/);
+  must('D CloudActionCatalog 白名单/描述 JVM 单测覆盖 net/quiz', read('app/src/test/java/com/kidscloud/app/v2/CloudActionCatalogTest.kt'), /dNetAndQuizActionsKeepMinutes[\s\S]{0,1200}fromAction\("net\.block"\)/);
+} catch (e) {
+  bad('X. 产品化改版（A–D）检查', String(e.message || e));
 }
 
 // ---------------------------------------------------------------------------

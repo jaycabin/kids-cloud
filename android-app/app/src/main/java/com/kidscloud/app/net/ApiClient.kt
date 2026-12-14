@@ -137,6 +137,31 @@ class ApiClient(
         )
     }
 
+    /** 产品化 A：新用户注册（POST /api/auth/register，{user_id,password} 返回 token；后端未上线时按普通错误提示）。 */
+    suspend fun register(userId: String, password: String): SessionToken = io {
+        val body = JSONObject()
+            .put("user_id", userId)
+            .put("password", password)
+        val result = callAndRead(newJsonRequest("POST", "/api/auth/register", body, authenticated = false))
+        if (!result.isSuccessful) throw toHttpException(result)
+        val json = parseJsonObject(result.body)
+        val token = json.optString("token")
+        if (token.isBlank()) {
+            throw ApiException(
+                ApiErrorKind.BAD_RESPONSE,
+                result.code,
+                null,
+                "注册响应缺少 token，请稍后重试",
+                requestId = result.requestIdHeader,
+            )
+        }
+        SessionToken(
+            token = token,
+            userId = json.optString("user_id").ifBlank { userId },
+            expiresAtEpochMs = parseIso8601EpochMs(json.optString("token_expires_at")),
+        )
+    }
+
     suspend fun devices(): List<DeviceInfo> = io {
         val result = callAndRead(newJsonRequest("GET", "/api/devices", null, authenticated = true))
         if (!result.isSuccessful) throw toHttpException(result)

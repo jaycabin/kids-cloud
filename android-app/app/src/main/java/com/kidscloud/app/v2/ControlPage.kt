@@ -7,15 +7,8 @@ import androidx.appcompat.app.AlertDialog
 import com.kidscloud.app.R
 
 /**
- * 管控中心（task-36 新增第 2 个 Tab）：把家长最常用的管控前置，任何管控 ≤2 次点击。
- *
- * 结构：
- *  - 设备快捷操作行：每台设备一行，直接「断网 / 放行30分 / 答题」（真实模式走 MQTT 指令+回执）；
- *  - 2 列宫格入口：应用管控 / 时段计划 / 网络与访客 / 答题设置；
- *  - 底部：刷新 + 连接状态（真实模式）。
- *
- * 正式版：设备动作走真实 MQTT；应用/时段/访客/答题后端未就绪 → 打开对应页显示空态+示例。
- * demo 变体：全部为本地示例数据，操作即时生效。
+ * 产品化 C：管控页只保留家长最常用的骨干——
+ * 断网 / 限时放行 / 答题开启与关闭（简单时长选择）/ 应用与分类入口；不暴露内部动作名与技术说明。
  */
 object ControlPage {
 
@@ -25,205 +18,145 @@ object ControlPage {
         val root = V2.pageContent(ctx)
         page.addView(root)
 
-        if (DemoV2Data.isDemoMode) {
-            root.addView(
-                V2.banner(
-                    ctx,
-                    "演示模式 · 管控操作为本地示例，不联网、不操作真实设备",
-                    R.color.v2_brand_soft,
-                    R.color.v2_brand_dark,
-                ),
-            )
-        } else {
-            root.addView(V2.sampleTopBanner(ctx))
+        root.addView(V2.titleRow(ctx, "管控", "选一台设备，直接管"))
+
+        val devices = currentDevices()
+        if (devices.isEmpty()) {
+            val empty = V2.card(ctx)
+            empty.addView(V2.h2(ctx, "还没有设备"))
+            empty.addView(V2.body(ctx, "先添加家里的设备，就可以在这里管理上网和答题。"))
+            val add = V2.btn(ctx, "添加设备", V2.BtnStyle.BRAND)
+            add.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(ctx, 48f))
+            add.setOnClickListener { host.openAddDevice() }
+            empty.addView(add)
+            root.addView(empty)
+            return page
         }
 
-        root.addView(V2.titleRow(ctx, "管控中心", "常用管控前置，最多两步完成"))
+        val selectedId = DemoV2Data.controlDeviceId?.takeIf { id -> devices.any { it.id == id } } ?: devices.first().id
+        DemoV2Data.controlDeviceId = selectedId
+        val selected = devices.first { it.id == selectedId }
 
-        // 真实模式：刷新 + 连接状态
-        if (!DemoV2Data.isDemoMode) {
-            val status = V2.row(ctx)
-            status.setPadding(0, V2.dp(ctx, 4f), 0, V2.dp(ctx, 8f))
-            status.addView(V2.caption(ctx, "服务器：${DemoV2Data.realMqttLabel}"))
-            status.addView(V2.space(ctx, 12f))
-            val refresh = V2.chip(ctx, "刷新设备", false) { host.refreshDevicesForCurrentMode() }
-            status.addView(refresh)
-            root.addView(status)
-            if (DemoV2Data.realLoading) {
-                root.addView(V2.body(ctx, "正在加载设备…"))
+        if (devices.size > 1) {
+            val chips = V2.horizontalScroll(ctx)
+            val row = V2.row(ctx)
+            devices.forEach { device ->
+                row.addView(V2.chip(ctx, device.name, device.id == selectedId) {
+                    DemoV2Data.controlDeviceId = device.id
+                    host.refreshCurrentTab()
+                })
+                row.addView(V2.space(ctx, 8f))
             }
-            DemoV2Data.realError?.let { error ->
-                val card = V2.card(ctx)
-                card.addView(V2.h2(ctx, "设备加载失败"))
-                card.addView(V2.body(ctx, error))
-                val retry = V2.btn(ctx, "重试", V2.BtnStyle.SOFT)
-                retry.setOnClickListener { host.refreshRealDevices() }
-                card.addView(retry)
-                root.addView(card)
-            }
+            chips.addView(row)
+            root.addView(chips)
         }
 
-        root.addView(deviceQuickSection(ctx, host))
-        root.addView(entryGrid(ctx, host))
+        root.addView(deviceCard(ctx, host, selected))
+        root.addView(netCard(ctx, host, selected))
+        root.addView(quizCard(ctx, host, selected))
+        root.addView(appsCard(ctx, host, selected))
         return page
     }
 
-    private fun deviceQuickSection(ctx: Activity, host: MainActivity): View {
-        val wrap = V2.column(ctx)
-        wrap.addView(V2.sectionHeader(ctx, "设备快捷操作", "全部设备"))
+    private fun currentDevices(): List<DemoV2Data.RealDevice> {
         if (DemoV2Data.isDemoMode) {
-            DemoV2Data.devices.forEach { device -> wrap.addView(demoDeviceRow(ctx, host, device)) }
-        } else if (DemoV2Data.realDevices.isEmpty() && !DemoV2Data.realLoading && DemoV2Data.realError == null) {
-            wrap.addView(V2.body(ctx, "还没有绑定设备。请先在网页/旧版「设备列表」绑定，或点下方「查看示例」了解界面。"))
-        } else {
-            DemoV2Data.realDevices.forEach { device -> wrap.addView(realDeviceRow(ctx, host, device)) }
+            return DemoV2Data.devices.map { device ->
+                DemoV2Data.RealDevice(
+                    id = device.id,
+                    name = device.name,
+                    model = "",
+                    online = device.online,
+                    statusLabel = if (device.online) "在线" else "离线",
+                    restricted = device.mode == DemoV2Data.DeviceMode.ONLINE_BLOCKED,
+                )
+            }
         }
-        return wrap
+        return DemoV2Data.realDevices
     }
 
-    private fun demoDeviceRow(ctx: Activity, host: MainActivity, device: DemoV2Data.Device): View {
-        val card = V2.card(ctx)
-        val row = V2.row(ctx)
-        row.addView(V2.avatar(ctx, device.name.take(1), R.color.v2_brand, 36f))
-        val col = V2.column(ctx)
-        col.setPadding(V2.dp(ctx, 10f), 0, 0, 0)
-        col.addView(V2.text(ctx, device.name, 15f, V2.color(ctx, R.color.v2_text_1), bold = true))
-        col.addView(V2.caption(ctx, DemoV2Data.statusText(device)))
-        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(row)
-        card.addView(actionRow(ctx, host, device.id, device.mode == DemoV2Data.DeviceMode.ONLINE_QUIZ))
-        card.setOnClickListener { host.openDeviceDetail(device.id) }
-        return card
-    }
-
-    private fun realDeviceRow(ctx: Activity, host: MainActivity, device: DemoV2Data.RealDevice): View {
-        val card = V2.card(ctx)
-        val row = V2.row(ctx)
-        row.addView(V2.avatar(ctx, device.name.take(1), R.color.v2_brand, 36f))
-        val col = V2.column(ctx)
-        col.setPadding(V2.dp(ctx, 10f), 0, 0, 0)
-        col.addView(V2.text(ctx, device.name, 15f, V2.color(ctx, R.color.v2_text_1), bold = true))
-        col.addView(V2.caption(ctx, "${device.id} · ${device.statusLabel}"))
-        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        card.addView(row)
-        card.addView(actionRow(ctx, host, device.id, false))
-        return card
-    }
-
-    private fun actionRow(
-        ctx: Activity,
-        host: MainActivity,
-        deviceId: String,
-        quizMode: Boolean,
-    ): View {
-        val actions = V2.row(ctx)
-        actions.setPadding(0, V2.dp(ctx, 10f), 0, 0)
-        actions.addView(quickButton(ctx, "断网", V2.BtnStyle.DANGER) {
-            host.quickAction(deviceId, "net.block")
-        })
-        actions.addView(V2.space(ctx, 8f))
-        actions.addView(quickButton(ctx, "放行30分", V2.BtnStyle.SOFT) {
-            host.quickAction(deviceId, "net.allow", 30)
-        })
-        actions.addView(V2.space(ctx, 8f))
-        actions.addView(quickButton(ctx, if (quizMode) "答题解锁" else "答题", V2.BtnStyle.BRAND) {
-            host.quickAction(deviceId, "quiz.unlock", 30)
-        })
-        return actions
-    }
-
-    private fun entryGrid(ctx: Activity, host: MainActivity): View {
-        val wrap = V2.column(ctx)
-        wrap.addView(V2.sectionHeader(ctx, "更多管控"))
-        val grid = V2.column(ctx)
-        grid.addView(entryRow2(ctx, host, "应用管控", "按应用禁/放、限额", R.color.v2_info) {
-            if (DemoV2Data.isDemoMode) {
-                if (DemoV2Data.devices.isNotEmpty()) host.openDeviceDetail(DemoV2Data.devices.first().id, 1)
-            } else if (DemoV2Data.realDevices.isNotEmpty()) {
-                // 正式版：设备详情「应用」Tab 提供按类别/应用阻断（POST /api/device/actions）
-                host.openDeviceDetail(DemoV2Data.realDevices.first().id, 1)
-            } else {
-                V2.toast(ctx, "还没有绑定设备，无法进行应用管控")
-            }
-        })
-        grid.addView(V2.spacer(ctx, 12f))
-        grid.addView(entryRow2(ctx, host, "时段计划", "周计划/自动锁定", R.color.v2_brand) {
-            host.selectTab(3)
-        })
-        grid.addView(V2.spacer(ctx, 12f))
-        grid.addView(entryRow2(ctx, host, "网络与访客", "陌生设备/访客", R.color.v2_warning) {
-            if (DemoV2Data.isDemoMode) {
-                host.openGuest()
-            } else {
-                exampleDialog(ctx, host, "网络与访客", "需要服务端客户端/访客接口，当前版本尚未接入；可先查看示例。") {
-                    host.enterDemoFromReal()
-                    host.openGuest()
-                }
-            }
-        })
-        grid.addView(V2.spacer(ctx, 12f))
-        grid.addView(entryRow2(ctx, host, "答题设置", "题数/解锁时长", R.color.v2_cat_study) {
-            if (DemoV2Data.isDemoMode) {
-                host.openQuizDashboard()
-            } else {
-                exampleDialog(ctx, host, "答题设置", "需要服务端答题统计/题库接口，当前版本尚未接入；可先查看示例。") {
-                    host.enterDemoFromReal()
-                    host.openQuizDashboard()
-                }
-            }
-        })
-        wrap.addView(grid)
-        return wrap
-    }
-
-    private fun entryRow2(
-        ctx: Activity,
-        host: MainActivity,
-        title: String,
-        subtitle: String,
-        colorRes: Int,
-        onClick: () -> Unit,
-    ): View {
+    private fun deviceCard(ctx: Activity, host: MainActivity, device: DemoV2Data.RealDevice): View {
         val card = V2.card(ctx)
         card.isClickable = true
-        card.setOnClickListener { onClick() }
+        card.setOnClickListener { host.openDeviceDetail(device.id) }
         val row = V2.row(ctx)
-        row.addView(V2.logo(ctx, title.take(1), colorRes, 40f))
+        row.addView(V2.avatar(ctx, device.name.take(1), R.color.v2_brand, 40f))
         val col = V2.column(ctx)
         col.setPadding(V2.dp(ctx, 12f), 0, 0, 0)
-        col.addView(V2.text(ctx, title, 16f, V2.color(ctx, R.color.v2_text_1), bold = true))
-        col.addView(V2.caption(ctx, subtitle))
+        col.addView(V2.text(ctx, device.name, 16f, V2.color(ctx, R.color.v2_text_1), bold = true))
+        col.addView(V2.caption(ctx, if (device.online) "在线" else "离线"))
         row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(V2.text(ctx, "›", 22f, V2.color(ctx, R.color.v2_text_3)))
         card.addView(row)
         return card
     }
 
-    private fun quickButton(
-        ctx: Activity,
-        label: String,
-        style: V2.BtnStyle,
-        onClick: () -> Unit,
-    ): View = V2.btn(ctx, label, style).apply {
-        setOnClickListener { onClick() }
-        layoutParams = LinearLayout.LayoutParams(
-            LinearLayout.LayoutParams.WRAP_CONTENT,
-            V2.dp(ctx, 40f),
-        )
+    private fun netCard(ctx: Activity, host: MainActivity, device: DemoV2Data.RealDevice): View {
+        val card = V2.card(ctx)
+        card.addView(V2.h2(ctx, "上网管理"))
+        val row = V2.row(ctx)
+        row.setPadding(0, V2.dp(ctx, 10f), 0, 0)
+        val block = V2.btn(ctx, "断网", V2.BtnStyle.DANGER)
+        block.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 44f), 1f)
+        block.setOnClickListener { host.quickAction(device.id, "net.block") }
+        row.addView(block)
+        row.addView(V2.space(ctx, 8f))
+        val allow = V2.btn(ctx, "限时放行", V2.BtnStyle.SOFT)
+        allow.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 44f), 1f)
+        allow.setOnClickListener { chooseMinutes(ctx, "限时放行多久？") { minutes -> host.quickAction(device.id, "net.allow", minutes) } }
+        row.addView(allow)
+        card.addView(row)
+        return card
     }
 
-    private fun exampleDialog(
-        ctx: Activity,
-        host: MainActivity,
-        title: String,
-        message: String,
-        onExample: () -> Unit,
-    ) {
+    private fun quizCard(ctx: Activity, host: MainActivity, device: DemoV2Data.RealDevice): View {
+        val card = V2.card(ctx)
+        card.addView(V2.h2(ctx, "答题管理"))
+        val row = V2.row(ctx)
+        row.setPadding(0, V2.dp(ctx, 10f), 0, 0)
+        val enable = V2.btn(ctx, "开启答题", V2.BtnStyle.BRAND)
+        enable.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 44f), 1f)
+        enable.setOnClickListener { host.quickAction(device.id, "quiz.enable") }
+        row.addView(enable)
+        row.addView(V2.space(ctx, 8f))
+        val disable = V2.btn(ctx, "关闭答题", V2.BtnStyle.OUTLINE)
+        disable.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 44f), 1f)
+        disable.setOnClickListener { host.quickAction(device.id, "quiz.disable") }
+        row.addView(disable)
+        card.addView(row)
+        val unlockRow = V2.row(ctx)
+        unlockRow.setPadding(0, V2.dp(ctx, 10f), 0, 0)
+        val unlock = V2.btn(ctx, "临时放行", V2.BtnStyle.SOFT)
+        unlock.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(ctx, 44f))
+        unlock.setOnClickListener { chooseMinutes(ctx, "临时放行多久？") { minutes -> host.quickAction(device.id, "quiz.unlock", minutes) } }
+        unlockRow.addView(unlock)
+        card.addView(unlockRow)
+        return card
+    }
+
+    private fun appsCard(ctx: Activity, host: MainActivity, device: DemoV2Data.RealDevice): View {
+        val card = V2.card(ctx)
+        card.isClickable = true
+        card.setOnClickListener { host.openDeviceDetail(device.id, 1) }
+        val row = V2.row(ctx)
+        row.addView(V2.logo(ctx, "应用", R.color.v2_info, 40f))
+        val col = V2.column(ctx)
+        col.setPadding(V2.dp(ctx, 12f), 0, 0, 0)
+        col.addView(V2.text(ctx, "应用与分类", 16f, V2.color(ctx, R.color.v2_text_1), bold = true))
+        col.addView(V2.caption(ctx, "按应用或类别限制"))
+        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(V2.text(ctx, "›", 22f, V2.color(ctx, R.color.v2_text_3)))
+        card.addView(row)
+        return card
+    }
+
+    /** 简单时长选择（15/30/60/120 分钟），不出现复杂时间控件。 */
+    private fun chooseMinutes(ctx: Activity, title: String, onPick: (Int) -> Unit) {
+        val options = arrayOf("15 分钟", "30 分钟", "1 小时", "2 小时")
+        val minutes = intArrayOf(15, 30, 60, 120)
         AlertDialog.Builder(ctx)
             .setTitle(title)
-            .setMessage(message)
+            .setItems(options) { _, which -> onPick(minutes[which]) }
             .setNegativeButton("取消", null)
-            .setPositiveButton("查看示例") { _, _ -> onExample() }
             .show()
     }
 }

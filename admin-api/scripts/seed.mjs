@@ -31,6 +31,7 @@ const ADMIN_EXAM_SCHEMA_PATH = fileURLToPath(new URL('../sql/003_exam.sql', impo
 const ADMIN_TELEMETRY_SCHEMA_PATH = fileURLToPath(new URL('../sql/004_telemetry.sql', import.meta.url));
 const ADMIN_OTA_APPVER_SCHEMA_PATH = fileURLToPath(new URL('../sql/005_ota_appver.sql', import.meta.url));
 const ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH = fileURLToPath(new URL('../sql/006_telemetry_categories.sql', import.meta.url));
+const ADMIN_PARENTS_NICKNAME_SCHEMA_PATH = fileURLToPath(new URL('../sql/007_parents_nickname.sql', import.meta.url));
 
 const env = { ...process.env };
 if (env.SEED_DRIVER === 'pglite') env.ADMIN_DB_DRIVER = 'pglite';
@@ -65,7 +66,7 @@ async function createSeedDatabase() {
     logger.warn('driver=pglite：本地内存库（可用 ADMIN_PGLITE_DATA_DIR 持久化）；数据不写入真实 postgres');
     return createPgliteDb({
       dataDir: config.pgliteDataDir,
-      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH],
+      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH, ADMIN_PARENTS_NICKNAME_SCHEMA_PATH],
       logger,
     });
   }
@@ -77,6 +78,7 @@ async function createSeedDatabase() {
   await db.query(readFileSync(ADMIN_TELEMETRY_SCHEMA_PATH, 'utf8'));
   await db.query(readFileSync(ADMIN_OTA_APPVER_SCHEMA_PATH, 'utf8'));
   await db.query(readFileSync(ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH, 'utf8'));
+  await db.query(readFileSync(ADMIN_PARENTS_NICKNAME_SCHEMA_PATH, 'utf8'));
   return db;
 }
 

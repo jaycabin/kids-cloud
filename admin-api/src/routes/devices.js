@@ -48,6 +48,62 @@ const actionSchema = z.object({
 
 const MINUTES_ACTIONS = new Set(['net.allow', 'quiz.unlock', 'quiz.extend']);
 
+/** command_jobs 状态 → 商家页 result 文案（sent/已发送、pending/待发送、failed/失败；其余给可读值）。 */
+const COMMAND_STATUS_RESULT = Object.freeze({
+  sent: '已发送',
+  pending: '待发送',
+  failed: '失败',
+  done: '已完成',
+  expired: '已过期',
+  cancelled: '已取消',
+  offline: '离线待发',
+});
+
+/** caller_type → 来源展示（手机端家长动作标记 parent_app；其余来源也明确标注）。 */
+const COMMAND_ORIGIN = Object.freeze({
+  parent: Object.freeze({ operator_name: '手机端', source: 'parent_app' }),
+  admin: Object.freeze({ operator_name: '商家后台', source: 'admin_console' }),
+  system: Object.freeze({ operator_name: '系统', source: 'system' }),
+  service: Object.freeze({ operator_name: '服务', source: 'service' }),
+});
+
+/**
+ * command_jobs 行 → 与 admin_audit 行结构兼容的 recent_actions 条目。
+ * 含 caller_type/caller_id/action/params/status/created_at/sent_at，source=parent_app，operator_name=手机端。
+ */
+function commandJobActionView(row) {
+  const origin = COMMAND_ORIGIN[row.caller_type] ?? { operator_name: row.caller_type || '未知来源', source: 'unknown' };
+  const createdAt = row.created_at instanceof Date ? row.created_at.toISOString() : row.created_at;
+  const sentAt = row.sent_at instanceof Date ? row.sent_at.toISOString() : row.sent_at ?? null;
+  return {
+    id: row.id,
+    ts: createdAt,
+    operator_name: origin.operator_name,
+    operator: origin.operator_name,
+    action: row.action,
+    target_type: 'device',
+    target_id: row.device_id,
+    result: COMMAND_STATUS_RESULT[row.status] ?? row.status ?? '未知',
+    detail: {
+      source: origin.source,
+      command_id: row.id,
+      caller_type: row.caller_type,
+      caller_id: row.caller_id ?? null,
+      params: row.params ?? {},
+      status: row.status,
+      created_at: createdAt,
+      sent_at: sentAt,
+    },
+    source: origin.source,
+    caller_type: row.caller_type,
+    caller_id: row.caller_id ?? null,
+    params: row.params ?? {},
+    status: row.status,
+    created_at: createdAt,
+    sent_at: sentAt,
+  };
+}
+
 /** 设备列表/详情公共 SELECT（parent_nick 取该家庭最近订单买家昵称，缺失回退 user_id）。 */
 const DEVICE_SELECT = `
   SELECT d.device_id, d.model, d.fw_version, d.display_name, d.owner_user,
@@ -116,7 +172,7 @@ export function registerDeviceRoutes(app, deps) {
     const device = rows[0];
     if (!device) throw new AppError(404, 'device_not_found');
 
-    const [metaResult, familyResult, recentAudit] = await Promise.all([
+    const [metaResult, familyResult, recentAudit, recentCommands] = await Promise.all([
       db.query('SELECT * FROM devices_admin_meta WHERE device_id = $1', [deviceId]),
       device.owner_user
         ? db.query(
@@ -140,11 +196,36 @@ export function registerDeviceRoutes(app, deps) {
           ORDER BY ts DESC, id DESC LIMIT 20`,
         [deviceId],
       ),
+      // 手机 APP 家长动作写入 command_jobs（bind-api /api/device/actions），admin_audit 不记录，
+      // 这里额外取最近 20 条与商家审计合并展示（recent_audit 本身保持只查 admin_audit）。
+      db.query(
+        `SELECT id, caller_type, caller_id, device_id, action, params, status, created_at, sent_at
+           FROM command_jobs
+          WHERE device_id = $1
+          ORDER BY created_at DESC, id DESC LIMIT 20`,
+        [deviceId],
+      ),
     ]);
 
-    const recentActions = recentAudit.rows.filter(
+    // 商家审计部分保持原过滤/原字段不变；与 command_jobs 混排后按时间倒序，上限 20。
+    const auditActions = recentAudit.rows.filter(
       (entry) => entry.action.startsWith('device.') || entry.action === 'device.action',
     );
+    const actionTime = (entry) => {
+      const value = entry.ts ?? entry.created_at;
+      const ms = value instanceof Date ? value.getTime() : new Date(value).getTime();
+      return Number.isNaN(ms) ? 0 : ms;
+    };
+    const recentActions = [
+      ...auditActions,
+      ...recentCommands.rows.map(commandJobActionView),
+    ]
+      .sort((left, right) => {
+        const delta = actionTime(right) - actionTime(left);
+        if (delta !== 0) return delta;
+        return String(right.id).localeCompare(String(left.id));
+      })
+      .slice(0, 20);
 
     const meta = metaResult.rows[0] ?? null;
     // 原始 meta.online 可能因没有收到 offline/LWT 而永久为 true；详情统一按 5 分钟 TTL 展示。

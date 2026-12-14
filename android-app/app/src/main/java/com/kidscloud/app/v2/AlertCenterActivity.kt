@@ -89,7 +89,7 @@ class AlertCenterActivity : AppCompatActivity() {
             root.addView(
                 V2.banner(
                     this,
-                    "演示/示例模式 · 无真实事件；正式版接入服务端事件后自动显示",
+                    "当前没有新的提醒。",
                     R.color.v2_warning_soft,
                     R.color.v2_warning,
                 ),
@@ -136,7 +136,7 @@ class AlertCenterActivity : AppCompatActivity() {
                 V2.body(
                     this,
                     "夜间连接 WiFi、进入认证门户、答题结果、设备离线等事件会显示在这里。" +
-                        "若长时间无告警，请检查通知权限/服务器连接（服务端事件接口接入后自动生效）。",
+                        "若长时间没有新提醒，请检查手机通知权限。",
                 ),
             )
             root.addView(empty)

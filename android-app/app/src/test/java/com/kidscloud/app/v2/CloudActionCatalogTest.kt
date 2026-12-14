@@ -14,7 +14,41 @@ class CloudActionCatalogTest {
         assertTrue(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains(CloudActionCatalog.APP_ALLOW))
         assertTrue(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains(CloudActionCatalog.CATEGORY_BLOCK))
         assertTrue(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains(CloudActionCatalog.CATEGORY_ALLOW))
+        // 产品化 D：net/quiz 家长动作也走 /api/device/actions（商家可见）
+        assertTrue(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains(CloudActionCatalog.NET_BLOCK))
+        assertTrue(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains(CloudActionCatalog.NET_ALLOW))
+        assertTrue(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains(CloudActionCatalog.QUIZ_ENABLE))
+        assertTrue(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains(CloudActionCatalog.QUIZ_DISABLE))
+        assertTrue(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains(CloudActionCatalog.QUIZ_UNLOCK))
+        assertTrue(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains(CloudActionCatalog.QUIZ_EXTEND))
         assertFalse(CloudActionCatalog.PARENT_CLOUD_ACTIONS.contains("ota.update"))
+    }
+
+    @Test
+    fun dNetAndQuizActionsKeepMinutes() {
+        val block = CloudActionCatalog.fromAction("net.block")!!
+        assertEquals("net.block", block.action)
+        assertNull(block.minutes)
+        assertNull(CloudActionCatalog.validate(block))
+        val allow = CloudActionCatalog.fromAction("net.allow", 30)!!
+        assertEquals(30, allow.minutes)
+        assertEquals("恢复上网 30 分钟", CloudActionCatalog.describe(allow))
+        assertNull(CloudActionCatalog.validate(allow))
+        val unlock = CloudActionCatalog.fromAction("quiz.unlock", 45)!!
+        assertEquals(45, unlock.minutes)
+        assertEquals("quiz.unlock", unlock.action)
+        assertNull(CloudActionCatalog.validate(unlock))
+        assertEquals("开启答题", CloudActionCatalog.describe(CloudActionCatalog.quizEnable()))
+        assertEquals("关闭答题", CloudActionCatalog.describe(CloudActionCatalog.quizDisable()))
+        assertEquals("延长答题 20 分钟", CloudActionCatalog.describe(CloudActionCatalog.quizExtend(20)))
+    }
+
+    @Test
+    fun dQuizUnlockRequiresMinutesAndNetRejectsTargets() {
+        assertTrue(CloudActionCatalog.validate(CloudActionRequest(CloudActionCatalog.QUIZ_UNLOCK, minutes = null))!!.contains("时长"))
+        assertTrue(CloudActionCatalog.validate(CloudActionRequest(CloudActionCatalog.NET_BLOCK, apps = listOf("a")))!!.contains("不需要选择应用"))
+        assertNull(CloudActionCatalog.fromAction("ota.update"))
+        assertNull(CloudActionCatalog.fromAction("unknown.action"))
     }
 
     @Test
