@@ -1624,3 +1624,12 @@ body { background: linear-gradient(180deg, #F7F9FC 0%, #F2F5F9 100%); }
   .nav-item { height: 40px; padding: 0 8px; }
   .nav-item .nav-label { font-size: 12.5px; }
 }
+
+/* 仪表盘设备状态：图例与环形图口径/移动端布局修正（V2.3） */
+.donut-legend { max-width: 420px; }
+@media (max-width: 900px) {
+  .donut-bd { flex-direction: column; align-items: stretch; gap: 10px; padding: 14px 16px 18px; }
+  .donut-bd canvas { align-self: center; width: 156px; height: 156px; flex: 0 0 156px; }
+  .donut-legend { width: 100%; max-width: none; gap: 8px; }
+  .donut-legend li { padding: 7px 10px; border: 1px solid var(--border); border-radius: 10px; background: var(--bg); }
+}

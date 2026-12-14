@@ -12,7 +12,7 @@
  * 不使用内联事件处理器（CSP 友好）；会话不写入 localStorage/sessionStorage。
  */
 
-import { ApiError, api } from './api.js?v=2.2.0';
+import { ApiError, api } from './api.js?v=2.3.0';
 
 export { ApiError, api };
 
@@ -1213,11 +1213,14 @@ export async function renderDashboardV2(app) {
   const recentAudit = Array.isArray(data && data.recent_audit) ? data.recent_audit : [];
   const versions = Array.isArray(data && data.version_distribution) ? data.version_distribution : [];
   const trend = Array.isArray(data && data.trend) ? data.trend : [];
-  const total = Number(stats.devices_total || 0);
   const online = Number(stats.devices_online || 0);
   const unactivated = Number(stats.devices_unactivated || 0);
+  // 以图例口径校正总量：dashboard API 的 devices_total 与
+  // online/unactivated 计数可能来自不同快照，避免出现“中心 2 台、在线率 100%”。
+  const total = Math.max(Number(stats.devices_total || 0), online + unactivated);
   const offline = Math.max(0, total - online - unactivated);
-  const onlineRate = total > 0 ? Math.round((online / total) * 100) : 0;
+  const chartTotal = online + offline + unactivated;
+  const onlineRate = chartTotal > 0 ? Math.round((online / chartTotal) * 100) : 0;
 
   const kpis = dashKpi([
     { label: '设备总数', value: total, icon: 'device', sub: '已登记设备', href: '#/devices', tone: 'brand' },
