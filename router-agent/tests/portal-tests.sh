@@ -513,11 +513,11 @@ test_quiz_portal_assets_and_wiring() {
 	# init.d：仅 portal_enabled=1 启动独立 uhttpd（不动系统 uhttpd 配置）
 	local initd="$ROOT/files/etc/init.d/kids-remote"
 	tassert_file_contains "$initd" 'quiz_portal_enabled' 'init.d reads quiz_portal_enabled'
-	tassert_file_contains "$initd" 'uhttpd -f -c' 'init.d runs foreground uhttpd with generated config'
-	tassert_file_contains "$initd" 'listen_http' 'init.d generated uhttpd config has listen_http'
-	tassert_file_contains "$initd" "option home '/usr/share/kids-remote/www'" 'init.d docroot in config'
-	tassert_file_contains "$initd" "list cgi_prefix '/cgi-bin'" 'init.d cgi prefix in config'
-	tassert_file_contains "$initd" 'no_symlinks' 'init.d hardens uhttpd (no_symlinks)'
+	tassert_file_contains "$initd" 'uhttpd -f -p' 'init.d runs foreground uhttpd with CLI listen addr (24.10 compatible)'
+	tassert_file_not_contains "$initd" 'uhttpd -f -c' 'init.d must not use -c (24.10 No sockets bound)'
+	tassert_file_contains "$initd" '-x /cgi-bin' 'init.d cgi prefix in CLI args'
+	tassert_file_contains "$initd" '-S' 'init.d hardens uhttpd (no symlinks)'
+	tassert_file_contains "$initd" '-N 32 -t 30 -T 30' 'init.d preserves max_connections/script/network timeouts'
 	tassert_file_contains "$initd" 'quiz_portal_bind' 'init.d honors quiz_portal_bind'
 	tassert_file_not_contains "$initd" 'uci set uhttpd' 'init.d must not modify system uhttpd config'
 	# v1.8 新出厂镜像默认开启门户/captive（D15）；存量升级靠 conffiles 保留旧值，A28 兼容
@@ -784,9 +784,9 @@ test_quiz_portal_bind_config() {
 	local initd="$ROOT/files/etc/init.d/kids-remote"
 	tassert_file_contains "$cfg" "option quiz_portal_bind '0.0.0.0'" 'bind default 0.0.0.0'
 	tassert_file_contains "$initd" 'quiz_portal_bind' 'init.d reads quiz_portal_bind'
-	tassert_file_contains "$initd" 'listen_http' 'init.d generated config listen_http'
-	tassert_file_contains "$initd" 'uhttpd -f -c' 'init.d uses generated uhttpd config'
-	tassert_file_contains "$initd" 'no_symlinks' 'init.d hardens uhttpd (no_symlinks)'
+	tassert_file_contains "$initd" 'uhttpd -f -p "$listen_addr"' 'init.d passes CLI listen addr'
+	tassert_file_not_contains "$initd" 'uhttpd -f -c' 'init.d avoids -c on 24.10'
+	tassert_file_contains "$initd" '-S' 'init.d hardens uhttpd (no symlinks)'
 }
 
 # ---------------------------------------------------------------------------
