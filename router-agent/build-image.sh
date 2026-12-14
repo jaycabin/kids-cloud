@@ -126,6 +126,8 @@ while [[ $# -gt 0 ]]; do
     --manifest-out=*) CLI_MANIFEST_OUT="${1#*=}"; shift ;;
     --ota-pubkey) CLI_OTA_PUBKEY="$2"; shift 2 ;;
     --ota-pubkey=*) CLI_OTA_PUBKEY="${1#*=}"; shift ;;
+    --ca-bundle) CLI_CA_BUNDLE="$2"; shift 2 ;;
+    --ca-bundle=*) CLI_CA_BUNDLE="${1#*=}"; shift ;;
     --sbom) CLI_SBOM="$2"; shift 2 ;;
     --sbom=*) CLI_SBOM="${1#*=}"; shift ;;
     --pkg-extra) CLI_PKG_EXTRA="$2"; shift 2 ;;
@@ -420,6 +422,27 @@ if [[ -n "$DEFAULT_GRADE" ]]; then
   set_opt quiz_default_grade "$DEFAULT_GRADE"
 fi
 find "$STAGE" -type f \( -name '*.sh' -o -path '*/etc/init.d/*' -o -path '*/cgi-bin/*' -o -name '95-*' -o -name '96-*' \) -exec chmod 755 {} +
+
+# 设备型号必须与 manifest model 一致，否则 OTA 验签的机型检查 (rc=5) 会失败。
+if [[ -f "$STAGE/etc/config/kids-remote" ]]; then
+  sed -i "s/option device_model .*/option device_model '${MODEL}'/" "$STAGE/etc/config/kids-remote"
+fi
+# 设备 MQTT 只信 CA 链；镜像必须内置（公开证书，不是密钥），否则首次启动即 "CA chain not found"。
+_CA_SRC="${CLI_CA_BUNDLE:-}"
+if [[ -z "$_CA_SRC" ]]; then
+  for _c in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+    [[ -r "$_c" ]] && { _CA_SRC="$_c"; break; }
+  done
+fi
+if [[ -n "$_CA_SRC" ]]; then
+  [[ -r "$_CA_SRC" ]] || die "--ca-bundle 文件不可读：$_CA_SRC"
+  mkdir -p "$STAGE/etc/kids-remote"
+  cp -f "$_CA_SRC" "$STAGE/etc/kids-remote/client-ca.crt"
+  chmod 600 "$STAGE/etc/kids-remote/client-ca.crt"
+  log "CA 链已写入镜像：/etc/kids-remote/client-ca.crt（来自 $_CA_SRC）"
+else
+  warn "未找到 CA 链；设备 MQTT 首次启动会失败，请用 --ca-bundle 指定"
+fi
 
 OVERLAY_SHA="$(tar --sort=name --mtime="@${SOURCE_DATE_EPOCH}" --owner=0 --group=0 --numeric-owner -cf - -C "$STAGE" . 2>/dev/null | sha256sum | cut -d' ' -f1)"
 

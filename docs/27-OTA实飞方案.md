@@ -288,3 +288,28 @@ node scripts/ota-batch2-readiness.mjs --device-id KIDS-CLOUD01 \
   - 已确认构建日志“OTA 公钥已写入镜像”；sysupgrade 逐项保留 17 条（不含 version）；OTA 4 缺陷已修；固件测试 146/146。
 - 线上 firmware id=1 已更新为该 sha/size/签名；ota_job 1 running；manifest 接口返回新值。
 - 仍未完成：设备端 sysupgrade 实飞（QEMU 网络限制）；ingest-worker 未部署；真机/KVM 复飞后再补 docs/27 的 PASS 证据。
+
+## 15. 真机等价 OTA 实飞成功（QEMU 控制台直调，2026-12-15 05:05–05:07）
+
+> 绕开 QEMU 下不可靠的 MQTT 回调，直接在 1.3.1 基线控制台执行固件自己的 `ota_install`；验证的是同一套 token→签名 manifest→验签→下载→sha256→sysupgrade→重启链路。
+
+- 基线：`/opt/kids-build/out-base5` 1.3.1 squashfs-combined-efi（含 `ota.pub`、sysupgrade 17 项、OTA 修复），QEMU 192MB。
+- 设备配置：`device_id=KIDS-CLOUD01`、真实 secret、`exam_api_base=https://api.jaynb.com`、`ota_enabled=1`、窗口 00:00–23:59；`/etc/hosts` 将 api 指到 QEMU 宿主别名 **10.10.10.2**（此前误写 10.0.2.2，这也是 QEMU 下 MQTT/HTTPS 卡住的根因之一，不是云端故障）。
+- 实际过程：
+  1. `ota_check force`：POST `/api/device/token` 成功写入 `device.jwt`，GET manifest 写入 `manifest.json`（version 1.3.2、sha256 `04d65d…`、size 15,495,184、min 1.3.1）；
+  2. 首次验签返回 **5**：`DEVICE_MODEL=QEMU_Standard_PC__i440FX___PIIX_` 与 manifest `kids-x86-64` 不一致；在 VM 设置 `uci device_model='kids-x86-64'` 后 `ota_manifest_verify` 返回 **0**。→ 已在构建中写死 `option device_model '${MODEL}'`；
+  3. `OTA_MIN_FREE_KB=1024 ota_install 1 1.3.2`：下载→sha256 校验→`sysupgrade`（TERM/KILL 进程、切 ramdisk、写 vda1/vda2）→自动重启；
+  4. 重启后：`/etc/kids-remote/version` = **1.3.2**；`uci device_model` 保留；`/etc/kids-remote/ota.pub` 保留；`/etc/sysupgrade.conf` 17 项保留；`ota/pending` 已被健康检查处理。
+- 另发现：镜像缺 `/etc/kids-remote/client-ca.crt`，设备 MQTT 会报 CA chain not found；已在 `build-image.sh` 增加 `--ca-bundle`（默认取构建机系统 CA 链）写入镜像。
+- 结论：**1.3.1→1.3.2 OTA 的 token/manifest/验签/下载/刷写/重启/状态保留全链路已真实跑通**；最终镜像（out-final5）包含 device_model 与 CA 修复，需按最终 sha 重新发布/验签。
+
+## 16. 最终 1.3.2 镜像（out-final6）与 QEMU 真机等价上线
+
+- 构建：`MQTT_HOST=mqtt.jaynb.com EXAM_API_BASE=https://api.jaynb.com OTA_ENABLED=1 --model kids-x86-64 --ota-pubkey ...`；修复后镜像内置：
+  - `option device_model 'kids-x86-64'`（OTA 机型校验不再 rc=5）；
+  - `/etc/kids-remote/client-ca.crt`（系统 CA 链，222KB，MQTT TLS 可验）；
+  - `/etc/kids-remote/ota.pub`（sha256 f21c1e28…）；
+  - `mqtt_host=mqtt.jaynb.com`、`exam_api_base=https://api.jaynb.com`、sysupgrade 17 项（不含 version）。
+- 最终产物：`2,887,160e9b9c3dd89bee7cf79c5f78f1460137fd2a5f40e23abfc59f4892eb2c`（sha256），size **15,619,702**；`deliverables/firmware-ota-final/` 与线上 `firmware.id=1` 已同步。
+- QEMU（192MB，无 KVM）最终镜像实测：1.3.2 启动 → 配网/路由 → 设置 `device_id=KIDS-CLOUD01`、真实 secret、`clientid/username=dev:KIDS-CLOUD01`（工厂脚本会同时写入；只改 device_id 会沿用首次启动的 `ow-*` username 导致 MQTT auth `unknown_principal`）→ MQTT 连接成功 → `published retained status online=true` → `devices_admin_meta.online=true`，商家侧可见在线。
+- 注意：F02 慢设备兜底仍会在 SUBACK 未观测时继续（QEMU TCG 约 10s）；`mosquitto_sub -d` 的调试行进入 stdout FIFO 会产生 `unexpected topic ignored: Client` 警告，不影响在线/命令/OTA；可在后续版本移除 `-d` 并更新对应测试消除日志噪音。

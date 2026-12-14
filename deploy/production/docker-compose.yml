@@ -159,3 +159,48 @@ volumes:
     name: kids-edge_emqx_data
   kids_edge_emqx_log:
     name: kids-edge_emqx_log
+
+  ingest-worker:
+    # 2026-12-15 已上线手工容器；接入 compose 固化。消费 telemetry/event/cmd/result，
+    # 泵送 command_jobs（离线重试）、更新 OTA 进度/告警/遥测。
+    image: ${INGEST_IMAGE:-kids-cloud/ingest-worker:test}
+    container_name: kids-ingest-worker
+    restart: unless-stopped
+    init: true
+    environment:
+      NODE_ENV: production
+      TZ: ${TZ:-Asia/Shanghai}
+      INGEST_DB_DRIVER: pg
+      PG_HOST: kids-admin-postgres
+      PG_PORT: "5432"
+      PG_DATABASE: ${POSTGRES_DB:-kids}
+      PG_USER: ${DB_APP_USER:-kids_app}
+      PG_PASSWORD: ${DB_APP_PASSWORD:?缺少 DB_APP_PASSWORD}
+      INGEST_MQTT_URL: mqtt://kids-emqx:1883
+      INGEST_MQTT_USERNAME: ${INGEST_MQTT_USERNAME:-svc:ingest}
+      INGEST_MQTT_PASSWORD: ${INGEST_MQTT_PASSWORD:?缺少 INGEST_MQTT_PASSWORD}
+      INGEST_MQTT_CLIENT_ID: svc:ingest-worker
+      EMQX_API_URL: http://kids-emqx:18083
+      EMQX_API_KEY: ${EMQX_API_KEY:?缺少 EMQX_API_KEY}
+      EMQX_API_SECRET: ${EMQX_API_SECRET:?缺少 EMQX_API_SECRET}
+      INGEST_PUMP_INTERVAL_MS: "5000"
+      INGEST_HEALTH_PORT: "3003"
+      INGEST_HEALTH_HOST: 0.0.0.0
+    ports:
+      - "127.0.0.1:3003:3003"
+    depends_on:
+      emqx:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3003/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    mem_limit: 128m
+    cpus: 0.30
+    stop_grace_period: 10s
+    logging: *default-logging
+    networks:
+      kids_admin_net:
+        ipv4_address: ${INGEST_IP:-172.21.0.8}

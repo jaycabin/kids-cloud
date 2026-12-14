@@ -182,3 +182,16 @@ docker exec kids-admin-postgres psql -U kids -d kids -c 'select count(*) from de
 8. **`/firmware/` 已有 `kids-1.3.2-efi.img.gz`**（另一任务上传，00:48）；安装 api 配置时保留该 location；manifest/签名托管未在本轮范围。
 9. **`status-bridge` 走 MQTT 明文 1883（仅 docker 内网）**；后续可切 8883 TLS 后关闭 1883（需同步改 bridge 与环境）。
 10. 未 commit（按要求）；全部变更仅在 `deploy/production/` 新文件。
+
+
+## 2026-12-15 上线记录
+
+- `kids-ingest-worker` 已上线并健康：镜像 `kids-cloud/ingest-worker:test`，网络 `kids_admin_net`，`127.0.0.1:3003/healthz` 返回 `{"ok":true,"mqtt":true}`；消费 telemetry/event/cmd/result、泵送 command_jobs、更新 OTA 进度/告警。
+- 实测：APP 家长动作 `app.block` → bind-api 202 → ingest 泵送 → 设备收到 cmd → 设备回 `cmd/result` → `command_jobs` 变 `done`（result code 0）；商家详情可显示“已完成”。
+- `ingest-worker` 生产镜像构建修复：`db.js` 的 PGlite 改为测试/本地动态 import，生产镜像不装 devDependencies 也能启动。
+- `bind-api` 镜像已按仓库源码重建并原地替换（保留 172.21.0.3 / bind-api 别名）；注册接口已进入镜像，不再依赖容器内热更新；EMQX API key 已同步为新 key。
+- 仍待：生产 compose 尚未实际接管（当前 ingest/bind 为 docker run + 手工 env 文件 `/root/kids-ingest.env`、`/root/kids-bind.env`，600）；备份/监控/证书同步未执行；磁盘约 1.5GB。
+
+- `bind-api` 发布器已接线：家长动作 `/api/device/actions` 现在立即 `published:true`（EMQX REST `/api/v5/publish`），不再固定 202 pending；ingest-worker 仍兜底离线/发布失败重试。
+- 备份已实跑：`/var/backups/kids-cloud/kids-20261214T205138Z.dump`（120K，pg_restore --list 通过）。
+- 证书检查：api 站点与 `kids-admin/emqx-prod-certs` 已最新；新 compose 路径 `kids-cloud/emqx/certs` 尚未创建。

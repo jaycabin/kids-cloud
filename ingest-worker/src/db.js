@@ -1,5 +1,4 @@
 /** db.js — pg Pool / PGlite 适配（与 admin-api/exam-api 同库；测试用 PGlite 真 schema）。 */
-import { PGlite } from '@electric-sql/pglite';
 import pg from 'pg';
 
 export function createDb({ connectionString }) {
@@ -12,6 +11,8 @@ export function createDb({ connectionString }) {
 }
 
 export async function createPgliteDb({ schemaFiles = [] } = {}) {
+  // 生产镜像不装 devDependencies（PGlite）；只有测试/本地才动态加载。
+  const { PGlite } = await import('@electric-sql/pglite');
   const pglite = new PGlite();
   for (const file of schemaFiles) {
     const { readFileSync } = await import('node:fs');

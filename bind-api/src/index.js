@@ -9,7 +9,7 @@
 import { pathToFileURL } from 'node:url';
 
 import { buildApp, createLogger } from './app.js';
-import { createEmqxClient } from './clients/emqx.js';
+import { createEmqxClient, createEmqxPublisher } from './clients/emqx.js';
 import { loadConfig } from './config.js';
 import { createDb } from './db.js';
 
@@ -24,7 +24,9 @@ export async function start(env = process.env) {
   // --- 真实依赖装配（测试走 app.js 的注入路径，不会执行到这里）---
   const db = createDb(config, logger); // pg Pool（kids_app 最小权限）
   const emqxClient = createEmqxClient(config.emqx, logger); // EMQX 5 REST（未配置则降级告警）
-  const app = await buildApp({ config, db, emqxClient, logger });
+  // 家长动作立即下发；未配置/发布失败时 command_jobs 仍为 pending，由 ingest-worker 泵送重试。
+  const commandPublisher = createEmqxPublisher(config.emqx, logger);
+  const app = await buildApp({ config, db, emqxClient, logger, commandPublisher });
   // app.close() → onClose → db.close()（结束连接池）；见 app.js
 
   let shuttingDown = false;

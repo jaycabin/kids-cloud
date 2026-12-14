@@ -146,3 +146,47 @@ export function createEmqxClient(config, logger) {
 
   return Object.freeze({ enabled, kickUsername });
 }
+
+/**
+ * EMQX 5 REST 命令发布器（bind-api 家长动作立即下发）。
+ * 与 admin-api 的发布路径一致：POST /api/v5/publish，payload 为 JSON 字符串，qos 1。
+ * 未配置 EMQX_API_* 时返回 {ok:false}，由 ingest-worker 的 command_jobs 泵送兜底。
+ */
+export function createEmqxPublisher(config, logger) {
+  const enabled = Boolean(config && config.enabled && config.url && config.key && config.secret);
+  const authHeader = enabled
+    ? `Basic ${Buffer.from(`${config.key}:${config.secret}`, 'utf8').toString('base64')}`
+    : null;
+  const timeoutMs = config && Number.isFinite(Number(config.timeoutMs)) ? Number(config.timeoutMs) : 2000;
+  return Object.freeze({
+    enabled,
+    async publish(topic, packet, options = {}) {
+      if (!enabled) {
+        logger.warn({ event: 'emqx_publish_skipped', topic }, 'EMQX REST not configured, leave command pending for ingest-worker');
+        return { ok: false, skipped: true, reason: 'emqx_not_configured' };
+      }
+      try {
+        const response = await fetch(`${config.url}/api/v5/publish`, {
+          method: 'POST',
+          headers: { authorization: authHeader, 'content-type': 'application/json', accept: 'application/json' },
+          body: JSON.stringify({
+            topic,
+            payload: JSON.stringify(packet),
+            qos: options.qos ?? 1,
+            retain: Boolean(options.retain),
+          }),
+          signal: AbortSignal.timeout(timeoutMs),
+        });
+        const text = await response.text();
+        if (!response.ok) {
+          logger.warn({ event: 'emqx_publish_failed', topic, status: response.status, body: text.slice(0, 160) }, 'EMQX publish failed');
+          return { ok: false, status: response.status };
+        }
+        return { ok: true, status: response.status };
+      } catch (error) {
+        logger.warn({ event: 'emqx_publish_error', topic, err: error && error.message }, 'EMQX publish error');
+        return { ok: false, error: error && error.message };
+      }
+    },
+  });
+}
