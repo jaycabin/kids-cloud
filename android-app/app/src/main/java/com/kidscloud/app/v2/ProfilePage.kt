@@ -5,6 +5,7 @@ import android.view.View
 import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
 import com.kidscloud.app.BuildConfig
+import com.kidscloud.app.lan.LanController
 import com.kidscloud.app.R
 
 /**
@@ -135,6 +136,17 @@ object ProfilePage {
                 "检查更新",
                 if (BuildConfig.UPGRADE_ENABLED) "当前 " + BuildConfig.VERSION_NAME + " · 检查新版本" else "当前构建不检查升级（仅 release 正式版）",
             ) { host.checkUpdateManually() },
+        )
+        card.addView(V2.divider(ctx))
+        LanController.init(ctx)
+        val pairing = LanController.currentPairing(ctx)
+        card.addView(
+            realEntryRow(
+                ctx,
+                "局域网直连",
+                if (pairing != null) "已配对 · " + pairing.deviceId + " · " + if (pairing.enabled) "已开启" else "已关闭"
+                else "家庭 Wi-Fi 内直连路由器（无需云端服务器）",
+            ) { host.openLanPairing() },
         )
         return card
     }

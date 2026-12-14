@@ -11,6 +11,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
+import com.kidscloud.app.lan.LanController
 import com.kidscloud.app.net.ApiException
 import com.kidscloud.app.util.Validators
 import kotlinx.coroutines.CancellationException
@@ -90,6 +91,27 @@ class LoginActivity : AppCompatActivity() {
         }
         card.addView(V2.spacer(this, 8f))
         card.addView(demo)
+        LanController.init(this)
+        val lan = V2.btn(
+            this,
+            if (LanController.isEnabled(this)) "局域网直连（已配对，进入）" else "局域网直连（无需服务器）",
+            V2.BtnStyle.OUTLINE,
+        )
+        lan.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 44f))
+        lan.setOnClickListener {
+            if (LanController.isEnabled(this)) {
+                DemoV2Data.demoSession = false
+                startActivity(
+                    Intent(this, MainActivity::class.java).apply {
+                        addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_CLEAR_TASK or Intent.FLAG_ACTIVITY_NEW_TASK)
+                    },
+                )
+                finish()
+            } else {
+                startActivity(com.kidscloud.app.lan.LanPairActivity.intent(this))
+            }
+        }
+        card.addView(lan)
         serverHint = V2.caption(this, "服务器：" + ServerSettings.apiBaseUrl(this) + " · MQTT " + ServerSettings.mqttHost(this) + ":" + ServerSettings.mqttPort(this))
         serverHint.setPadding(0, V2.dp(this, 10f), 0, 0)
         card.addView(serverHint)

@@ -306,6 +306,7 @@ object MqttManager {
         action: String,
         params: JSONObject? = null,
         retryOf: CommandPayload? = null,
+        commandId: String? = null,
     ): CommandExecution {
         require(Validators.isValidDeviceId(deviceId)) { "非法 device_id" }
 
@@ -324,7 +325,7 @@ object MqttManager {
             )
         }
 
-        val command = retryOf ?: CommandBuilder.build(action = action, params = params)
+        val command = retryOf ?: CommandBuilder.build(action = action, params = params, commandId = commandId)
         val topic = TopicBuilder.cmdTopic(deviceId)
         resultMatcher.register(deviceId, command.id, command.action)
 

@@ -1,18 +1,18 @@
 # 22 · APK ↔ 固件 内网直连控制对接清单（给固件 Agent 执行）
 
 > 目的：让家长 APP 在**家庭局域网内**直接控制路由器（不走云端、不走公网），同时保留云端 MQTT 作为外网回退。
-> 现状结论（2026-12-14）：**固件侧已有本地 API，APK 侧尚未接入，且 APK 当前禁止明文 HTTP，所以现在还不能直接控制；按本清单 A/B 两部分改造后可以。**
+> 现状结论（2026-12-14 更新）：**固件侧已有本地 API；APK 侧 T63 已实现双模式（LAN 直连 + 云端回退）。** 但固件侧 16 动作/独立启动/pair_key 注入（A1/A2/A5/A10）未完成，**真机端到端尚未验收**；当前 APK 可对已开 portal、已注入 pair_key 的固件用 8 个旧动作直连。
 > 基线：`main` `4996fd1`；固件参考 `router-agent/files/usr/share/kids-remote/cgi-bin/api`；旧文档 `docs/local-api-v1.md`。
 
 ---
 
 ## 0. 一句话结论
 
-- **能直连，但不是现在**：固件有 `POST/GET /cgi-bin/api?op=...`（pair/status/cmd，token 鉴权），但：
-  1. 本地 API 只随**答题门户 uhttpd（8080）**启动；门户关闭则 API 不可达；
-  2. APK `usesCleartextTraffic=false` + `network_security_config` 禁止 HTTP，且 APP 代码里**没有**本地 API 客户端；
-  3. `pair_key` 默认空，未量产注入时配对被禁用；
-  4. 本地 `cmd` 目前只分发 8 个旧动作，应用/类别/域名/考试/OTA 这 8 个新动作会返回 `1002`。
+- **能直连，且 APK 侧已实现；固件侧仍有 4 个待办**：固件有 `POST/GET /cgi-bin/api?op=...`（pair/status/cmd，token 鉴权）；APK 已有 `com.kidscloud.app.lan` 双模式客户端。剩余：
+  1. 本地 API 只随**答题门户 uhttpd（8080）**启动；门户关闭则 API 不可达（A1）；
+  2. `pair_key` 默认空，未量产注入时配对被禁用（A2）；
+  3. 本地 `cmd` 目前只分发 8 个旧动作，应用/类别/域名/考试/OTA 这 8 个新动作会返回 `1002`（A5）；
+  4. 真机/VM 联调未跑（C），且 LAN 明文是 v1 过渡（A12 量产前升级 HTTPS）。
 - 改造分两队：**A 固件侧（另一个 Agent）**、**B APK 侧（我方 Android Agent）**；C 为联调验收。
 
 ---
@@ -180,19 +180,37 @@ Content-Type: application/json
 | 项 | 现状 | 阻塞 |
 |---|---|---|
 | 固件本地 API | 已有 pair/status/cmd，仅 8 动作，随门户 uhttpd 启动 | 需 A1/A4/A5/A10 |
-| APK 本地客户端 | **没有** | 需 B2–B5 |
-| APK 明文策略 | `usesCleartextTraffic=false`，禁止 HTTP | 需 B1 决策/改造 |
+| APK 本地客户端 | **已实现**（T63：LanApiClient/LanController/TransportRouter/LanPairActivity） | 仅 C 联调 |
+| APK 明文策略 | 全局 `usesCleartextTraffic=false` 保持；LAN 用原始 Socket + 运行时私网/Wi-Fi/用户开启三重校验 | 安全评审确认 v1 例外；v2 升级 HTTPS |
 | pair_key | 默认空，未注入则配对禁用 | 需 A2 |
-| HTTPS 方案 | 无 | v2 再做 |
-| 云端回退 | 已有 MQTT 1.1 | 保持不回归 |
+| HTTPS 方案 | 无（v2） | A12 再做 |
+| 云端回退 | **已实现**（LAN 传输失败/离开 Wi-Fi 回退 MQTT；同 commandId） | 真机联调验证 |
 
-**结论：固件侧已具备“可直连”的基础，APP 侧和固件 16 动作/启动方式补齐后即可直连控制；当前版本还不能。**
+**结论：APK 侧双模式已实现并通过 JVM/contract/构建；固件 A1/A2/A5/A10 完成后，按 C 做真机联调即可直连。**
 
 ---
 
 ## 8. 下一步顺序
 
-1. 产品/安全确认 §1 的“v1 LAN HTTP 例外”（或直接选 v2 HTTPS）。
-2. 固件 Agent 按 A1–A10 完成并回传测试 pair_key/VM IP/curl 证据。
-3. 我方 Android Agent 按 B1–B9 实现，先用 mock，再接 VM。
-4. 按 C 联调；通过后把“局域网直连”写入 docs/108 验收附录与 docs/17 试销配置说明。
+1. 产品/安全确认 §1 的“v1 LAN 原始 Socket + 私网例外”（或直接选 v2 HTTPS）。
+2. 固件 Agent 按 A1/A2/A5/A10 完成并回传测试 pair_key/VM IP/curl 证据。
+3. APK 侧 T63 已完成 B1–B9（JVM 97/contract 523/debug-demo-release 构建）；固件 A 完成后按 C 联调。
+4. 按 C 通过后把“局域网直连”写入 docs/108 验收附录与 docs/17 试销配置说明。
+
+## 9. B 部分执行记录（APK 侧，2026-12-14）
+
+> 实现：`android-app/`（`com.kidscloud.app.lan`）+ `tests/android/`；状态：**已完成代码/静态断言/JVM 单测与 debug/demo/release 构建，真机+固件 VM 联调未执行**。
+
+| B 项 | 实现 | 验证 |
+|---|---|---|
+| B1 明文边界 | 保持全局 `usesCleartextTraffic=false`；LAN 用原始 Socket（`RawSocketLanHttpTransport`），运行时三重校验「家庭 Wi-Fi + RFC1918/链路本地/loopback + 用户开启」；公网地址拒绝 | contract T 段断言；JVM 私网/公网测试; network_security_config 注释说明 |
+| B2 LanApiClient | pair/status/cmd，Bearer、3s/5s 超时、JSON 容错、1001–1006 映射 | JVM mock ServerSocket；contract 断言 |
+| B3 发现与配对 | `ConnectivityManager/LinkProperties` 网关自动发现 + 手动私网 IP；pair_key 输入（不保存/不打印）；token 存 EncryptedSharedPreferences + Keystore | contract；真机未验 |
+| B4 TransportRouter | LAN 优先；传输失败/离开家庭 Wi-Fi 回退云端；同一 commandId；业务 1002 不回退并提示固件不支持 | JVM 回退策略；contract 断言；真机未验 |
+| B5 UI 接线 | 登录页「局域网直连（无需服务器）」入口；本地-only 主界面；首页/设备详情/管控/应用类别阻断走 Router；传输标识 | contract；真机 UI 未验 |
+| B6 安全 | token 401 清配对；不打印 pair_key/token；云端 HTTPS/TLS 不变 | contract 断言；安全审计待做 |
+| B7 测试 | JVM 97/97；contract 523；debug/demo/release 构建 PASS | 见下 |
+| B8 联调 | **未执行**（无真机/无固件 VM；需 A 部分 pair_key/VM IP） | 待联调 |
+| B9 文档 | `android-app/README.md` §19；本记录 | — |
+
+已知限制：固件本地 API 当前只分发 8 个旧动作（新动作返回 1002，APP 已显示“固件版本不支持”）；LAN 明文为 v1 过渡方案，量产前按 A12 升级 HTTPS/TOFU。

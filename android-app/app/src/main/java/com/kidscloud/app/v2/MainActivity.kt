@@ -15,6 +15,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
+import com.kidscloud.app.lan.LanController
+import com.kidscloud.app.lan.LanPairActivity
+import com.kidscloud.app.lan.TransportRouter
 import com.kidscloud.app.mqtt.MqttForegroundService
 import com.kidscloud.app.mqtt.MqttManager
 import com.kidscloud.app.mqtt.describeForUi
@@ -22,7 +25,9 @@ import com.kidscloud.app.net.ApiErrorKind
 import com.kidscloud.app.net.ApiException
 import com.kidscloud.app.v2.widgets.BottomNavView
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 /**
@@ -60,10 +65,13 @@ class MainActivity : AppCompatActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        LanController.init(this)
+        val lanOnly = !BuildConfig.DEMO_MODE && !DemoV2Data.demoSession &&
+            LanController.isEnabled(this) && !V2RealRepository.hasSession(this)
         if (BuildConfig.DEMO_MODE) {
             // demo：直接使用本地示例数据（不联网、不读凭据）。
             DemoV2Data.demoSession = true
-        } else if (!DemoV2Data.demoSession && !V2RealRepository.hasSession(this)) {
+        } else if (!DemoV2Data.demoSession && !V2RealRepository.hasSession(this) && !lanOnly) {
             goLogin()
             return
         }
@@ -83,7 +91,9 @@ class MainActivity : AppCompatActivity() {
         AlertNotifications.ensureChannels(this)
         AlertStore.addListener(alertListener)
         requestNotificationPermissionIfNeeded()
-        if (!DemoV2Data.isDemoMode) initReal()
+        if (!DemoV2Data.isDemoMode) {
+            if (lanOnly) initLanOnly() else initReal()
+        }
         switchTab(0)
         if (!DemoV2Data.isDemoMode) UpgradeManager.maybeCheck(this)
     }
@@ -100,8 +110,12 @@ class MainActivity : AppCompatActivity() {
             refreshRealDevices()
         }
         syncEventsFromCloud()
-        if (!DemoV2Data.isDemoMode && DemoV2Data.realSummary == null && !DemoV2Data.realSummaryLoading) {
+        if (!DemoV2Data.isDemoMode && DemoV2Data.realSummary == null && !DemoV2Data.realSummaryLoading && V2RealRepository.hasSession(this)) {
             refreshTelemetry()
+        }
+        if (!DemoV2Data.isDemoMode) {
+            DemoV2Data.realMqttLabel = TransportRouter.label(this)
+            if (LanController.isEnabled(this)) refreshLanIfPaired()
         }
         switchTab(tabIndex)
     }
@@ -140,6 +154,51 @@ class MainActivity : AppCompatActivity() {
         }
         refreshRealDevices()
         refreshTelemetry()
+        refreshLanIfPaired()
+    }
+
+    /** 仅局域网模式：无云端登录，设备来自 pair/status；云端数据页为空态。 */
+    private fun initLanOnly() {
+        DemoV2Data.realMqttLabel = "局域网直连"
+        DemoV2Data.realSummary = null
+        DemoV2Data.realSummaryError = "局域网模式：无云端统计/事件（云端数据页显示空态）"
+        lifecycleScope.launch {
+            val status = withContext(Dispatchers.IO) { LanController.refreshStatus(this@MainActivity) }
+            if (status != null) applyLanStatus(status)
+            DemoV2Data.realMqttLabel = TransportRouter.label(this@MainActivity)
+            if (::content.isInitialized) switchTab(tabIndex)
+        }
+    }
+
+    private fun applyLanStatus(status: com.kidscloud.app.lan.LanStatus) {
+        val stateText = when {
+            status.state.state == "locked" -> "已锁定"
+            status.state.state == "unlocked" -> "已放行"
+            status.state.state == "answering" -> "答题中"
+            else -> status.state.state
+        }
+        DemoV2Data.realDevices = listOf(
+            DemoV2Data.RealDevice(
+                id = status.deviceId,
+                name = "家庭路由器",
+                model = "局域网直连 · " + (status.fw.ifBlank { "固件版本未知" }),
+                online = true,
+                statusLabel = stateText,
+            ),
+        )
+    }
+
+    /** 云端模式也可能已配对 LAN：刷新状态/标签（不覆盖云端设备列表）。 */
+    private fun refreshLanIfPaired() {
+        if (!LanController.isEnabled(this)) return
+        lifecycleScope.launch {
+            val status = withContext(Dispatchers.IO) { LanController.refreshStatus(this@MainActivity) }
+            if (status != null) {
+                if (DemoV2Data.realDevices.isEmpty()) applyLanStatus(status)
+                DemoV2Data.realMqttLabel = TransportRouter.label(this@MainActivity)
+                if (::content.isInitialized) switchTab(tabIndex)
+            }
+        }
     }
 
     /** T50b：拉取 30 天遥测汇总（页面按日/周/月切片）；失败保留旧缓存并展示错误。 */
@@ -225,32 +284,25 @@ class MainActivity : AppCompatActivity() {
             Toast.makeText(this, "已更新演示数据", Toast.LENGTH_SHORT).show()
             return
         }
-        val params = when (action) {
-            "net.allow", "quiz.unlock" -> {
-                if (minutes == null) null else JSONObject().put("minutes", minutes)
-            }
-            else -> null
-        }
         lifecycleScope.launch {
             Toast.makeText(this@MainActivity, "指令发送中…", Toast.LENGTH_SHORT).show()
-            try {
-                val execution = V2RealRepository.execute(deviceId, action, params)
-                val result = execution.result
-                val text = when {
-                    result != null -> "指令回执：code=${result.code} · ${result.describe()}"
-                    execution.timedOut -> "等待设备回执超时（约 ${MqttManager.COMMAND_TIMEOUT_MS / 1000}s），请检查设备在线/网络"
-                    execution.offline -> "设备离线，无法下发指令"
-                    else -> execution.errorMessage ?: "指令发送失败，请重试"
-                }
-                DemoV2Data.realRecords.add(
-                    0,
-                    DemoV2Data.Record("刚刚", text, result?.succeeded == true),
-                )
-                Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
-                refreshRealDevices()
-            } catch (e: Exception) {
-                Toast.makeText(this@MainActivity, "指令发送失败：${e.message ?: "网络异常"}", Toast.LENGTH_LONG).show()
+            val params = when (action) {
+                "net.allow", "quiz.unlock" -> JSONObject().put("minutes", minutes ?: 30)
+                else -> null
             }
+            val routed = TransportRouter.execute(this@MainActivity, deviceId, action, params)
+            DemoV2Data.realRecords.add(
+                0,
+                DemoV2Data.Record("刚刚", routed.message, routed.succeeded),
+            )
+            Toast.makeText(this@MainActivity, routed.message, Toast.LENGTH_LONG).show()
+            if (routed.firmwareUnsupported) {
+                // 固件本地 API 当前只分发 8 个旧动作：显示不支持，不崩溃、不重复下发
+                Toast.makeText(this@MainActivity, "路由器固件版本不支持该动作，可升级固件或使用云端模式", Toast.LENGTH_LONG).show()
+            }
+            DemoV2Data.realMqttLabel = TransportRouter.label(this@MainActivity)
+            if (V2RealRepository.hasSession(this@MainActivity)) refreshRealDevices()
+            if (::content.isInitialized) switchTab(tabIndex)
         }
     }
 
@@ -358,6 +410,12 @@ class MainActivity : AppCompatActivity() {
             AlertPrefs.setLastEventSinceIso(this@MainActivity, page.nextSince)
             if (::content.isInitialized && tabIndex == 0) switchTab(0)
         }
+    }
+
+    fun transportLabel(): String = TransportRouter.label(this)
+
+    fun openLanPairing() {
+        startActivity(LanPairActivity.intent(this))
     }
 
     private fun goLogin() {

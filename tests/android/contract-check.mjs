@@ -782,7 +782,9 @@ try {
     // 1883 明文端口（代码/配置里禁止；README 允许说明 A4）
     if (!isReadme && /\b1883\b/.test(text)) add('出现明文 MQTT 端口 1883');
     // 非 https 外链（XML 命名空间白名单）
-    if (file.endsWith('.kt') && /http:\/\//.test(text)) add('Kotlin 中出现 http://');
+    // 局域网直连模块（T63）按 docs/22 使用原始 Socket 私网 HTTP，限定在 lan/ 包内；其余 Kotlin 禁止 http://。
+    const isLanModule = rel(file).includes('/com/kidscloud/app/lan/');
+    if (file.endsWith('.kt') && /http:\/\//.test(text) && !isLanModule) add('Kotlin 中出现 http://');
     if (file.endsWith('.xml') && /http:\/\/(?!schemas\.android\.com|www\.w3\.org)/.test(text)) add('XML 中出现非命名空间 http://');
   }
   check('未发现明文私钥/AWS Key/JWT/64 位密钥字面量', !offenders.some((o) => /私钥|AWS|JWT|64 位/.test(o)), offenders.filter((o) => /私钥|AWS|JWT|64 位/.test(o)).join('; '));
@@ -1153,7 +1155,7 @@ try {
   );
   must('MainActivity 复用真实 MQTT（MqttForegroundService/MqttManager）', mainActivity, /MqttForegroundService\.start\(this\)[\s\S]{0,2500}MqttManager\.state/);
   must('MainActivity 真实设备列表（V2RealRepository.loadDevices）', mainActivity, /V2RealRepository\.loadDevices\(\)/);
-  must('MainActivity 真实指令（V2RealRepository.execute）', mainActivity, /V2RealRepository\.execute\(/);
+  must('MainActivity 真实指令走 TransportRouter（LAN 优先/云端回退）', mainActivity, /TransportRouter\.execute\(/);
   must('MainActivity 退出登录（V2RealRepository.logout）', mainActivity, /V2RealRepository\.logout\(this\)/);
   must('MainActivity 示例数据可进入/退出（enterDemoFromReal/exitDemoToReal）', mainActivity, /enterDemoFromReal[\s\S]{0,1200}exitDemoToReal/);
 
@@ -1179,7 +1181,7 @@ try {
   must('设备详情底部常驻操作条（bottomBar/actionBar）', deviceDetail, /bottomBar = actionBar\(\)/);
   must('设备详情常驻操作条：断网/放行30分/答题解锁', deviceDetail, /"断网"[\s\S]{0,1200}"放行30分"[\s\S]{0,1200}"答题解锁"/);
   must('设备详情 5 Tab（状态/应用/时段/记录/答题）', deviceDetail, /listOf\("状态", "应用", "时段", "记录", "答题"\)/);
-  must('设备详情真实指令走 V2RealRepository.execute', deviceDetail, /V2RealRepository\.execute\(deviceId/);
+  must('设备详情真实指令走 TransportRouter', deviceDetail, /TransportRouter\.execute\(this@DeviceDetailActivity, deviceId/);
 
   // 登录 + 服务器设置 + 体验演示
   const loginActivity = v2Read('LoginActivity.kt');
@@ -1382,8 +1384,8 @@ try {
   must('云端动作白名单：app.block/app.allow/category.block/category.allow', cloudCatalog, /APP_BLOCK[\s\S]{0,200}APP_ALLOW[\s\S]{0,200}CATEGORY_BLOCK[\s\S]{0,200}CATEGORY_ALLOW/);
   must('动作参数约束（≤20 项/±分钟 1–240/类别合法）', cloudCatalog, /MAX_ITEMS = 20[\s\S]{0,5000}request\.minutes !in 1\.\.240/);
   const deviceDetail = v2Read('DeviceDetailActivity.kt');
-  must('设备详情按类别阻断/放行走 /api/device/actions', deviceDetail, /confirmCloudAction\([\s\S]{0,1200}V2RealRepository\.deviceAction/);
-  must('设备详情二次确认 + 云端受理回显', deviceDetail, /AlertDialog\.Builder\(this\)[\s\S]{0,600}CloudActionCatalog\.describe[\s\S]{0,1200}云端已受理/);
+  must('设备详情按类别阻断/放行走 TransportRouter（LAN 先，云端 /api/device/actions 回退）', deviceDetail, /confirmCloudAction\([\s\S]{0,1200}TransportRouter\.executeCloudAction/);
+  must('设备详情二次确认 + 结果回显（routed.message）', deviceDetail, /AlertDialog\.Builder\(this\)[\s\S]{0,600}CloudActionCatalog\.describe[\s\S]{0,1800}routed\.message/);
   must('设备详情应用级 app.block 入口（输入 app key）', deviceDetail, /showAppKeyDialog[\s\S]{0,600}appBlock\/app\.allow|输入应用 key/);
   const controlPage = v2Read('ControlPage.kt');
   must('管控中心应用管控入口打开设备详情应用 Tab（正式版）', controlPage, /realDevices\.isNotEmpty\(\)[\s\S]{0,300}openDeviceDetail\(DemoV2Data\.realDevices\.first\(\)\.id, 1\)/);
@@ -1432,11 +1434,104 @@ try {
   must('分应用/类别按流量展示（字节格式化，非秒/分钟）', statsPage, /formatBytes\(rowData\.value\)/);
   must('统计页文档口径：域名级识别/非屏幕时间', statsPage, /域名级识别/);
   const runner = read('../tests/android/run-jvm-tests.sh');
-  must('JVM runner 纳入 EventSyncRules/CloudApiModels 与单测', runner, /v2\/CloudApiModels\.kt[\s\S]{0,800}v2\/EventSyncRules\.kt[\s\S]{0,800}v2\/EventSyncRulesTest\.kt/);
+  must('JVM runner 纳入 EventSyncRules/CloudApiModels 与单测', runner, /v2\/CloudApiModels\.kt[\s\S]{0,3000}v2\/EventSyncRules\.kt[\s\S]{0,5000}v2\/EventSyncRulesTest\.kt/);
   check('事件分页/ack 单测文件存在', fs.existsSync(A('app/src/test/java/com/kidscloud/app/v2/EventSyncRulesTest.kt')));
   check('telemetry usage rows 单测覆盖（usageRows/appUsageRows）', /usageRowsSorted|appAndCategoryUsageRows/.test(read('app/src/test/java/com/kidscloud/app/v2/TelemetryModelsTest.kt')));
 } catch (e) {
   bad('S. APP 1.1 收尾（apps/categories + 分页 ack）检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// T. T63 双模式：局域网直连固件（LAN HTTP 私网）+ 云端回退
+// ---------------------------------------------------------------------------
+try {
+  const lanDir = A('app/src/main/java/com/kidscloud/app/lan');
+  const lanRead = (rel) => {
+    const file = path.join(lanDir, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const requiredLan = [
+    'LanModels.kt',
+    'RawLanHttpTransport.kt',
+    'LanApiClient.kt',
+    'LanTokenStore.kt',
+    'LanNetwork.kt',
+    'LanController.kt',
+    'TransportRouter.kt',
+    'LanPairActivity.kt',
+  ];
+  check('局域网直连模块文件齐全（client/store/network/router/配对页）', requiredLan.every((f) => fs.existsSync(path.join(lanDir, f))));
+
+  const lanClient = lanRead('LanApiClient.kt');
+  must('LAN API：pair op', lanClient, /endpoint\(baseHost, "pair"\)/);
+must('LAN API：status/cmd op', lanClient, /endpoint\(baseHost, "status"\)[\s\S]{0,2500}endpoint\(baseHost, "cmd"\)/);
+  must('LAN API：Bearer token + 3s/5s 超时', lanClient, /Bearer "[\s\S]{0,600}connectTimeoutMs = 3000, readTimeoutMs = 5000/);
+  must('LAN API：错误码 1001/1002/1003/1004/1006 映射', lanRead('LanModels.kt'), /1001[\s\S]{0,200}1002[\s\S]{0,200}1003[\s\S]{0,200}1004[\s\S]{0,200}1006/);
+  must('固件不支持动作 1002 → 明确提示（不崩溃）', lanRead('LanModels.kt'), /1002 -> "路由器固件版本不支持该动作/);
+
+  const lanModels = lanRead('LanModels.kt');
+  must('私网 IPv4 校验（10/172.16-31/192.168/链路本地/loopback）', lanModels, /a == 10[\s\S]{0,600}172 && b in 16\.\.31[\s\S]{0,300}192 && b == 168/);
+  must('私网 IPv6 校验（fc00::/7、fe80::/10、::1）', lanModels, /h\.startsWith\("fe80:"\)[\s\S]{0,300}startsWith\("fc"\)/);
+  must('LAN 允许条件=配对+开启+Wi-Fi+私网', lanModels, /fun isAllowedTarget\([\s\S]{0,400}paired && userEnabled && wifiConnected && isPrivateHost/);
+  must('回退策略仅传输错误回退（业务错误不回退）', lanModels, /fun shouldFallback\([\s\S]{0,800}NETWORK[\s\S]{0,1200}UNAUTHORIZED/);
+  must('LAN 命令 id 与云端同 id（8–64 hex）', lanModels, /object LanCommandIds[\s\S]{0,500}Regex\("\^\[a-f0-9\]\{8,64\}\$"\)/);
+
+  const rawTransport = lanRead('RawLanHttpTransport.kt');
+  must('LAN 使用原始 Socket（不经 OkHttp/HttpURLConnection 全局明文）', rawTransport, /class RawSocketLanHttpTransport[\s\S]{0,1200}java\.net\.Socket|Socket\(\)\.use/);
+  must('原始 Socket 发送前强制私网校验', rawTransport, /if \(!LanAddressRules\.isPrivateHost\(host\)\)[\s\S]{0,300}INVALID_TARGET/);
+  mustNot('LAN 模块不得使用全局 cleartext 绕过（HTTPURLConnection/OkHttp http）', lanClient + rawTransport, /HttpURLConnection|OkHttpClient/);
+
+  const lanNetwork = lanRead('LanNetwork.kt');
+  must('Wi-Fi + 非 VPN/蜂窝 判定', lanNetwork, /TRANSPORT_WIFI[\s\S]{0,300}TRANSPORT_VPN[\s\S]{0,300}TRANSPORT_CELLULAR/);
+  must('网关从系统 LinkProperties 发现（非硬编码）', lanNetwork, /getLinkProperties[\s\S]{0,600}isDefaultRoute/);
+
+  const tokenStore = lanRead('LanTokenStore.kt');
+  must('配对 token 存 EncryptedSharedPreferences/Keystore', tokenStore, /EncryptedSharedPreferences\.create/);
+must('Keystore MasterKey AES256_GCM', tokenStore, /KeyScheme\.AES256_GCM/);
+  mustNot('token 存储不保存 pair_key/不写日志', tokenStore, /putString\([^)]*pair[_-]?key|Logx\./i);
+
+  const controller = lanRead('LanController.kt');
+  must('401 清 token 并引导重配（onTokenInvalid）', controller, /fun onTokenInvalid\([\s\S]{0,200}forget\(context\)/);
+  mustNot('配对/令牌不打印日志', controller, /Logx\.[a-z]+\([^)]*(token|pair_key)/i);
+
+  const router = lanRead('TransportRouter.kt');
+  must('TransportRouter：LAN 优先 + 云端回退', router, /LanController\.canAttempt[\s\S]{0,5000}executeCloud\(/);
+  must('同一 commandId 用于 LAN 与云端 MQTT', router, /val commandId = LanCommandIds\.newId\(\)[\s\S]{0,8000}MqttManager\.executeCommand\(deviceId, action, params, commandId = commandId\)/);
+  must('LAN 业务 1002 不重复下发（firmwareUnsupported）', router, /ack\.code == 1002[\s\S]{0,500}firmwareUnsupported = true/);
+  must('应用/类别阻断走统一 Router（LAN 先、云端 actions 回退）', router, /executeCloudAction[\s\S]{0,600}PARENT_CLOUD_ACTIONS/);
+  must('LAN 失败明确提示“已回退云端”', router, /局域网不可用，已回退云端/);
+  must('OTA 经 TransportRouter（ota.update）', router, /fun otaUpdate\([\s\S]{0,500}ota\.update/);
+  must('设备详情状态页标注 OTA/统一通道', read('app/src/main/java/com/kidscloud/app/v2/DeviceDetailActivity.kt'), /固件 OTA[\s\S]{0,400}TransportRouter/);
+
+  const mqtt = read('app/src/main/java/com/kidscloud/app/mqtt/MqttManager.kt');
+  const commandBuilder = read('app/src/main/java/com/kidscloud/app/command/CommandBuilder.kt');
+  must('MQTT 指令支持外部 commandId', mqtt, /suspend fun executeCommand\([\s\S]{0,500}commandId: String\? = null/);
+must('MQTT build 透传 commandId', mqtt, /CommandBuilder\.build\([^)]*commandId = commandId/);
+  must('CommandBuilder 支持指定 commandId 并校验格式', commandBuilder, /commandId: String\? = null[\s\S]{0,800}require\(isValidCommandId\(it\)\)/);
+
+  const manifest = read('app/src/main/AndroidManifest.xml');
+  must('Manifest 声明局域网配对 Activity（exported=false）', manifest, /android:name="\.lan\.LanPairActivity"[\s\S]{0,300}android:exported="false"/);
+  must('全局 usesCleartextTraffic=false 保持不变', manifest, /android:usesCleartextTraffic="false"/);
+  const nsc = read('app/src/main/res/xml/network_security_config.xml');
+  const nscActive = nsc.replace(/<!--[\s\S]*?-->/g, '');
+mustNot('network_security_config 未开放全局 cleartext', nscActive, /cleartextTrafficPermitted="true"/);
+  must('网络安全配置注明 LAN 运行时私网例外（docs/22）', nsc, /局域网直连[\s\S]{0,600}私网/);
+
+  const mainActivity = read('app/src/main/java/com/kidscloud/app/v2/MainActivity.kt');
+  must('MainActivity 本地-only 模式（无云端登录可进主界面）', mainActivity, /lanOnly[\s\S]{0,600}initLanOnly/);
+  must('MainActivity 快捷动作走 TransportRouter', mainActivity, /fun quickAction[\s\S]{0,1200}TransportRouter\.execute/);
+  const login = read('app/src/main/java/com/kidscloud/app/v2/LoginActivity.kt');
+  must('登录页「局域网直连（无需服务器）」入口', login, /局域网直连（无需服务器）/);
+  must('Home 显示传输方式标识（局域网直连/云端）', read('app/src/main/java/com/kidscloud/app/v2/HomePage.kt'), /host\.transportLabel\(\)/);
+  must('设备详情应用/类别阻断走 TransportRouter', read('app/src/main/java/com/kidscloud/app/v2/DeviceDetailActivity.kt'), /TransportRouter\.executeCloudAction/);
+
+  const runner = read('../tests/android/run-jvm-tests.sh');
+  must('JVM runner 纳入 LAN 纯逻辑与单测', runner, /lan\/LanModels\.kt[\s\S]{0,800}lan\/RawLanHttpTransport\.kt[\s\S]{0,1200}lan\/LanModelsTest\.kt[\s\S]{0,800}lan\/RawLanTransportTest\.kt/);
+  check('JVM LAN 测试文件存在', fs.existsSync(A('app/src/test/java/com/kidscloud/app/lan/LanModelsTest.kt')) && fs.existsSync(A('app/src/test/java/com/kidscloud/app/lan/RawLanTransportTest.kt')));
+  must('README 含「局域网直连」章节（配置/边界/回退）', read('README.md'), /## \d+\.? ?局域网直连|局域网直连（T63/);
+} catch (e) {
+  bad('T. T63 双模式（局域网直连 + 云端回退）检查', String(e.message || e));
 }
 
 // ---------------------------------------------------------------------------

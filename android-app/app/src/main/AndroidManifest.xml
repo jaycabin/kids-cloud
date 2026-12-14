@@ -43,6 +43,13 @@
             </intent-filter>
         </activity>
 
+        <!-- 局域网直连配对/设置（内部页）：仅家庭 Wi-Fi + 私网地址；token 存 EncryptedSharedPreferences。 -->
+        <activity
+            android:name=".lan.LanPairActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2"
+            android:windowSoftInputMode="adjustResize" />
+
         <!-- 新 UI 登录页（内部页，不导出）：账号密码 + 服务器设置 + 体验演示。 -->
         <activity
             android:name=".v2.LoginActivity"

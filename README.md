@@ -93,9 +93,9 @@ scripts/backup-postgres.sh && scripts/security-audit.sh
 | 插件生命周期 | `npm run verify:router-lifecycle` | `.ipk` 安装/幂等/升级保留/卸载模拟（**83** 断言）+ 工具测试（3 断言） |
 | 后端并发演练 | `npm run verify:load` | 50 并发 /mqtt/auth+acl、锁定竞态、解绑/改密竞态、DB 故障 fail-closed（7 用例，输出 p95/QPS 参考） |
 | staging 脚本 | `npm run verify:staging-mock` | mock docker/curl/openssl 全链路 + 4 负向（预检阻断/healthy 超时/冒烟失败），断言 65 项 |
-| Android 源码 | `npm run verify:android` | **480** 项静态契约断言（主题/TLS/凭据/升级/告警/统计/阻断动作/APK/R8 基建） |
-| Android 单测 | `npm run verify:android-jvm` | 便携 JDK17+Kotlin 编译运行纯逻辑单测（**85** 个 @Test） |
-| Android APK | `npm run verify:android-apk` | 便携 SDK 真实构建 debug APK + aapt2 badging 校验（1.1.0 / 7.85MiB；release 2.27MiB，`verify:android-apk-staging` 为 R8 构建） |
+| Android 源码 | `npm run verify:android` | **523** 项静态契约断言（主题/TLS/凭据/升级/告警/统计/阻断动作/局域网直连/回退/APK/R8 基建） |
+| Android 单测 | `npm run verify:android-jvm` | 便携 JDK17+Kotlin 编译运行纯逻辑单测（**97** 个 @Test） |
+| Android APK | `npm run verify:android-apk` | 便携 SDK 真实构建 debug APK + aapt2 badging 校验（1.1.0 / 7.89MiB；release 2.28MiB，`verify:android-apk-staging` 为 R8 构建） |
 | 本地 MQTT E2E | `npm run verify:e2e` | aedes + 真 mqtt 客户端 + PGlite：A1–A14、retained、fail-closed（16 用例）+ TLS/证书 7 用例（近似 A15/A4） |
 | 商家后台 | `npm run verify:admin` | admin-api **114** + exam-api **21** + ingest-worker **10** 测试 + admin-web **344** 项静态契约（含考试/云运营页面） |
 | 全量 | `npm run verify` | 8 套件（static/backend/router/router-e2e/router-pack/android/android-jvm/e2e）；`npm run verify:full` 追加云侧（admin/exam/ingest）生命周期/并发/staging-mock/APK |

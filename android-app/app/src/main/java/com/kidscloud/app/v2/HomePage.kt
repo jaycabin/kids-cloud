@@ -62,7 +62,7 @@ object HomePage {
         val row = V2.row(ctx)
         val titleCol = V2.column(ctx)
         titleCol.addView(V2.h1(ctx, "早上好，妈妈"))
-        titleCol.addView(V2.caption(ctx, if (DemoV2Data.isDemoMode) "演示模式 · 示例数据" else "正式版 · 真实设备状态"))
+        titleCol.addView(V2.caption(ctx, if (DemoV2Data.isDemoMode) "演示模式 · 示例数据" else "正式版 · " + host.transportLabel() + " · 设备状态"))
         row.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
         row.addView(alertEntry(ctx, host))
         row.addView(V2.space(ctx, 8f))
@@ -246,7 +246,10 @@ object HomePage {
         val todayMinutes = if (summary != null) TelemetryRules.todayMinutes(summary, device.id) else 0
         val usage = V2.caption(
             ctx,
-            if (summary == null) "今日网络时长：加载中…（网络时长口径）"
+            if (summary == null) {
+                if (!V2RealRepository.hasSession(ctx)) "局域网模式：云端统计不可用（连接云端后显示网络时长）"
+                else "今日网络时长：加载中…（网络时长口径）"
+            }
             else "今日网络时长 " + TelemetryRules.formatMinutes(todayMinutes) + " · 网络时长口径（非屏幕时间）",
         )
         usage.setPadding(0, V2.dp(ctx, 8f), 0, 0)

@@ -13,6 +13,7 @@ import android.widget.Toast
 import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
+import com.kidscloud.app.lan.TransportRouter
 import com.kidscloud.app.mqtt.MqttForegroundService
 import com.kidscloud.app.mqtt.MqttManager
 import com.kidscloud.app.v2.widgets.PlanTimelineView
@@ -199,7 +200,10 @@ class DeviceDetailActivity : DemoBaseActivity() {
             ),
         )
         card.addView(
-            V2.caption(this, "远程指令走 MQTT（QoS1，8s 内按 id 配对回执）；设备离线时将提示并保留重试。"),
+            V2.caption(this, "远程指令统一经 TransportRouter（局域网优先/云端回退）；LAN 固件不支持的动作为 1002。"),
+        )
+        card.addView(
+            V2.caption(this, "固件 OTA：由云端下发 manifest（ota.update），APP 统一经 TransportRouter 透传；本地固件不支持时提示升级。"),
         )
         content.addView(card)
         val recordCard = V2.card(this)
@@ -295,18 +299,19 @@ class DeviceDetailActivity : DemoBaseActivity() {
             .show()
     }
 
+    /** 统一走 TransportRouter：LAN 可用先本地，传输失败回退云端；固件 1002 显示不支持。 */
     private fun runCloudAction(deviceId: String, request: CloudActionRequest) {
         lifecycleScope.launch {
-            V2.toast(this@DeviceDetailActivity, "正在提交云端动作…")
+            V2.toast(this@DeviceDetailActivity, "正在下发动作…")
             try {
-                val ack = V2RealRepository.deviceAction(deviceId, request)
-                val text = CloudActionCatalog.describe(request) + " · 云端已受理（" + ack.status + "）" +
-                    if (ack.published) "，已发布 MQTT" else "，等待设备上线重试"
-                DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, true))
+                val routed = TransportRouter.executeCloudAction(this@DeviceDetailActivity, deviceId, request)
+                val text = CloudActionCatalog.describe(request) + " · " + routed.message +
+                    if (routed.firmwareUnsupported) "（局域网固件版本不支持，可升级固件或使用云端）" else ""
+                DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, routed.succeeded))
                 V2.toast(this@DeviceDetailActivity, text)
                 render()
             } catch (e: Exception) {
-                val message = "云端动作失败：" + (e.message ?: "网络异常") + "；请检查网络/服务器设置后重试"
+                val message = "动作失败：" + (e.message ?: "网络异常") + "；请检查网络/服务器设置后重试"
                 DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", message, false))
                 V2.toast(this@DeviceDetailActivity, message)
                 render()
@@ -483,15 +488,9 @@ class DeviceDetailActivity : DemoBaseActivity() {
         lifecycleScope.launch {
             V2.toast(this@DeviceDetailActivity, "指令发送中…")
             try {
-                val execution = V2RealRepository.execute(deviceId, action, params)
-                val result = execution.result
-                val text = when {
-                    result != null -> "回执：code=" + result.code + " · " + result.describe()
-                    execution.timedOut -> "等待回执超时（约 " + (MqttManager.COMMAND_TIMEOUT_MS / 1000) + "s）"
-                    execution.offline -> "设备离线，无法下发"
-                    else -> execution.errorMessage ?: "发送失败，请重试"
-                }
-                DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, result?.succeeded == true))
+                val routed = TransportRouter.execute(this@DeviceDetailActivity, deviceId, action, params)
+                val text = routed.message + if (routed.firmwareUnsupported) "（固件版本不支持）" else ""
+                DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, routed.succeeded))
                 V2.toast(this@DeviceDetailActivity, text)
                 render()
             } catch (e: Exception) {

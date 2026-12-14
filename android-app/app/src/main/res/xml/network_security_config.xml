@@ -10,6 +10,9 @@
      release 包不会信任用户安装的证书（Android 7+ 默认也不信任用户 CA）。
   3) 禁止 cleartextTrafficPermitted="true"，禁止在 base-config 信任 user/all，
      禁止「全信任」TrustManager（代码侧同样 fail-closed）。
+  4) 局域网直连（T63，docs/22）例外：路由器网关 IP 动态、无法在 XML 枚举，故 LAN 通道使用
+     RawSocketLanHttpTransport（原始 Socket）并**运行时强制**「家庭 Wi-Fi + RFC1918/链路本地私网 +
+     用户主动开启」三重校验；云端 API/MQTT 仍走 OkHttp/TLS，本配置保持全局禁止明文。
 -->
 <network-security-config>
     <base-config cleartextTrafficPermitted="false">

@@ -59,14 +59,16 @@ object CommandBuilder {
         params: JSONObject? = null,
         ttlSeconds: Int = DEFAULT_TTL_SECONDS,
         nowSeconds: Long = System.currentTimeMillis() / 1000L,
+        commandId: String? = null,
     ): CommandPayload {
         require(Validators.isValidAction(action)) { "非法 action（契约 §3.2）：$action" }
         require(ttlSeconds in MIN_TTL_SECONDS..MAX_TTL_SECONDS) {
             "ttl 必须在 ${MIN_TTL_SECONDS}–${MAX_TTL_SECONDS} 秒之间"
         }
         require(nowSeconds > 0L) { "ts 必须为 Unix 秒" }
+        val id = commandId?.also { require(isValidCommandId(it)) { "非法指令 id" } } ?: newCommandId()
         return CommandPayload(
-            id = newCommandId(),
+            id = id,
             timestampSeconds = nowSeconds,
             action = action,
             params = params ?: JSONObject(),

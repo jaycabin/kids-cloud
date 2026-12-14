@@ -764,3 +764,18 @@ keep 校验通过；`shrinkResources` 保留 `raw/kids_ca` + `network_security_c
 | contract | **PASS=480 WARN=0 FAIL=0**（新增 S 段：has_more/ack 端点/分页合并/降级提示/apps/categories 字节展示/runner；Q/R 回归） |
 | 构建 | debug **7,848,739 B** `fd9b3565…`；demo **6,331,366 B** `983016b1…`（`APK BUILD: PASS`，package/launcher/minSdk/target/权限最小集） |
 | 未验证/限制 | 无真机/真实服务端/MQTT：分页、ack、apps/categories 均为静态断言+JVM，端到端未跑；release/staging 未随本包重建；summary apps/categories 按“流量字节”展示（与路由器 telemetry 采集口径一致，若服务端未来改秒需同步 UI） |
+
+## 19. 局域网直连（T63：家庭 Wi-Fi 直连固件 + 云端回退）
+
+> 状态：已实现，JVM/contract 断言通过，debug/demo/release 构建见下；真机/固件 VM 未联调（无设备/无固件环境）。
+
+| 项 | 内容 |
+|---|---|
+| 入口 | 登录页「**局域网直连（无需服务器）**」→ `LanPairActivity`；配对成功可直接进入主界面（本地-only，云端数据页空态）；已配对时首页/我的显示「局域网直连」标识 |
+| 配对/设置 | 自动读取家庭 Wi-Fi 网关 IP（`ConnectivityManager/LinkProperties`，可手动填私网 IP）；输入机身 `pair_key`（不保存/不打印）；`POST /cgi-bin/api?op=pair` → token/device_id；token 存 **EncryptedSharedPreferences + Keystore AES256_GCM**；支持测试连接/解除配对 |
+| 本地 API | `LanApiClient`：pair/status/cmd；`Authorization: Bearer`；连接 3s/读 5s；回执与 MQTT 完全一致（0/1001–1006）；JSON 容错；token 失效 401 清配对并引导重配 |
+| 双模式 | `TransportRouter`：配对+家庭 Wi-Fi+私网 → **局域网优先**；传输失败/不在家庭 Wi-Fi → **云端回退**（MQTT 原 7 动作 / 云端 `/api/device/actions` 应用类别动作）；LAN 与云端 **同一 commandId**（复用去重/回执配对）；失败提示并标识来源 |
+| 固件能力差异 | 固件本地 API 当前只分发 8 个旧动作；新动作本地返回 `1002` → UI 显示“路由器固件版本不支持该动作（1002），请升级固件或改用云端”，**不崩溃、不重复下发** |
+| 安全 | 云端 API/MQTT 仍强制 HTTPS/TLS；LAN 明文仅原始 Socket + 运行时「家庭 Wi-Fi + RFC1918/链路本地/loopback 私网 + 用户主动开启」三重校验；公网地址拒绝；`usesCleartextTraffic=false`/network_security_config 保持全局禁止明文（LAN 例外在应用层实现并注明）；pair_key/token 不落日志 |
+| 测试 | JVM **97/97**（新增 `LanModelsTest` 9 项：私网 v4/v6、URL/命令 id、token/pair_key、回退策略、错误文案；`RawLanTransportTest` 3 项：本地 ServerSocket mock pair 请求/403/公网拒绝） |
+| 构建 | debug **7,894,043 B** `ca6e766f…`；demo **6,361,362 B** `7f847df4…`；release **2,283,726 B** `d2563e7c…`（均 `APK BUILD: PASS`；release 用本地测试签名，不可上架；staging 本轮未构建） |
