@@ -25,6 +25,7 @@
 #   --expect-imagebuilder-sha256 <hex>  固定 ImageBuilder 压缩包 sha256（强烈建议）
 #   --double-build              连续构建两次并比对 sha256（可复现自检，耗时翻倍）
 #   --sign --sign-key <abs path> 离线 Ed25519 私钥签名（manifest+镜像生成 .sig；密钥不得在仓库内）
+#   --ota-pubkey <file>         写入镜像 /etc/kids-remote/ota.pub（Ed25519 公钥；拒绝私钥）
 #   --sbom <file>               额外 SBOM 输入（默认自动生成最小 sbom.json）
 #
 # 依赖：bash、curl、tar、xz/zstd、python3、make、gcc、git、openssl（--sign 时）。
@@ -48,6 +49,7 @@ MQTT_HOST="${MQTT_HOST:-}"
 MQTT_PORT="${MQTT_PORT:-}"
 ROOT_PASSWORD="${ROOT_PASSWORD:-}"
 DEFAULT_GRADE="${DEFAULT_GRADE:-}"
+OTA_PUBKEY_SHA256="${OTA_PUBKEY_SHA256:-}"
 PAIR_KEY="${PAIR_KEY:-}"
 ENABLE_PORTAL="${ENABLE_PORTAL:-0}"
 MODEL="${MODEL:-}"
@@ -115,6 +117,8 @@ while [[ $# -gt 0 ]]; do
     --sign-key-id=*) CLI_SIGN_KEY_ID="${1#*=}"; shift ;;
     --manifest-out) CLI_MANIFEST_OUT="$2"; shift 2 ;;
     --manifest-out=*) CLI_MANIFEST_OUT="${1#*=}"; shift ;;
+    --ota-pubkey) CLI_OTA_PUBKEY="$2"; shift 2 ;;
+    --ota-pubkey=*) CLI_OTA_PUBKEY="${1#*=}"; shift ;;
     --sbom) CLI_SBOM="$2"; shift 2 ;;
     --sbom=*) CLI_SBOM="${1#*=}"; shift ;;
     --pkg-extra) CLI_PKG_EXTRA="$2"; shift 2 ;;
@@ -199,6 +203,14 @@ fi
 if [[ "$SIGN" = '1' ]]; then
   [[ -n "$SIGN_KEY" ]] || die "--sign 需要 --sign-key <离线 Ed25519 私钥绝对路径>（私钥不得放入仓库）"
   SIGN_KEY_ID="${SIGN_KEY_ID:-}"
+fi
+if [[ -n "${CLI_OTA_PUBKEY:-}" ]]; then
+  [[ -f "$CLI_OTA_PUBKEY" ]] || die "--ota-pubkey 文件不存在：$CLI_OTA_PUBKEY"
+  grep -q "BEGIN PUBLIC KEY" "$CLI_OTA_PUBKEY" || die "--ota-pubkey 必须是 PEM 公钥（BEGIN PUBLIC KEY）"
+  grep -q "PRIVATE KEY" "$CLI_OTA_PUBKEY" && die "--ota-pubkey 不能是私钥；私钥不得进入镜像/仓库"
+  if command -v openssl >/dev/null 2>&1; then
+    openssl pkey -pubin -in "$CLI_OTA_PUBKEY" -noout >/dev/null 2>&1 || die "--ota-pubkey 不是合法公钥"
+  fi
 fi
 
 need_cmd make; need_cmd curl; need_cmd python3; need_cmd tar
@@ -504,6 +516,14 @@ with open(out, "w") as fh:
     json.dump(doc, fh, indent=2, sort_keys=True)
     fh.write("\n")
 PY
+if [[ -n "${CLI_OTA_PUBKEY:-}" ]]; then
+  cp -f "$CLI_OTA_PUBKEY" "$STAGE/etc/kids-remote/ota.pub"
+  chmod 644 "$STAGE/etc/kids-remote/ota.pub"
+  OTA_PUBKEY_SHA256="$(sha256sum "$STAGE/etc/kids-remote/ota.pub" | cut -d' ' -f1)"
+  log "OTA 公钥已写入镜像：/etc/kids-remote/ota.pub (sha256=${OTA_PUBKEY_SHA256:0:16}…)"
+fi
+export OTA_PUBKEY_SHA256
+
 SBOM_SHA="$(sha256sum "$SBOM_FILE" | cut -d' ' -f1)"
 
 # ---- manifest.json（可选签名；签名在写盘后执行） ----
@@ -549,6 +569,10 @@ manifest = {
     },
     "packages": env.get("PKG_LIST", "").split(),
     "sbom": {"file": os.path.basename(env["SBOM_FILE"]) if env.get("SBOM_FILE") else "sbom.json", "sha256": env["SBOM_SHA"]},
+    "ota": {
+        "pubkey_path": "/etc/kids-remote/ota.pub" if env.get("OTA_PUBKEY_SHA256") else None,
+        "pubkey_sha256": env.get("OTA_PUBKEY_SHA256") or None,
+    },
     "signing": {
         "algorithm": "ed25519",
         "key_id": env.get("SIGN_KEY_ID") or None,

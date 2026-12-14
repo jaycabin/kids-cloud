@@ -104,6 +104,10 @@ node scripts/sign-firmware-manifest.mjs sign \
   --version 1.3.1 --sha256 <64hex> --url https://firmware.<DOMAIN>/1.3.1.img.gz \
   --model all --min-version 1.3.0 --key /secure/ota-signing.pem
 
+# 构建镜像时把公钥烧进 /etc/kids-remote/ota.pub（拒绝私钥；manifest 记录 sha256）
+bash router-agent/build-image.sh --preset x86_64 --fw-version 1.3.0 \
+  --model kids-x86-64 --ota-pubkey /secure/ota.pub
+
 # 3) 商家后台「新建固件」填入 signature（hex）+ min_version + channel + https URL
 #    （admin-api POST /api/admin/firmware 已接受 signature/min_version/channel）
 
