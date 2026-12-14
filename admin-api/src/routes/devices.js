@@ -25,6 +25,8 @@ const listQuerySchema = z.object({
 const paramsSchema = z.object({
   minutes: z.number().int().min(1).max(240).optional(),
   cidr: z.string().max(32).optional(),
+  manifest_id: z.string().min(1).max(64).optional(),
+  version: z.string().min(1).max(32).optional(),
 });
 
 const actionSchema = z.object({
@@ -168,6 +170,11 @@ export function registerDeviceRoutes(app, deps) {
         const cidr = parseIpv4Cidr(params.cidr);
         if (!cidr) throw new AppError(400, 'invalid_params', { message: 'cidr_required_ipv4_cidr' });
         params.cidr = cidr;
+      }
+      if (body.action === 'ota.update') {
+        if (!/^[A-Za-z0-9._-]{1,64}$/.test(String(params.manifest_id || '')) || !/^[A-Za-z0-9._-]{1,32}$/.test(String(params.version || ''))) {
+          throw new AppError(400, 'invalid_params', { message: 'manifest_id_and_version_required' });
+        }
       }
       if (ADMIN_DEVICE_ACTIONS.includes(body.action) && (params.minutes !== undefined || params.cidr !== undefined)) {
         throw new AppError(400, 'invalid_params', { message: 'admin_action_takes_no_params' });

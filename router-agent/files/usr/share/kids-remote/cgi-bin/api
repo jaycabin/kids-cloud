@@ -280,6 +280,15 @@ case "$V_ACTION" in
 	ota.update)
 		"$D/ota.update.sh" --manifest-id "$V_MANIFEST_ID" --version "$V_VERSION"
 		;;
+	device.reboot)
+		"$D/device.reboot.sh"
+		;;
+	config.resend)
+		"$D/config.resend.sh"
+		;;
+	ota.check)
+		"$D/ota.check.sh"
+		;;
 	*)
 		reply 200 "$(result_json "$V_ID" 1002)"
 		;;

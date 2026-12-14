@@ -138,7 +138,7 @@ config agent 'main'
 	option quiz_unlock_minutes '15'
 	option max_unlock_minutes '240'
 	option quiz_whitelist '203.0.113.0/24 2001:db8::/32'
-	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update'
+	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update device.reboot config.resend ota.check'
 	option result_qos '1'
 	# 本地答题页（M4b）：默认关闭；测试里按需 enable_portal 打开
 	option quiz_portal_enabled '0'

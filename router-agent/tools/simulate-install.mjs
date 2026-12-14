@@ -243,7 +243,7 @@ function main() {
     check(`安装文件存在: ${rel}`, !!got)
     check(`安装权限 ${want.toString(8)}: ${rel}`, !!got && got.mode === want, got ? got.mode.toString(8) : 'missing')
   }
-  check('actions.d 共 16 个可执行动作', [...installed.keys()].filter((p) => p.startsWith('/usr/lib/kids-remote/actions.d/')).length === 16)
+  check('actions.d 共 19 个可执行动作', [...installed.keys()].filter((p) => p.startsWith('/usr/lib/kids-remote/actions.d/')).length === 19)
   check('postinst 运行 96 provision（配对密钥/题库门禁）', /96-kids-remote-provision/.test(postinst))
   check('quiz.key 未随包安装', !installed.has('/etc/kids-remote/quiz.key'))
   // P1-1：默认题库参考副本必须与随包默认题库字节一致（运行时据此判定"未替换默认题库"）

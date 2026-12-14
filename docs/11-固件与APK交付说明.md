@@ -150,3 +150,12 @@ gunzip -c deliverables/openwrt-23.05.5-x86-64-generic-squashfs-combined-efi.img.
 - 上线检查单：`docs/09-上线检查单.md`（C2 答题页硬性项）
 - 路由器 README：`router-agent/README.md` §14/§15
 - Android README：`android-app/README.md` §5/§8
+
+### 1.3.1 动作补全版镜像（2026-12-14）
+
+- UEFI：`firmware-actions/openwrt-24.10.5-x86-64-generic-squashfs-combined-efi.img.gz`
+  - sha256 `a5a7ca6a53693e0ac136b13e73e668015244d96a56bcac0d5d5043f6acf73904`
+- Legacy：`firmware-actions/openwrt-24.10.5-x86-64-generic-squashfs-combined.img.gz`
+  - sha256 `03926f162c4b7caa43789e5cfb8894284b43b39bd3acdc6e4608f8c052a11c83`
+
+新增/接线动作：`device.reboot`、`config.resend`、`ota.check`、`ota.update`；商家后台动作按钮已启用（v2.4.1）。

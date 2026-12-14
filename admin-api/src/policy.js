@@ -21,6 +21,10 @@ export const MQTT_DEVICE_ACTIONS = Object.freeze([
   'quiz.unlock',
   'quiz.extend',
   'net.whitelist.set',
+  'device.reboot',
+  'config.resend',
+  'ota.check',
+  'ota.update',
 ]);
 export const ADMIN_DEVICE_ACTIONS = Object.freeze(['device.disable', 'device.enable']);
 export const DEVICE_ACTIONS = Object.freeze([...MQTT_DEVICE_ACTIONS, ...ADMIN_DEVICE_ACTIONS]);

@@ -124,7 +124,7 @@ describe('设备动作（白名单 / 参数 / 权限 / 审计）', () => {
   }
 
   test('白名单外动作 → 400 invalid_action', async () => {
-    for (const name of ['ota.push', 'reboot', 'config.resend']) {
+    for (const name of ['ota.push', 'reboot', 'no.such.action']) {
       const response = await action({ action: name });
       assert.equal(response.statusCode, 400, name);
       assert.equal(response.json().error.code, 'invalid_action');

@@ -39,7 +39,7 @@ KIDS_CAPABILITIES_DEFAULT="exam.v1 telemetry.v1 event.v1 app.block.v1 category.b
 : "${KIDS_DRY_RUN:=0}"
 
 # 本地策略用到的已知动作（动作分发只认这一组；config 的 cmd_whitelist 只能收窄）
-KIDS_KNOWN_ACTIONS="quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update"
+KIDS_KNOWN_ACTIONS="quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update device.reboot config.resend ota.check"
 
 # 契约 §3.4：payload <=4096，params <=2048，ttl 默认 30，ts 偏差 >120s 丢弃
 KIDS_MAX_PAYLOAD=4096

@@ -148,7 +148,7 @@ config agent 'main'
 
 	# --- 动作白名单（本地二次授权，云端只透传 action 字符串） ---
 	# 语法 ^[a-z][a-z0-9._-]*$，<=32；不在列表的动作回 result code 1006。
-	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update'
+	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update device.reboot config.resend ota.check'
 
 	# --- MQTT 发布参数 ---
 	option result_qos '1'

@@ -121,6 +121,9 @@ run_action() {
 		net.domain.allow) "$KIDS_ACTION_DIR/net.domain.allow.sh" --domain "$V_DOMAIN" ;;
 		exam.begin) "$KIDS_ACTION_DIR/exam.begin.sh" --paper-id "$V_PAPER_ID" --duration-sec "$V_DURATION" --paper-token "$V_PAPER_TOKEN" ;;
 		ota.update) "$KIDS_ACTION_DIR/ota.update.sh" --manifest-id "$V_MANIFEST_ID" --version "$V_VERSION" ;;
+		device.reboot) "$KIDS_ACTION_DIR/device.reboot.sh" ;;
+		config.resend) "$KIDS_ACTION_DIR/config.resend.sh" ;;
+		ota.check) "$KIDS_ACTION_DIR/ota.check.sh" ;;
 		*)
 			log_err 'internal: action reached dispatcher without whitelist approval'
 			return 1002

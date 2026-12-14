@@ -12,7 +12,7 @@
  * 不使用内联事件处理器（CSP 友好）；会话不写入 localStorage/sessionStorage。
  */
 
-import { ApiError, api } from './api.js?v=2.3.0';
+import { ApiError, api } from './api.js?v=2.4.1';
 
 export { ApiError, api };
 
@@ -1611,14 +1611,14 @@ export const DEVICE_ACTIONS = [
   { id: 'net.whitelist.set', label: '设置白名单', icon: 'filter', cidr: true, desc: '下发 IPv4 白名单' },
   { id: 'device.disable', label: '停用设备', icon: 'ban', danger: true, desc: 'DB 停用并踢会话' },
   { id: 'device.enable', label: '启用设备', icon: 'play', desc: '恢复设备服务' },
+  { id: 'device.reboot', label: '远程重启', icon: 'refresh', danger: true, desc: '重启路由器（约 30 秒后重新上线）' },
+  { id: 'config.resend', label: '重发配置', icon: 'server', desc: '让路由器立即重发当前状态与配置' },
+  { id: 'ota.check', label: '检查 OTA', icon: 'download', desc: '立即拉取已签名 manifest，按 OTA 策略安装' },
+  { id: 'ota.update', label: 'OTA 下发', icon: 'download', ota: true, desc: '按 manifest_id/version 下发 OTA 任务' },
 ];
 
-/** 契约 §3.3：明确不支持的动作，不允许伪造成功。 */
-export const UNSUPPORTED_ACTIONS = [
-  { label: '远程重启', icon: 'refresh' },
-  { label: '重发配置', icon: 'server' },
-  { label: 'OTA 下发', icon: 'download' },
-];
+/** 已无插件不支持动作；保留空数组兼容旧引用。 */
+export const UNSUPPORTED_ACTIONS = [];
 
 /** 设备详情主体（抽屉与详情页共用）。 */
 function deviceDetailHtml(app, data) {
@@ -1852,6 +1852,12 @@ export function openDeviceActionModal(app, deviceId, actionId, onDone) {
       }),
     );
   }
+  if (action.ota) {
+    fields.push(
+      formField({ label: 'manifest_id', name: 'manifest_id', required: true, placeholder: 'OTA manifest ID' }),
+      formField({ label: '目标版本', name: 'version', required: true, placeholder: '如 1.3.2' }),
+    );
+  }
   if (action.cidr) {
     fields.push(
       formField({
@@ -1889,12 +1895,17 @@ export function openDeviceActionModal(app, deviceId, actionId, onDone) {
         if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) errors.minutes = '时长需为 1–240 的整数分钟';
       }
       if (action.cidr && !isValidIpv4Cidr(values.cidr)) errors.cidr = '请输入合法的 IPv4 CIDR（例如 192.168.1.0/24）';
+      if (action.ota) {
+        if (!/^[A-Za-z0-9._-]{1,64}$/.test(String(values.manifest_id || '').trim())) errors.manifest_id = 'manifest_id 非法';
+        if (!/^[A-Za-z0-9._-]{1,32}$/.test(String(values.version || '').trim())) errors.version = '版本号非法';
+      }
       return errors;
     },
     onSubmit: async (values) => {
       const params = {};
       if (action.minutes) params.minutes = Number(values.minutes);
       if (action.cidr) params.cidr = String(values.cidr).trim();
+      if (action.ota) { params.manifest_id = String(values.manifest_id).trim(); params.version = String(values.version).trim(); }
       const result = await app.api.deviceAction(deviceId, {
         action: actionId,
         ...(Object.keys(params).length > 0 ? { params } : {}),

@@ -211,3 +211,18 @@ Content-Type: application/json
 | B9 文档 | `android-app/README.md` §19；本记录 | — |
 
 已知限制：固件本地 API 当前只分发 8 个旧动作（新动作返回 1002，APP 已显示“固件版本不支持”）；LAN 明文为 v1 过渡方案，量产前按 A12 升级 HTTPS/TOFU。
+
+---
+
+## 10. 商家动作补全记录（2026-12-14 晚）
+
+固件 1.3.1 动作集从 16 扩到 **19**，新增：
+
+| 动作 | 说明 |
+|---|---|
+| `device.reboot` | 远程重启；MQTT/本地 API 固定 argv，重启前写日志 |
+| `config.resend` | 重发当前状态/配置（`status_publish 1`） |
+| `ota.check` | 立即拉取已签名 manifest，按 OTA 策略检查/安装 |
+| `ota.update` | 按 `manifest_id` + `version` 下发 OTA（原有动作，商家页已接线） |
+
+商家页设备详情已移除“待插件支持”，三个按钮分别对应上述动作；OTA 下发弹窗要求填 `manifest_id/version`，仍需要服务器提供已签名 manifest + 公网 HTTPS 镜像地址。
