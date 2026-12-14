@@ -101,7 +101,10 @@ EOF
 		# 提示：默认 0.0.0.0 会监听所有接口；建议改 LAN IP 或仅放行 LAN→设备端口
 		logger -t kids-remote "quiz portal bind=$listen_addr docroot=/usr/share/kids-remote/www"
 		procd_open_instance portal
-		procd_set_param command /usr/sbin/uhttpd -f -c "$portal_conf"
+		# 用命令行参数而不是 -c：OpenWrt 24.10 的 uhttpd 读生成式配置会报
+		# "No sockets bound, unable to continue"（23.05 未复现），门户起不来。
+		procd_set_param command /usr/sbin/uhttpd -f -p "$listen_addr" \
+			-h /usr/share/kids-remote/www -x /cgi-bin -I index.html -N 32
 		procd_set_param respawn 3600 5 5
 		procd_set_param stdout 1
 		procd_set_param stderr 1
