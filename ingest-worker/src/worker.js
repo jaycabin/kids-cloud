@@ -226,10 +226,17 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
     if (job.action === 'ota.update') {
       const progress = data.code === 0 && data.msg === 'installed_after_reboot' ? 100 : Number(data.data?.progress ?? 0);
       const otaStatus = String(data.data?.status ?? (data.code === 0 ? 'installed' : 'failed'));
-      const { rows: otaJob } = await db.query(
-        `SELECT d.job_id, j.firmware_id FROM ota_devices d JOIN ota_jobs j ON j.id = d.job_id WHERE d.device_id = $1 ORDER BY d.updated_at DESC LIMIT 1`,
-        [deviceId],
-      );
+      // N18/N21：优先按 command_jobs.params.ota_job_id 归属到具体任务；旧命令无该字段才退回按设备最新任务。
+      const jobIdFromParams = job.params && job.params.ota_job_id ? Number(job.params.ota_job_id) : null;
+      const { rows: otaJob } = jobIdFromParams
+        ? await db.query(
+            `SELECT d.job_id, j.firmware_id FROM ota_devices d JOIN ota_jobs j ON j.id = d.job_id WHERE d.job_id = $1 AND d.device_id = $2 LIMIT 1`,
+            [jobIdFromParams, deviceId],
+          )
+        : await db.query(
+            `SELECT d.job_id, j.firmware_id FROM ota_devices d JOIN ota_jobs j ON j.id = d.job_id WHERE d.device_id = $1 ORDER BY d.updated_at DESC LIMIT 1`,
+            [deviceId],
+          );
       const targetJob = otaJob[0] ?? null;
       if (targetJob) {
         await db.query(
@@ -340,12 +347,13 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
    */
   async function reconcileOtaJobs() {
     const { rows } = await db.query(
-      `SELECT d.job_id, d.device_id, f.version
+      `SELECT d.job_id, d.device_id, f.version, d.status, d.error
          FROM ota_devices d
          JOIN ota_jobs j ON j.id = d.job_id
          JOIN firmware f ON f.id = j.firmware_id
          JOIN devices dev ON dev.device_id = d.device_id
-        WHERE d.status <> 'installed' AND dev.fw_version = f.version`,
+        WHERE d.status <> 'installed' AND dev.fw_version = f.version
+          AND (d.status <> 'failed' OR COALESCE(d.error, '') IN ('internal_error','timeout','reboot_lost','installed_after_reboot'))`,
     );
     const touched = new Set();
     for (const row of rows) {
@@ -353,14 +361,16 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
         "UPDATE ota_devices SET status = 'installed', progress = 100, error = NULL, updated_at = now() WHERE job_id = $1 AND device_id = $2",
         [row.job_id, row.device_id],
       );
+      // 只修当前 job 的命令（旧命令无 ota_job_id 时退回按设备/版本）。
       await db.query(
         `UPDATE command_jobs
             SET status = 'done',
                 result = COALESCE(result, '{}'::jsonb) || '{"code":0,"msg":"installed_after_reboot"}'::jsonb,
                 updated_at = now()
           WHERE device_id = $1 AND action = 'ota.update' AND params->>'version' = $2
+            AND (params->>'ota_job_id' = $3 OR params->>'ota_job_id' IS NULL)
             AND status IN ('pending','sent','offline','failed')`,
-        [row.device_id, row.version],
+        [row.device_id, row.version, String(row.job_id)],
       );
       touched.add(String(row.job_id));
     }

@@ -257,7 +257,6 @@ telemetry_daemon() {
 	trap 'exit 0' TERM INT
 	while :; do
 		telemetry_once >/dev/null 2>&1 || true
-		[ -r "$KIDS_LIB_DIR/ota.sh" ] && ota_tick >/dev/null 2>&1 || true
 		_sleep=60
 		_elapsed=0
 		while [ "$_elapsed" -lt "$_interval" ]; do

@@ -130,8 +130,10 @@ export function registerOtaJobRoutes(app, deps) {
       );
       const jobId = rows[0].id;
       const commandIds = [];
+      // N19：按 rollout_percent 取前 N 台（至少 1 台）；100 时全量。
+      const selectedDevices = deviceRows.slice(0, Math.max(1, Math.ceil((deviceRows.length * body.rollout_percent) / 100)));
       // 任务台真正下发：为每台目标设备生成 ota.update command_job（ingest 泵送、离线重试）与 ota_devices 进度行。
-      for (const device of deviceRows) {
+      for (const device of selectedDevices) {
         const commandId = randomBytes(8).toString('hex');
         commandIds.push(commandId);
         await tx.query(
@@ -143,7 +145,7 @@ export function registerOtaJobRoutes(app, deps) {
         await tx.query(
           `INSERT INTO command_jobs (id, caller_type, caller_id, device_id, action, params, status, expires_at)
            VALUES ($1, 'admin', $2, $3, 'ota.update', $4::jsonb, 'pending', now() + interval '30 minutes')`,
-          [commandId, String(request.admin.id), device.device_id, JSON.stringify({ manifest_id: String(body.firmware_id), version: firmwareResult.rows[0].version })],
+          [commandId, String(request.admin.id), device.device_id, JSON.stringify({ manifest_id: String(body.firmware_id), version: firmwareResult.rows[0].version, ota_job_id: String(jobId) })],
         );
       }
       const auditId = await audit.write(
@@ -158,13 +160,14 @@ export function registerOtaJobRoutes(app, deps) {
             target,
             rollout_percent: body.rollout_percent,
             dispatch: 'command_jobs',
-            devices: deviceRows.length,
+            devices: selectedDevices.length,
+            rollout_percent: body.rollout_percent,
             command_ids: commandIds,
           },
         },
         tx,
       );
-      return { job: rows[0], auditId, deviceCount: deviceRows.length };
+      return { job: rows[0], auditId, deviceCount: selectedDevices.length };
     });
     logger.info(
       { event: 'ota.create', id: Number(result.job.id), firmware_id: body.firmware_id, target_type: target.type, dispatch: 'command_jobs', devices: result.deviceCount },
@@ -202,6 +205,11 @@ export function registerOtaJobRoutes(app, deps) {
       const updated = await tx.query(
         "UPDATE ota_jobs SET status = 'cancelled', updated_at = now() WHERE id = $1 RETURNING *",
         [jobId],
+      );
+      // N20：取消任务时回收尚未发出的命令（pending/offline）；已 sent 的无法撤回，由设备/回执决定。
+      await tx.query(
+        "UPDATE command_jobs SET status = 'cancelled', updated_at = now() WHERE params->>'ota_job_id' = $1 AND status IN ('pending','offline')",
+        [String(jobId)],
       );
       const auditId = await audit.write(
         {

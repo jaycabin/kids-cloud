@@ -261,6 +261,12 @@ describe('OTA 任务', () => {
     assert.equal(cancelled.statusCode, 200);
     assert.equal(cancelled.json().job.status, 'cancelled');
     assert.ok((await countAudit(h.db, 'ota.cancel')) >= 1);
+    // N20：取消任务后，尚未发出的 command_jobs 一并 cancelled
+    const cancelledCmds = await h.db.query(
+      "SELECT count(*)::int AS n FROM command_jobs WHERE params->>'ota_job_id' = $1 AND status = 'cancelled'",
+      [String(jobId)],
+    );
+    assert.ok(cancelledCmds.rows[0].n >= 1, 'cancel should cancel pending commands of the job');
 
     const again = await api(h.app, 'POST', `/api/admin/ota-jobs/${jobId}/cancel`, {
       cookie: techSession.cookie,
@@ -285,5 +291,22 @@ describe('OTA 任务', () => {
       cookie: operatorSession.cookie,
       csrf: operatorSession.csrf,
     })).statusCode, 404);
+  });
+
+  test('N19 灰度：rollout_percent=50 只向部分目标设备下发 command_jobs', async () => {
+    const total = (await h.db.query("SELECT count(*)::int AS n FROM devices WHERE status = 'active'")).rows[0].n;
+    const response = await api(h.app, 'POST', '/api/admin/ota-jobs', {
+      cookie: rootSession.cookie,
+      csrf: rootSession.csrf,
+      body: { firmware_id: firmwareId, target: { type: 'all' }, rollout_percent: 50 },
+    });
+    assert.equal(response.statusCode, 201);
+    const expected = Math.max(1, Math.ceil(total / 2));
+    assert.equal(response.json().dispatched, expected);
+    const jobId = response.json().job.id;
+    const cmds = await h.db.query("SELECT count(*)::int AS n FROM command_jobs WHERE params->>'ota_job_id' = $1", [String(jobId)]);
+    assert.equal(cmds.rows[0].n, expected);
+    const devices = await h.db.query('SELECT count(*)::int AS n FROM ota_devices WHERE job_id = $1', [jobId]);
+    assert.equal(devices.rows[0].n, expected);
   });
 });

@@ -249,7 +249,7 @@ export function registerAuthRoutes(app, deps) {
   // P3 GET /api/me
   app.get('/api/me', { preHandler: deps.requireParent }, async (request, reply) => {
     const userId = request.parent.userId;
-    const { rows } = await db.query('SELECT created_at FROM parents WHERE user_id = $1', [userId]);
+    const { rows } = await db.query('SELECT created_at, nickname FROM parents WHERE user_id = $1', [userId]);
     const parent = rows[0];
     if (!parent) throw new AppError(401, 'invalid_token');
     const countResult = await db.query(
@@ -262,6 +262,7 @@ export function registerAuthRoutes(app, deps) {
     );
     return reply.send({
       user_id: userId,
+      nickname: parent.nickname ?? null,
       created_at: parent.created_at.toISOString(),
       device_count: countResult.rows[0].device_count,
       request_id: request.id,

@@ -1613,3 +1613,25 @@ test_agent_busy_1004_deduped() {
 	tassert_eq 'locked' "$S_STATE" 'F24: redelivery did not execute action'
 	logger_has 'duplicate' || tfail 'F24: duplicate replay not logged'
 }
+
+# F15：OTA 守护独立于遥测；关闭遥测仍能 OTA/健康检查
+test_ota_daemon_independent_of_telemetry() {
+	tassert_file_contains "$ROOT/files/etc/init.d/kids-remote" 'ota-daemon.sh' 'F15: OTA daemon instance registered'
+	tassert_file_contains "$ROOT/files/etc/init.d/kids-remote" 'config_get_bool ota_enabled main ota_enabled 0' 'F15: starts by ota_enabled, not telemetry_enabled'
+	case "$(cat "$ROOT/files/usr/lib/kids-remote/telemetry.sh" 2>/dev/null)" in
+		*'ota_tick'*) tfail 'F15: telemetry daemon must not run OTA tick' ;;
+	esac
+}
+
+# F16：manifest 拉取+验签成功后才写 last_check（失败可重试）
+test_ota_last_check_only_after_verify() {
+	_v=$(grep -n 'ota_manifest_verify "$OTA_MANIFEST"' "$ROOT/files/usr/lib/kids-remote/ota.sh" | head -n1 | cut -d: -f1)
+	_l=$(grep -n 'printf .*"\$OTA_LAST"' "$ROOT/files/usr/lib/kids-remote/ota.sh" | head -n1 | cut -d: -f1)
+	[ -n "$_v" ] && [ -n "$_l" ] && [ "$_l" -gt "$_v" ] || tfail "F16: last_check must be written after verify (verify=$_v last=$_l)"
+}
+
+# N24：OTA 关闭/无 API base 时 ota_check 必须返回非 0（不再假成功）
+test_ota_check_disabled_fails() {
+	OTA_ENABLED=0 run_module ota.sh ota_check force >/dev/null 2>&1
+	tassert_ne 0 "$?" 'N24: ota_check must fail when OTA disabled'
+}

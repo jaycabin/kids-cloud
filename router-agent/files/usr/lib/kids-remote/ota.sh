@@ -163,16 +163,15 @@ ota_fetch_manifest() { # -> manifest file; sets OTA_FETCH_RC
 ota_check() { # [force]
 	# config_load 可能在 source 之后执行；每次调用时重新取 API base。
 	OTA_BASE=${EXAM_API_BASE:-$OTA_BASE}
-	[ "${OTA_ENABLED:-0}" = 1 ] || return 0
-	[ -n "${OTA_BASE:-}" ] || return 0
+	# N24：关闭 OTA / 无 API base 时不再静默 return 0；调用方明确看到失败。
+	[ "${OTA_ENABLED:-0}" = 1 ] || return 1
+	[ -n "${OTA_BASE:-}" ] || return 1
 	ota_ensure || return 1
 	_now=$(now_epoch)
 	if [ "${1:-}" != force ] && [ -s "$OTA_LAST" ]; then
 		_l=$(head -n1 "$OTA_LAST" 2>/dev/null | tr -d ' \n')
 		is_uint "$_l" && [ $((_now - _l)) -lt "${OTA_CHECK_INTERVAL:-86400}" ] && return 0
 	fi
-	printf '%s\n' "$_now" >"$OTA_LAST" 2>/dev/null || true
-	chmod 600 "$OTA_LAST" 2>/dev/null || true
 	ota_fetch_manifest || { ota_emit ota.result '{"ok":false,"reason":"'${OTA_FETCH_RC:-network}'"}' >/dev/null 2>&1; return 1; }
 	ota_manifest_verify "$OTA_MANIFEST"
 	_rc=$?
@@ -180,6 +179,9 @@ ota_check() { # [force]
 		ota_emit ota.result "{\"ok\":false,\"reason\":\"verify_rc_$_rc\"}" >/dev/null 2>&1
 		return 1
 	fi
+	# F16：manifest 拉取+验签成功后才写 last_check；失败后下一轮可重试，不再等 24h。
+	printf '%s\n' "$_now" >"$OTA_LAST" 2>/dev/null || true
+	chmod 600 "$OTA_LAST" 2>/dev/null || true
 	ota_emit ota.available "{\"version\":\"$(json_escape "$OTA_M_VERSION")\",\"model\":\"$(json_escape "$OTA_M_MODEL")\"}" >/dev/null 2>&1 || true
 	[ "${OTA_AUTO_INSTALL:-0}" = 1 ] && [ "${OTA_ENABLED:-0}" = 1 ] && ota_in_window && ota_install "" "$OTA_M_VERSION" >/dev/null 2>&1 || true
 	return 0

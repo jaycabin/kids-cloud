@@ -325,3 +325,14 @@ node scripts/ota-batch2-readiness.mjs --device-id KIDS-CLOUD01 \
   - job 5：设窗口=00:00–23:59 → 设备收到 → 真实 sysupgrade → 重启 1.3.2 → 对账后：`ota_devices.status=installed, progress=100`、`ota_jobs.status=done, executor_state=done, stats={installed:1,failed:0}`、`command_jobs.status=done, msg=installed_after_reboot`、`devices.fw_version=1.3.2`。
 - 测试：admin `v15-firmware-ota.test.js` 10/10；ingest `worker.test.js` 全绿（新增对账逻辑无回归）。
 - 清理：删除旧测试 job 1–4 及对应命令，保留 job 5 作为成功证据；QEMU 已停，`testadmin` 已禁用；磁盘 3.9GB（90%）。
+
+## 18. 批次 4 OTA 可靠性修复（2026-12-15 07:45）
+
+- F15：新增独立 OTA 守护（`ota-daemon.sh`，`ota_enabled=1` 即启动），遥测 daemon 不再跑 OTA tick；关闭遥测仍能 OTA/健康检查。
+- F16：`last_check` 改为 manifest 拉取+验签成功后写入；失败下一轮 60s 重试，不再等 86400s。
+- N24：`ota_check` 在 OTA 关闭/无 API base 时返回非 0，不再假成功（`ota.check` 动作会失败）。
+- N19：任务台按 `rollout_percent` 只取前 N 台下发（至少 1 台）；测试 11/11。
+- N20：取消 running 任务时把该 job 的 pending/offline 命令置 cancelled；已 sent/进行中的无法撤回。
+- N21（缓解）：`command_jobs.params.ota_job_id` 记录任务归属；回执/对账按 job 归属；仍缺数据库外键，N18/N21 保留在未修清单。
+- N29：`GET /api/me` 返回 nickname（外网实测 201 注册后回显“小树家长”）。
+- 固件测试 **149/149**；最终 1.3.2 镜像 out-final7：sha256 `67634a2c4ba4985f1eefaf76f4f2c620fbcfd5a2c3e9ee5be5168023756a7e0f`，size 15,619,818；已签名、更新线上 firmware id=1，并发送 QQ。

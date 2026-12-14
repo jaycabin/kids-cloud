@@ -1473,6 +1473,9 @@ run_test test_ota_manifest_verify_and_install
 run_test test_ota_reject_cases
 run_test test_ota_validate_and_action_params
 run_test test_ota_window_reject
+run_test test_ota_daemon_independent_of_telemetry
+run_test test_ota_last_check_only_after_verify
+run_test test_ota_check_disabled_fails
 run_test test_exam_portal_events
 
 # 2026-12 固件审计 P0：F04/F05/F11/F14/F19/F20
