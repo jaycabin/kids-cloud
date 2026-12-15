@@ -419,6 +419,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
+     * N27：修改密码成功（旧 token 已失效）→ 清本地会话/MQTT/告警等账号缓存，提示并强制回登录页。
+     */
+    fun onPasswordChanged() {
+        clearAccountScopedCaches()
+        V2RealRepository.logout(this)
+        Toast.makeText(this, PasswordChangeRules.SUCCESS_MESSAGE, Toast.LENGTH_LONG).show()
+        goLogin(force = true)
+    }
+
+    /**
      * S03/S06：401/认证失效统一处理——先清 token/会话/MQTT（停止旧账号身份），再强制回登录页。
      * 在刷新设备/遥测捕获 UNAUTHORIZED 时调用，避免 LoginActivity 依据残留 token 自动 goMain 造成循环。
      */

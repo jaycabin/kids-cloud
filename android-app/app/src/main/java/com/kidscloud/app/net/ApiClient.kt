@@ -137,6 +137,19 @@ class ApiClient(
         )
     }
 
+    /**
+     * N27 修改密码：POST /api/auth/password（Bearer 当前 token；body {old_password,new_password}）。
+     * 成功 204；旧密码错误 401 invalid_credentials；弱密码/未变化 400 weak_password；成功后旧 token 失效。
+     */
+    suspend fun changePassword(oldPassword: String, newPassword: String) = io {
+        val body = JSONObject()
+            .put("old_password", oldPassword)
+            .put("new_password", newPassword)
+        val result = callAndRead(newJsonRequest("POST", "/api/auth/password", body, authenticated = true))
+        if (!result.isSuccessful) throw toHttpException(result)
+        Unit
+    }
+
     /** 产品化 A：新用户注册（POST /api/auth/register，{user_id,password} 返回 token；后端未上线时按普通错误提示）。 */
     suspend fun register(userId: String, password: String): SessionToken = io {
         val body = JSONObject()
@@ -375,6 +388,10 @@ class ApiClient(
             }
             status == 400 && serverCode == "invalid_bind_code" ->
                 "绑定码错误或设备不存在（为安全起见服务端不区分，请核对 6 位绑定码）"
+            status == 400 && serverCode == "weak_password" && serverMessage == "password_unchanged" ->
+                "新密码不能与旧密码相同"
+            status == 400 && serverCode == "weak_password" ->
+                "新密码不符合要求：至少 10 位，且同时包含字母和数字"
             status == 400 -> "请求参数无效（$serverCode）"
             status == 403 && serverCode == "forbidden" ->
                 "无权限：设备可能已绑定到其他家长，或你不是该设备所有者"

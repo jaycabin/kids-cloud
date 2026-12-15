@@ -38,6 +38,12 @@ object V2RealRepository {
         return repo.login(userId, password)
     }
 
+    /** N27 修改密码（POST /api/auth/password；成功后旧 token 失效，调用方清会话并回登录页）。 */
+    suspend fun changePassword(oldPassword: String, newPassword: String) {
+        val repo = repository ?: throw IllegalStateException("服务未初始化")
+        repo.changePassword(oldPassword, newPassword)
+    }
+
     /** 产品化 A：注册（POST /api/auth/register；后端未上线时抛普通 ApiException 由 UI 友好提示）。 */
     suspend fun register(userId: String, password: String): com.kidscloud.app.net.SessionToken {
         val repo = repository ?: throw IllegalStateException("服务未初始化")

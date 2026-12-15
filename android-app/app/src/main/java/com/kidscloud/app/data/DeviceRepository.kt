@@ -49,6 +49,9 @@ class DeviceRepository(context: Context) {
         return session
     }
 
+    /** N27 修改密码（成功 204；旧 token 随后失效，调用方负责清会话回登录）。 */
+    suspend fun changePassword(oldPassword: String, newPassword: String) = api.changePassword(oldPassword, newPassword)
+
     /** P4 设备列表。 */
     suspend fun listDevices(): List<DeviceInfo> = api.devices()
 

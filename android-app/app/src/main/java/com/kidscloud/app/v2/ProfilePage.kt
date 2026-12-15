@@ -1,11 +1,18 @@
 package com.kidscloud.app.v2
 
 import android.app.Activity
+import android.text.InputType
 import android.view.View
+import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
+import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
+import com.kidscloud.app.net.ApiException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 /**
  * 产品化 C：「我的」只保留家长需要的入口——
@@ -30,6 +37,10 @@ object ProfilePage {
         card.addView(V2.divider(ctx))
         card.addView(entryRow(ctx, "切换设备", "查看并切换家里的设备") { showDeviceSwitch(ctx, host) })
         card.addView(V2.divider(ctx))
+        if (!DemoV2Data.isDemoMode) {
+            card.addView(entryRow(ctx, "修改密码", "更换登录密码") { showChangePassword(ctx, host) })
+            card.addView(V2.divider(ctx))
+        }
         card.addView(entryRow(ctx, "帮助", "添加设备、断网、答题使用说明") { showHelp(ctx) })
         card.addView(V2.divider(ctx))
         card.addView(
@@ -122,6 +133,87 @@ object ProfilePage {
             .show()
     }
 
+    /** N27：修改密码弹窗（旧密码/新密码/确认新密码）；前端校验通过后调接口，成功清会话回登录。 */
+    private fun showChangePassword(ctx: Activity, host: MainActivity) {
+        val panel = LinearLayout(ctx).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(V2.dp(ctx, 20f), V2.dp(ctx, 8f), V2.dp(ctx, 20f), 0)
+        }
+        val oldInput = passwordInput(ctx, "旧密码")
+        val newInput = passwordInput(ctx, "新密码（至少 10 位，含字母和数字）")
+        val confirmInput = passwordInput(ctx, "确认新密码")
+        val errorText = V2.text(ctx, "", 13f, V2.color(ctx, R.color.v2_danger))
+        errorText.visibility = View.GONE
+        panel.addView(oldInput)
+        panel.addView(newInput)
+        panel.addView(confirmInput)
+        panel.addView(errorText)
+
+        val dialog = AlertDialog.Builder(ctx)
+            .setTitle("修改密码")
+            .setView(panel)
+            .setNegativeButton("取消", null)
+            .setPositiveButton("确认修改", null)
+            .create()
+        dialog.setOnShowListener {
+            val positive = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+            positive.setOnClickListener {
+                val oldPwd = oldInput.text?.toString().orEmpty()
+                val newPwd = newInput.text?.toString().orEmpty()
+                val confirmPwd = confirmInput.text?.toString().orEmpty()
+                val invalid = PasswordChangeRules.validate(oldPwd, newPwd, confirmPwd)
+                if (invalid != null) {
+                    errorText.visibility = View.VISIBLE
+                    errorText.text = invalid
+                    return@setOnClickListener
+                }
+                errorText.visibility = View.GONE
+                positive.isEnabled = false
+                positive.text = "修改中…"
+                host.lifecycleScope.launch {
+                    try {
+                        V2RealRepository.changePassword(oldPwd, newPwd)
+                        dialog.dismiss()
+                        host.onPasswordChanged()
+                    } catch (e: ApiException) {
+                        if (PasswordChangeRules.shouldReauthenticate(e.kind.name, e.serverCode)) {
+                            dialog.dismiss()
+                            V2.toast(ctx, PasswordChangeRules.errorMessage(e.kind.name, e.serverCode))
+                            host.handleUnauthorized()
+                        } else {
+                            errorText.visibility = View.VISIBLE
+                            errorText.text = PasswordChangeRules.errorMessage(e.kind.name, e.serverCode)
+                            positive.isEnabled = true
+                            positive.text = "确认修改"
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        errorText.visibility = View.VISIBLE
+                        errorText.text = "修改失败，请稍后重试"
+                        positive.isEnabled = true
+                        positive.text = "确认修改"
+                    }
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun passwordInput(ctx: Activity, hint: String): EditText = EditText(ctx).apply {
+        this.hint = hint
+        inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        textSize = 15f
+        setTextColor(V2.color(ctx, R.color.v2_text_1))
+        setHintTextColor(V2.color(ctx, R.color.v2_text_3))
+        setBackground(V2.rounded(ctx, R.color.v2_surface, 12f, strokeColorRes = R.color.v2_border))
+        setPadding(V2.dp(ctx, 12f), V2.dp(ctx, 12f), V2.dp(ctx, 12f), V2.dp(ctx, 12f))
+        minHeight = V2.dp(ctx, 48f)
+        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
+        lp.bottomMargin = V2.dp(ctx, 12f)
+        layoutParams = lp
+    }
+
     private fun showHelp(ctx: Activity) {
         AlertDialog.Builder(ctx)
             .setTitle("帮助")
@@ -129,7 +221,8 @@ object ProfilePage {
                 "添加设备：给设备通电并连好家里的 Wi-Fi，在「我的 → 添加设备」输入设备标签上的 6 位绑定码。\n\n" +
                     "断网 / 恢复上网：在首页点设备卡片上的按钮，或到「管控」里操作。\n\n" +
                     "答题：在「管控」里开启或关闭答题；也可以通过「临时放行」给孩子一段上网时间。\n\n" +
-                    "应用与分类：在「管控」点「应用与分类」，按应用或类别限制。",
+                    "应用与分类：在「管控」点「应用与分类」，按应用或类别限制。\n\n" +
+                    "忘记密码：目前请联系购买渠道或客服协助重置密码。",
             )
             .setPositiveButton("知道了", null)
             .show()

@@ -350,3 +350,9 @@ node scripts/ota-batch2-readiness.mjs --device-id KIDS-CLOUD01 \
 - 遥测/事件/告警 E2E：以 `dev:KIDS-CLOUD01` 向生产 MQTT 发 telemetry 与 `night.connect` event → `telemetry_raw` 入库、`alerts` 生成 night_connect/open；测试行已清。usr 推送/APP 通知仍未验。
 - N26：`factory-provision.mjs` 增加 `--mqtt-host`/`--device-api-base`，apply 脚本写 mqtt_host/exam_api_base/device_model；2 台 dry-run 验证通过；真实产线写入/回读未验。
 - 100 Bug：**94 已修 / 6 未修**（N23、N25、N27、N28、N30、N31）。
+
+## 21. 批次 6：N27 修改密码（2026-12-15 08:30）
+
+- APP 我的页新增“修改密码”：旧/新/确认，10–128 位含字母数字、新旧不同；走 `POST /api/auth/password`；旧密码错不退出，登录过期才回登录；成功后清缓存/token/MQTT 并强制重登。帮助页增加“忘记密码：联系购买渠道/客服重置”（无自助找回，不伪造）。
+- JVM **120/120**、contract **717/717**；新 APK `kidscloud-app-1.2.2-password.apk`：2,324,747 B，sha256 `47c20cdf10c8f1c286010e41b79292f0bde69a3686a7d2ec582490e9b5387aec`。
+- 100 Bug：**96 已修 / 4 未修**（N23、N25、N30、N31）。

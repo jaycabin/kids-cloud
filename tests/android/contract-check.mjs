@@ -1861,6 +1861,76 @@ try {
   bad('X. 产品化改版（A–D）检查', String(e.message || e));
 }
 
+
+// ---------------------------------------------------------------------------
+// Y. 批次6 / N27：修改密码（POST /api/auth/password）+ 忘记密码说明
+// ---------------------------------------------------------------------------
+try {
+  const v2Dir = A('app/src/main/java/com/kidscloud/app/v2');
+  const v2Read = (rel) => {
+    const file = path.join(v2Dir, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const apiClient = read('app/src/main/java/com/kidscloud/app/net/ApiClient.kt');
+  const deviceRepo = read('app/src/main/java/com/kidscloud/app/data/DeviceRepository.kt');
+  const realRepo = v2Read('V2RealRepository.kt');
+  const profile = v2Read('ProfilePage.kt');
+  const main = v2Read('MainActivity.kt');
+  const rules = v2Read('PasswordChangeRules.kt');
+
+  // 1) ApiClient.changePassword：POST /api/auth/password，Bearer，old/new，成功 204；401/400 weak_password/网络
+  must('N27 ApiClient.changePassword 调 POST /api/auth/password（Bearer）', apiClient, /suspend fun changePassword\(oldPassword: String, newPassword: String\)[\s\S]{0,700}newJsonRequest\("POST", "\/api\/auth\/password", body, authenticated = true\)/);
+  must('N27 请求体 old_password/new_password', apiClient, /put\("old_password", oldPassword\)[\s\S]{0,200}put\("new_password", newPassword\)/);
+  must('N27 成功 204 处理（非 2xx 抛 ApiException；204 返回 Unit）', apiClient, /if \(!result\.isSuccessful\) throw toHttpException\(result\)[\s\S]{0,200}Unit/);
+  must('N27 400 weak_password → 人话（至少 10 位含字母数字 / 不能与旧密码相同）', apiClient, /serverCode == "weak_password"[\s\S]{0,500}至少 10 位，且同时包含字母和数字/);
+  must('N27 401 区分旧密码错误与登录过期', apiClient, /status == 401 && serverCode == "invalid_credentials" -> "账号或密码错误"[\s\S]{0,400}status == 401 -> "登录状态已过期，请重新登录"/);
+  must('N27 网络/TLS 错误仍由统一网络异常映射（不吞异常）', apiClient, /catch \(e: IOException\) \{[\s\S]{0,100}throw toNetworkException\(e\)/);
+  must('N27 DeviceRepository.changePassword 透传 ApiClient', deviceRepo, /suspend fun changePassword\(oldPassword: String, newPassword: String\) = api\.changePassword\(oldPassword, newPassword\)/);
+  must('N27 V2RealRepository.changePassword 暴露给 UI', realRepo, /suspend fun changePassword\(oldPassword: String, newPassword: String\)[\s\S]{0,300}repo\.changePassword\(oldPassword, newPassword\)/);
+
+  // 2) 我的页入口 + 弹窗 + 校验 + 成功清会话回登录
+  must('N27 我的页「修改密码」入口（非演示/本地账号）', profile, /entryRow\(ctx, "修改密码", "更换登录密码"\) \{ showChangePassword\(ctx, host\) \}/);
+  must('N27 弹窗含旧密码/新密码/确认新密码', profile, /passwordInput\(ctx, "旧密码"\)[\s\S]{0,300}passwordInput\(ctx, "新密码（至少 10 位，含字母和数字）"\)[\s\S]{0,300}passwordInput\(ctx, "确认新密码"\)/);
+  must('N27 前端校验走 PasswordChangeRules.validate（10 位含字母数字/两次一致/新旧不同）', profile, /PasswordChangeRules\.validate\(oldPwd, newPwd, confirmPwd\)/);
+  must('N27 校验规则：10–128 位 + 字母 + 数字', rules, /MIN_LENGTH = 10[\s\S]{0,260}MAX_LENGTH = 128[\s\S]{0,500}containsLetter\(password\)[\s\S]{0,200}containsDigit\(password\)/);
+  must('N27 两次不一致/新旧相同提示', rules, /两次输入的新密码不一致[\s\S]{0,300}新密码不能与旧密码相同/);
+  must('N27 调用 V2RealRepository.changePassword 修改', profile, /V2RealRepository\.changePassword\(oldPwd, newPwd\)/);
+  must('N27 成功后清会话并回登录页（host.onPasswordChanged）', profile, /dialog\.dismiss\(\)[\s\S]{0,200}host\.onPasswordChanged\(\)/);
+  must('N27 失败显示人话错误（PasswordChangeRules.errorMessage）', profile, /PasswordChangeRules\.errorMessage\(e\.kind\.name, e\.serverCode\)/);
+  must('N27 登录过期 401 走清会话重登（shouldReauthenticate → handleUnauthorized）', profile, /PasswordChangeRules\.shouldReauthenticate\(e\.kind\.name, e\.serverCode\)[\s\S]{0,600}host\.handleUnauthorized\(\)/);
+  must('N27 旧密码错误（401 invalid_credentials）不退出登录、弹窗内提示', rules, /UNAUTHORIZED" && serverCode == "invalid_credentials" -> "旧密码不正确，请重新输入"/);
+  must('N27 成功提示文案「密码已修改，请重新登录」', rules, /SUCCESS_MESSAGE = "密码已修改，请重新登录"/);
+  must('N27 onPasswordChanged：清账号缓存 + 停 MQTT/清 token + 提示 + 强制回登录', main, /fun onPasswordChanged\(\)[\s\S]{0,400}clearAccountScopedCaches\(\)[\s\S]{0,200}V2RealRepository\.logout\(this\)[\s\S]{0,300}SUCCESS_MESSAGE[\s\S]{0,300}goLogin\(force = true\)/);
+  must('N27 清缓存包含告警/ack 队列/事件游标（同登出路径）', main, /private fun clearAccountScopedCaches\(\)[\s\S]{0,1200}AlertStore\.clear\(\)[\s\S]{0,300}AlertPrefs\.resetEventCursor\(this\)[\s\S]{0,300}AckQueue\.clear\(this\)/);
+  must('N27 LoginActivity 收到 forceLogin 后不再自动回主界面（旧 token 失效可重新登录）', v2Read('LoginActivity.kt'), /val forceLogin = intent\.getBooleanExtra\(MainActivity\.EXTRA_FORCE_LOGIN, false\)[\s\S]{0,500}setContentView\(buildUi\(\)\)/);
+
+  // 3) 忘记密码说明（不伪造自助找回）
+  must('N27 帮助含「忘记密码」：购买渠道/客服协助重置', profile, /忘记密码：目前请联系购买渠道或客服协助重置密码/);
+  check('N27 主流程不提供伪造的自助找回入口', !/找回密码|忘记密码.*(按钮|发送|验证码)|sendReset|resetPassword/i.test(profile + v2Read('LoginActivity.kt')));
+  check('N27 修改密码文案无 MQTT/服务器/演示/示例/LAN 术语', !/mqtt|服务器|演示|示例|局域网直连/i.test(
+    (profile.match(/"(?:[^"\\]|\\.)*"/g) || []).join('\n') + '\n' +
+    (rules.match(/"(?:[^"\\]|\\.)*"/g) || []).join('\n')
+  ));
+
+  // 4) JVM 单测与 runner
+  const runner = read('../tests/android/run-jvm-tests.sh');
+  must('N27 JVM runner 纳入 PasswordChangeRules 与单测', runner, /v2\/PasswordChangeRules\.kt[\s\S]{0,4000}v2\/PasswordChangeRulesTest\.kt[\s\S]{0,6000}PasswordChangeRulesTest/);
+  const testSrc = A('app/src/test/java/com/kidscloud/app/v2/PasswordChangeRulesTest.kt');
+  check('N27 PasswordChangeRulesTest 覆盖校验/错误映射/旧密码错误不重登', fs.existsSync(testSrc) &&
+    /acceptsStrongDifferentPasswords/.test(fs.readFileSync(testSrc, 'utf8')) &&
+    /rejectsMismatchAndSameAsOld/.test(fs.readFileSync(testSrc, 'utf8')) &&
+    /mapsServerErrorsToHumanMessages/.test(fs.readFileSync(testSrc, 'utf8')) &&
+    /onlyExpiredTokenRequiresReauth/.test(fs.readFileSync(testSrc, 'utf8')));
+
+  // 5) 不破坏现有 3 Tab / 引导 / 演示退出
+  check('N27 现有 3 Tab、引导、演示退出逻辑未被破坏',
+    /0 -> HomePage\.build[\s\S]{0,200}1 -> ControlPage\.build[\s\S]{0,200}else -> ProfilePage\.build/.test(main) &&
+    /OnboardingPrefs\.isDone\(this\)[\s\S]{0,300}OnboardingActivity/.test(v2Read('LoginActivity.kt')) &&
+    /进入演示模式/.test(v2Read('DeveloperSettingsActivity.kt')) && /退出演示模式/.test(v2Read('DeveloperSettingsActivity.kt')));
+} catch (e) {
+  bad('Y. 批次6（N27 修改密码）检查', String(e.message || e));
+}
+
 // ---------------------------------------------------------------------------
 // 输出
 // ---------------------------------------------------------------------------
