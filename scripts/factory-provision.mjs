@@ -35,13 +35,15 @@ CSV 必填列：mac,serial,model,display_name
   --output <dir>        输出目录（默认 factory-out/batch-<timestamp>）
   --api-base <url>      bind-api 内部地址（默认 http://127.0.0.1:3000）
   --token <token>       内部令牌；缺省读环境变量 INTERNAL_TOKEN
+  --device-api-base <url> 设备要连的云端 API（写入 UCI exam_api_base；默认 https://api.jaynb.com）
+  --mqtt-host <host>    设备要连的 MQTT host（写入 UCI mqtt_host；默认 mqtt.jaynb.com）
   --allow-fixed-id      允许 CSV 的 device_id（仅测试；会标记 test_only）
   --dry-run             只生成计划/标签，不调用 API，不生成 MQTT 密码
   -h, --help
 `);
 }
 const args = process.argv.slice(2);
-const opt = { csv: '', output: '', apiBase: process.env.API_BASE || 'http://127.0.0.1:3000', token: process.env.INTERNAL_TOKEN || '', allowFixed: false, dryRun: false };
+const opt = { csv: '', output: '', apiBase: process.env.API_BASE || 'http://127.0.0.1:3000', token: process.env.INTERNAL_TOKEN || '', deviceApiBase: process.env.DEVICE_API_BASE || 'https://api.jaynb.com', mqttHost: process.env.MQTT_HOST || 'mqtt.jaynb.com', allowFixed: false, dryRun: false };
 for (let i = 0; i < args.length; i++) {
   const a = args[i];
   const next = () => { if (i + 1 >= args.length) throw new Error(`缺少参数：${a}`); return args[++i]; };
@@ -49,12 +51,17 @@ for (let i = 0; i < args.length; i++) {
   else if (a === '--output') opt.output = next();
   else if (a === '--api-base') opt.apiBase = next();
   else if (a === '--token') opt.token = next();
+  else if (a === '--device-api-base') opt.deviceApiBase = next();
+  else if (a === '--mqtt-host') opt.mqttHost = next();
   else if (a === '--allow-fixed-id') opt.allowFixed = true;
   else if (a === '--dry-run') opt.dryRun = true;
   else if (a === '-h' || a === '--help') { usage(); process.exit(0); }
   else throw new Error(`未知参数：${a}`);
 }
 if (!opt.csv) { usage(); process.exit(2); }
+if (!/^https:\/\/[^\s]+$/.test(opt.deviceApiBase)) { console.error('错误：--device-api-base 必须是 https:// 开头'); process.exit(2); }
+if (!/^[A-Za-z0-9._-]{3,253}$/.test(opt.mqttHost)) { console.error('错误：--mqtt-host 格式非法'); process.exit(2); }
+if (!opt.dryRun && !/^[A-Za-z0-9._-]{3,253}$/.test(opt.mqttHost)) { process.exit(2); }
 if (!opt.dryRun && !opt.token) { console.error('错误：需要 --token 或 INTERNAL_TOKEN（仅 dry-run 可省略）'); process.exit(2); }
 if (!opt.output) opt.output = `factory-out/batch-${new Date().toISOString().replace(/[-:]/g, '').slice(0, 15)}`;
 const outDir = resolve(opt.output);
@@ -150,6 +157,9 @@ uci set kids-remote.main.clientid='dev:${r.deviceId}'
 uci set kids-remote.main.username='dev:${r.deviceId}'
 uci set kids-remote.main.secret='${r.mqttPassword}'
 uci set kids-remote.main.pair_key='${r.pairKey}'
+uci set kids-remote.main.mqtt_host='${opt.mqttHost}'
+uci set kids-remote.main.exam_api_base='${opt.deviceApiBase}'
+uci set kids-remote.main.device_model='${r.model}'
 uci commit kids-remote
 /etc/init.d/kids-remote restart
 echo "provisioned ${r.deviceId}"

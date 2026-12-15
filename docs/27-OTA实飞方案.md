@@ -343,3 +343,10 @@ node scripts/ota-batch2-readiness.mjs --device-id KIDS-CLOUD01 \
 - N22：固件订阅读取忽略 `mosquitto_sub -d` 的 `Client/Subscribed` 调试行，日志不再刷 `unexpected topic ignored`；固件测试 149/149。
 - 最终镜像 out-final8：sha256 `add712343940a28fe849e1b157055d8df04f6e11e6130def2c7097615d9cbf27`，size 15,619,831；已签名、更新线上 firmware id=1、已发 QQ。
 - 100 Bug：**93 已修 / 7 未修**（N23、N25、N26、N27、N28、N30、N31）。
+
+## 20. 批次 5：恢复演练/遥测告警/产线脚本（2026-12-15 08:10）
+
+- 备份恢复演练：新备份 `kids-20261215T000342Z.dump`，恢复临时库 `kids_restore_check`（--no-owner --no-acl），devices/parents/admins/firmware/command_jobs/ota_jobs/admin_audit 行数与生产一致，随后删临时库；异地/加密副本仍未做。
+- 遥测/事件/告警 E2E：以 `dev:KIDS-CLOUD01` 向生产 MQTT 发 telemetry 与 `night.connect` event → `telemetry_raw` 入库、`alerts` 生成 night_connect/open；测试行已清。usr 推送/APP 通知仍未验。
+- N26：`factory-provision.mjs` 增加 `--mqtt-host`/`--device-api-base`，apply 脚本写 mqtt_host/exam_api_base/device_model；2 台 dry-run 验证通过；真实产线写入/回读未验。
+- 100 Bug：**94 已修 / 6 未修**（N23、N25、N27、N28、N30、N31）。
