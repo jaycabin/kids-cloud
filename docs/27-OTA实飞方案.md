@@ -356,3 +356,9 @@ node scripts/ota-batch2-readiness.mjs --device-id KIDS-CLOUD01 \
 - APP 我的页新增“修改密码”：旧/新/确认，10–128 位含字母数字、新旧不同；走 `POST /api/auth/password`；旧密码错不退出，登录过期才回登录；成功后清缓存/token/MQTT 并强制重登。帮助页增加“忘记密码：联系购买渠道/客服重置”（无自助找回，不伪造）。
 - JVM **120/120**、contract **717/717**；新 APK `kidscloud-app-1.2.2-password.apk`：2,324,747 B，sha256 `47c20cdf10c8f1c286010e41b79292f0bde69a3686a7d2ec582490e9b5387aec`。
 - 100 Bug：**96 已修 / 4 未修**（N23、N25、N30、N31）。
+
+## 22. 批次 7：发布密钥（2026-12-15 08:30）
+
+- N31：生成独立生产 OTA 密钥（`.keys/kids-ota-prod-20261215.key`，0600，不入仓库/QQ），构建 `out-final9` 使用该公钥并 `--sign --sign-key-id kids-ota-prod-20261215`；镜像 `.sig` 存在；manifest 用生产密钥签名；线上 firmware id=1 更新为 sha256 `c6c2b520add1a81c92f32a00efad47a76a7ea6c99c8eb9facc27a6530a008e0b`，size 15,619,828。
+- N30：生成独立 Android release keystore（`.keys/kidscloud-android-release.p12`，0600，密码文件 `.keys/…pass`，不入仓库/QQ；keytool 生成 RSA3072/10000 天/alias kidscloud-release）；`app/build.gradle.kts` 支持 `KIDS_RELEASE_STORE_FILE` 等环境变量；APK 用 `CN=KidsCloud Release` 签名（apksigner 验证）；`lintVital` 未跑。
+- 100 Bug：**98 已修 / 2 未修**（N23、N25）。

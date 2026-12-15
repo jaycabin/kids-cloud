@@ -51,6 +51,16 @@ android {
             keyAlias = "test-release"
             keyPassword = "android"
         }
+        // 正式/自持 release 密钥：通过环境变量注入，不落仓库（N30）。
+        val prodStore = System.getenv("KIDS_RELEASE_STORE_FILE")
+        if (!prodStore.isNullOrBlank()) {
+            create("releaseProd") {
+                storeFile = file(prodStore)
+                storePassword = System.getenv("KIDS_RELEASE_STORE_PASSWORD") ?: ""
+                keyAlias = System.getenv("KIDS_RELEASE_KEY_ALIAS") ?: "kidscloud-release"
+                keyPassword = System.getenv("KIDS_RELEASE_KEY_PASSWORD") ?: ""
+            }
+        }
     }
 
     defaultConfig {
@@ -96,12 +106,13 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",
             )
-            // 仅当本地测试 keystore 存在时签名（build-apk.sh 自动生成）；正式发布请替换正式 keystore。
+            // 优先使用环境变量注入的正式 release 密钥；否则退回本地测试 keystore（仅内测）。
+            val prodStore = System.getenv("KIDS_RELEASE_STORE_FILE")
             val testKeystore = file("../.signing/test-release.keystore")
-            if (testKeystore.exists()) {
-                signingConfig = signingConfigs.getByName("testRelease")
-            } else {
-                logger.warn("[kids-cloud] release 未找到测试 keystore：android-app/.signing/test-release.keystore（产物将未签名）")
+            when {
+                !prodStore.isNullOrBlank() && file(prodStore).exists() -> signingConfig = signingConfigs.getByName("releaseProd")
+                testKeystore.exists() -> signingConfig = signingConfigs.getByName("testRelease")
+                else -> logger.warn("[kids-cloud] release 未找到签名密钥（产物将未签名）")
             }
         }
         create("staging") {
