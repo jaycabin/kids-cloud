@@ -59,11 +59,11 @@ export function createStubEmqx() {
  * 构建注入式测试应用：PGlite 数据库 + 真配置 + sil/db 存根。
  * 返回 { app, db, config, emqx, logger }；app.close() 会顺带关闭 db（onClose）。
  */
-export async function createTestApp({ config = testConfig(), db, emqxClient, commandPublisher, logger } = {}) {
+export async function createTestApp({ config = testConfig(), db, emqxClient, commandPublisher, emailService, logger } = {}) {
   const appDb = db ?? (await createPgliteDb());
   const emqx = emqxClient ?? createStubEmqx();
   const appLogger = logger ?? createSilentLogger();
-  const app = await buildApp({ config, db: appDb, emqxClient: emqx, commandPublisher, logger: appLogger });
+  const app = await buildApp({ config, db: appDb, emqxClient: emqx, commandPublisher, emailService, logger: appLogger });
   return { app, db: appDb, config, emqx, logger: appLogger };
 }
 

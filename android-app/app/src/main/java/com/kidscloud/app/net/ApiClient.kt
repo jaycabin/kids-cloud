@@ -34,6 +34,11 @@ import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 
 /** 登录成功后落库的信息（契约 §6.2 P1：200 {token, token_expires_at, user_id}）。 */
+data class EmailCodeResult(
+    val ok: Boolean,
+    val resendAfterSeconds: Long,
+)
+
 data class SessionToken(
     val token: String,
     val userId: String,
@@ -115,10 +120,15 @@ class ApiClient(
 
     // ---------------- 公开 API ----------------
 
-    suspend fun login(userId: String, password: String): SessionToken = io {
-        val body = JSONObject()
-            .put("user_id", userId)
-            .put("password", password)
+    /**
+     * 登录（批次12）：字段可填邮箱或老账号 user_id。
+     * 含 @ → {"email": lower-case, "password"}；否则 → {"user_id": ..., "password"}（兼容 parenttest）。
+     * 响应返回 user_id（MQTT 用 usr:{user_id} + 密码），SessionToken.userId 取响应 user_id。
+     */
+    suspend fun login(identifier: String, password: String): SessionToken = io {
+        val id = identifier.trim()
+        val body = JSONObject().put("password", password)
+        if (id.contains('@')) body.put("email", id.lowercase()) else body.put("user_id", id)
         val result = callAndRead(newJsonRequest("POST", "/api/auth/login", body, authenticated = false))
         if (!result.isSuccessful) throw toHttpException(result)
 
@@ -129,15 +139,41 @@ class ApiClient(
                 ApiErrorKind.BAD_RESPONSE,
                 result.code,
                 null,
-                "服务器响应缺少 token，请确认 API_HOST 指向正确的 bind-api",
+                "登录响应缺少 token，请稍后重试",
                 requestId = result.requestIdHeader,
             )
         }
+        val userId = json.optString("user_id").ifBlank { id }
         SessionToken(
             token = token,
-            userId = json.optString("user_id").ifBlank { userId },
+            userId = userId,
             expiresAtEpochMs = parseIso8601EpochMs(json.optString("token_expires_at")),
         )
+    }
+
+    /** 批次12：获取邮箱验证码（POST /api/auth/email-code，{email,purpose:'register'|'reset'}）。 */
+    suspend fun requestEmailCode(email: String, purpose: String): EmailCodeResult = io {
+        val body = JSONObject()
+            .put("email", email.trim().lowercase())
+            .put("purpose", purpose)
+        val result = callAndRead(newJsonRequest("POST", "/api/auth/email-code", body, authenticated = false))
+        if (!result.isSuccessful) throw toHttpException(result)
+        val json = parseJsonObject(result.body)
+        EmailCodeResult(
+            ok = json.optBoolean("ok"),
+            resendAfterSeconds = json.optLong("resend_after", 60L),
+        )
+    }
+
+    /** 批次12：找回密码（POST /api/auth/password/reset，{email,code,new_password}）；成功后旧 token 全部失效。 */
+    suspend fun resetPassword(email: String, code: String, newPassword: String) = io {
+        val body = JSONObject()
+            .put("email", email.trim().lowercase())
+            .put("code", code.trim())
+            .put("new_password", newPassword)
+        val result = callAndRead(newJsonRequest("POST", "/api/auth/password/reset", body, authenticated = false))
+        if (!result.isSuccessful) throw toHttpException(result)
+        Unit
     }
 
     /**
@@ -153,11 +189,16 @@ class ApiClient(
         Unit
     }
 
-    /** 产品化 A：新用户注册（POST /api/auth/register，{user_id,password} 返回 token；后端未上线时按普通错误提示）。 */
-    suspend fun register(userId: String, password: String): SessionToken = io {
+    /**
+     * 批次12：邮箱注册（POST /api/auth/register，{email,code,password,nickname?}）。
+     * 成功 201 返回 {token,user_id,email,token_expires_at}；不再接受 {user_id,password} 公开注册。
+     */
+    suspend fun register(email: String, code: String, password: String, nickname: String? = null): SessionToken = io {
         val body = JSONObject()
-            .put("user_id", userId)
+            .put("email", email.trim().lowercase())
+            .put("code", code.trim())
             .put("password", password)
+        if (!nickname.isNullOrBlank()) body.put("nickname", nickname.trim())
         val result = callAndRead(newJsonRequest("POST", "/api/auth/register", body, authenticated = false))
         if (!result.isSuccessful) throw toHttpException(result)
         val json = parseJsonObject(result.body)
@@ -171,9 +212,19 @@ class ApiClient(
                 requestId = result.requestIdHeader,
             )
         }
+        val userId = json.optString("user_id")
+        if (userId.isBlank()) {
+            throw ApiException(
+                ApiErrorKind.BAD_RESPONSE,
+                result.code,
+                null,
+                "注册响应缺少账号信息，请稍后重试",
+                requestId = result.requestIdHeader,
+            )
+        }
         SessionToken(
             token = token,
-            userId = json.optString("user_id").ifBlank { userId },
+            userId = userId,
             expiresAtEpochMs = parseIso8601EpochMs(json.optString("token_expires_at")),
         )
     }
@@ -381,6 +432,11 @@ class ApiClient(
         }
 
         val message = when {
+            serverCode == "email_exists" -> "这个邮箱已经注册过，请直接登录或找回密码"
+            serverCode == "email_not_configured" -> "邮件服务暂时不可用，请稍后再试或联系客服"
+            serverCode == "email_send_failed" -> "验证码邮件发送失败，请稍后重试"
+            serverCode == "invalid_code" -> "验证码不正确，请重新输入"
+            serverCode == "code_expired" -> "验证码已过期，请重新获取"
             status == 401 && serverCode == "invalid_credentials" -> "账号或密码错误"
             status == 401 -> "登录状态已过期，请重新登录"
             status == 429 && serverCode == "locked" -> buildString {

@@ -332,7 +332,7 @@ authorization {
 
 | # | 方法/路径 | 认证 | 请求 | 成功响应 | 错误 |
 |---|---|---|---|---|---|
-| P0 | `POST /api/auth/register` | 无 | `{user_id,password,nickname?}` | `201 {token, token_expires_at, user_id}`（与登录同形） | 400 `invalid_request` / `weak_password`；409 `user_exists`；429 `too_many_requests`（含 Retry-After） |
+| P0 | `POST /api/auth/register` | 无 | `{email,code,password,nickname?}` | `201 {token, token_expires_at, user_id, email}`（与登录同形） | 400 `invalid_request` / `weak_password` / `invalid_code`；409 `email_exists`；429 `too_many_requests`（含 Retry-After） |
 | P1 | `POST /api/auth/login` | 无 | `{user_id,password}` | `200 {token, token_expires_at, user_id}` | 401 `invalid_credentials`；429 `locked`（含 Retry-After） |
 | P2 | `POST /api/auth/password` | Bearer | `{old_password,new_password}` | `204` | 401；400 `weak_password`；429 |
 | P3 | `GET /api/me` | Bearer | — | `200 {user_id, created_at, device_count}` | 401 |
@@ -341,7 +341,7 @@ authorization {
 | P6 | `POST /api/unbind` | Bearer | `{device_id}` | `204` | 401；403 `forbidden`（非 owner） |
 | P7 | `GET /healthz` | 无 | — | `200 {status:"ok", db:"ok", version}`｜`503` | — |
 
-- P0（自助注册，2026-12-14 新增）：`user_id` 满足 `^[A-Za-z0-9_-]{3,64}$`，且不得与已有家长或设备 ID 冲突（MQTT 裸 ID 防歧义）；**两种冲突统一返回 409 `user_exists`**（不泄露冲突对象/其他信息）。密码复用 P2 策略（≥10 位且含字母+数字，弱密码 400 `weak_password`）；`nickname` 可选 ≤32（仅展示用，存 `parents.nickname`，迁移 007，空白视为未设置）。创建 `parents(status='active', token_version=1)`，注册成功即签发与登录同形 JWT（可立即调用 P2–P6）；写 `auth.register` 审计。每 IP 10 分钟最多 20 次注册请求，超限 429 `too_many_requests` + Retry-After（nginx 层另有 IP 限制）；重复注册返回 409。
+- P0（邮箱认证，2026-12-15 起按 **docs/31-邮箱认证与SMTP.md** 执行；原 user_id 自助注册已废弃）：先调 `POST /api/auth/email-code {email,purpose:'register'|'reset'}`（6 位码 10min/5 次/一次消费；同邮箱 60s 一次+10 次/小时、同 IP 30 次/小时；SMTP 未配置 503 `email_not_configured`；register 已存在 409 `email_exists`；reset 始终 202），再调 `POST /api/auth/register {email,code,password,nickname?}`（`user_id` 由服务端生成 `u_+12hex`，`email_verified_at=now`，`token_version=1`；密码策略复用 P2；每 IP 10 分钟 20 次注册限流）。`POST /api/auth/login` 接受 `{email|user_id,password}`，响应含 `email`（老账号无 email 仍可用 user_id）；`POST /api/auth/password/reset {email,code,new_password}` 重置后 `token_version+1` 使旧 token 全部失效。昵称存 `parents.nickname`（迁移 007）；邮件验证码/SMTP 配置见 docs/31 与迁移 010。
 - P1：失败计数 key=`login:{user_id}`；15 分钟窗口内 5 次失败 → 锁 15 分钟；成功清零。nginx 再叠加 IP 级限制。
 - P2：改密成功后 `token_version += 1`（所有旧 JWT 失效），并踢该家长 MQTT 会话；新密码 ≥10 位且含字母+数字。
 - P5：失败计数 key=`bind:{device_id}`；10 分钟窗口内 5 次失败 → 锁 30 分钟（**bind_code 仅 6 位，必须限次**）；同时 key=`bind:{user_id}` 1 小时 10 次失败 → 锁 1 小时。绑定成功清零并写 audit。并发绑定同一设备：条件 UPDATE，仅一人成功，其余 409。

@@ -44,10 +44,22 @@ object V2RealRepository {
         repo.changePassword(oldPassword, newPassword)
     }
 
-    /** 产品化 A：注册（POST /api/auth/register；后端未上线时抛普通 ApiException 由 UI 友好提示）。 */
-    suspend fun register(userId: String, password: String): com.kidscloud.app.net.SessionToken {
+    /** 批次12：邮箱注册（POST /api/auth/register，{email,code,password}；成功后自动保存会话）。 */
+    suspend fun register(email: String, code: String, password: String, nickname: String? = null): com.kidscloud.app.net.SessionToken {
         val repo = repository ?: throw IllegalStateException("服务未初始化")
-        return repo.register(userId, password)
+        return repo.register(email, code, password, nickname)
+    }
+
+    /** 批次12：获取邮箱验证码（purpose=register/reset）。 */
+    suspend fun requestEmailCode(email: String, purpose: String): com.kidscloud.app.net.EmailCodeResult {
+        val repo = repository ?: throw IllegalStateException("服务未初始化")
+        return repo.requestEmailCode(email, purpose)
+    }
+
+    /** 批次12：邮箱验证码重置密码；成功后旧 token 全部失效，调用方清本地会话回登录。 */
+    suspend fun resetPassword(email: String, code: String, newPassword: String) {
+        val repo = repository ?: throw IllegalStateException("服务未初始化")
+        repo.resetPassword(email, code, newPassword)
     }
 
     /** 产品化 B：绑定设备（现有 POST /api/bind，device_id + 6 位 bind_code）。 */

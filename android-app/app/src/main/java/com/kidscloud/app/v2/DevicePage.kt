@@ -39,6 +39,26 @@ object DevicePage {
             return page
         }
 
+        // 单路由器总览（只给真实设备数/在线/受限）
+        val online = devices.count { it.online }
+        val restricted = devices.count { it.restricted }
+        val routerHero = AppUi.heroCard(ctx)
+        routerHero.addView(V2.text(ctx, "我家路由器", 12f, 0xCCFFFFFF.toInt()))
+        routerHero.addView(V2.text(ctx, "小树路由器 · 单台守护", 21f, android.graphics.Color.WHITE, bold = true))
+        val sub = V2.text(ctx, "已连接 " + devices.size + " 台设备 · 在线 " + online + " 台", 12f, 0xB3FFFFFF.toInt())
+        sub.setPadding(0, V2.dp(ctx, 4f), 0, 0)
+        routerHero.addView(sub)
+        val stats = V2.row(ctx)
+        stats.setPadding(0, V2.dp(ctx, 14f), 0, 0)
+        stats.addView(AppUi.heroStat(ctx, "在线设备", online.toString() + " 台"), AppUi.weight())
+        stats.addView(V2.space(ctx, 8f))
+        stats.addView(AppUi.heroStat(ctx, "受限设备", restricted.toString() + " 台"), AppUi.weight())
+        stats.addView(V2.space(ctx, 8f))
+        stats.addView(AppUi.heroStat(ctx, "设备总数", devices.size.toString() + " 台"), AppUi.weight())
+        routerHero.addView(stats)
+        root.addView(routerHero)
+        root.addView(V2.h2(ctx, "连接的设备"))
+
         devices.forEach { device -> root.addView(deviceCard(ctx, host, device, now)) }
         return page
     }

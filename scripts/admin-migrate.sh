@@ -16,6 +16,9 @@
 #   2e) admin-api/sql/005_ota_appver.sql —— V1.8 命令/OTA/APP 版本/设备 secret_version（幂等），永远执行
 #   2f) admin-api/sql/006_telemetry_categories.sql —— T58 分类聚合 + 家长事件已读（幂等），永远执行
 #   2g) admin-api/sql/007_parents_nickname.sql —— 家长注册昵称（幂等），永远执行
+#   2h) admin-api/sql/008_command_jobs_ota_job.sql —— command_jobs.ota_job_id（幂等），永远执行
+#   2i) admin-api/sql/009_register_rate.sql —— 注册 IP 限流持久化（幂等），永远执行
+#   2j) admin-api/sql/010_email_auth.sql —— 邮箱认证/验证码/系统设置（幂等），永远执行
 #   2d) admin-api/sql/004_telemetry.sql  —— V1.8 遥测/事件表（存在则执行，幂等）
 #   2e) admin-api/sql/005_ota_appver.sql  —— V1.8 OTA/APP 版本/命令表（存在则执行，幂等）
 #   3) GRANT 兜底：给 DB_APP_USER 补齐 public schema 的 DML/sequence 权限 + 默认权限
@@ -53,6 +56,7 @@ TELEMETRY_CATEGORIES_SQL="${PROJECT_DIR}/admin-api/sql/006_telemetry_categories.
 PARENTS_NICKNAME_SQL="${PROJECT_DIR}/admin-api/sql/007_parents_nickname.sql"
 COMMAND_JOBS_OTA_SQL="${PROJECT_DIR}/admin-api/sql/008_command_jobs_ota_job.sql"
 REGISTER_RATE_SQL="${PROJECT_DIR}/admin-api/sql/009_register_rate.sql"
+EMAIL_AUTH_SQL="${PROJECT_DIR}/admin-api/sql/010_email_auth.sql"
 
 # V1.8 增量迁移（004 telemetry / 005 ota_appver）：文件存在才执行/校验，
 # 避免 cloud 任务尚未落地 SQL 时阻断既有环境；文件一旦加入即自动纳入 --check/apply。
@@ -144,6 +148,9 @@ grep -q 'ADD COLUMN IF NOT EXISTS ota_job_id' "$COMMAND_JOBS_OTA_SQL" \
 [[ -r "$REGISTER_RATE_SQL" ]] || die "缺少 register rate schema：${REGISTER_RATE_SQL}" 2
 grep -q 'CREATE TABLE IF NOT EXISTS register_rate_limits' "$REGISTER_RATE_SQL" \
   || die "admin-api/sql/009_register_rate.sql 未找到预期幂等 DDL（register_rate_limits）" 2
+[[ -r "$EMAIL_AUTH_SQL" ]] || die "缺少 email auth schema：${EMAIL_AUTH_SQL}" 2
+grep -q 'CREATE TABLE IF NOT EXISTS email_codes' "$EMAIL_AUTH_SQL" \
+  || die "admin-api/sql/010_email_auth.sql 未找到预期幂等 DDL（email_codes）" 2
 for _f in "${V18_EXTRA_SQLS[@]}"; do
   grep -qE 'CREATE TABLE IF NOT EXISTS|ALTER TABLE' "$_f" \
     || die "$(basename "$_f") 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS / ALTER TABLE）" 2
@@ -277,6 +284,9 @@ log "command_jobs ota_job_id schema 完成"
 log "执行 register rate schema：${REGISTER_RATE_SQL} ..."
 run_sql_file "$REGISTER_RATE_SQL" || die "register rate schema 执行失败（admin-api/sql/009_register_rate.sql）" 1
 log "register rate schema 完成"
+log "执行 email auth schema：${EMAIL_AUTH_SQL} ..."
+run_sql_file "$EMAIL_AUTH_SQL" || die "email auth schema 执行失败（admin-api/sql/010_email_auth.sql）" 1
+log "email auth schema 完成"
 for _f in "${V18_EXTRA_SQLS[@]}"; do
   log "执行 V1.8 增量 schema：$(basename "$_f") ..."
   run_sql_file "$_f" || die "V1.8 增量 schema 执行失败（$(basename "$_f")）" 1

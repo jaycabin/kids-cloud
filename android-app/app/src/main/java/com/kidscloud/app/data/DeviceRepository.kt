@@ -33,21 +33,31 @@ class DeviceRepository(context: Context) {
 
     fun hasUsableSession(): Boolean = tokenStore.hasUsableSession()
 
-    /** P1 登录：成功后保存 JWT + user_id + MQTT 密码（EncryptedSharedPreferences）。 */
-    suspend fun login(userId: String, password: String): SessionToken {
-        val session = api.login(userId, password)
+    /**
+     * P1 登录（批次12）：字段可填邮箱或老账号 user_id；成功后保存 JWT + 响应 user_id + MQTT 密码。
+     * MQTT username=usr:{user_id}、password=登录密码，因此 user_id 必须取服务端返回值。
+     */
+    suspend fun login(identifier: String, password: String): SessionToken {
+        val session = api.login(identifier, password)
         tokenStore.saveSession(session.token, session.userId, session.expiresAtEpochMs)
         tokenStore.saveMqttPassword(password)
         return session
     }
 
-    /** 产品化 A：注册并保存会话（token + MQTT 密码），与登录一致。 */
-    suspend fun register(userId: String, password: String): SessionToken {
-        val session = api.register(userId, password)
+    /** 批次12：邮箱注册并保存会话（token + user_id + MQTT 密码）；自动登录。 */
+    suspend fun register(email: String, code: String, password: String, nickname: String? = null): SessionToken {
+        val session = api.register(email, code, password, nickname)
         tokenStore.saveSession(session.token, session.userId, session.expiresAtEpochMs)
         tokenStore.saveMqttPassword(password)
         return session
     }
+
+    /** 批次12：获取邮箱验证码（register/reset）。 */
+    suspend fun requestEmailCode(email: String, purpose: String) = api.requestEmailCode(email, purpose)
+
+    /** 批次12：邮箱验证码重置密码（成功后旧 token 失效；不保存会话）。 */
+    suspend fun resetPassword(email: String, code: String, newPassword: String) =
+        api.resetPassword(email, code, newPassword)
 
     /** N27 修改密码（成功 204；旧 token 随后失效，调用方负责清会话回登录）。 */
     suspend fun changePassword(oldPassword: String, newPassword: String) = api.changePassword(oldPassword, newPassword)

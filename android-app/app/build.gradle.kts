@@ -67,8 +67,8 @@ android {
         applicationId = "com.kidscloud.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 2
-        versionName = "1.1.0"
+        versionCode = 3
+        versionName = "1.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // BuildConfig：源码统一从这里取主机名，禁止在 Kotlin/Manifest 写死域名（静态检查会校验）。

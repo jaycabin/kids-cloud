@@ -2,39 +2,31 @@ package com.kidscloud.app.v2
 
 import android.content.Intent
 import android.os.Bundle
-import android.text.InputType
 import android.view.View
-import android.widget.EditText
-import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.BuildConfig
 import com.kidscloud.app.R
-import com.kidscloud.app.net.ApiErrorKind
 import com.kidscloud.app.net.ApiException
-import com.kidscloud.app.util.Validators
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * 产品化 A：家长登录/注册页（主流程只保留品牌、账号、密码、登录/注册、新用户入口）。
- *
- * - 技术设置（连接地址、局域网、演示数据等）全部移出主流程，仅隐藏的“开发者设置”可访问；
- * - 点击品牌（或底部关于版本）7 次进入开发者设置（需在页面内操作，主流程不出现入口）；
- * - 新用户注册走 POST /api/auth/register（{user_id,password} → token；接口未上线时按普通错误提示）；
- * - 新手引导（OnboardingActivity）仅在首次、未完成且无会话时展示；已有会话不重复弹。
+ * 批次12：登录页（邮箱 + 密码；底部“创建账号 / 忘记密码”）。
+ * - 字段可填邮箱（新用户）或老账号 user_id（兼容 parenttest）；由 AuthRules.identityField 决定 POST 字段；
+ * - 技术设置全部在隐藏开发者设置；品牌/关于连点 7 次进入；
+ * - 新手引导仅首次/未完成/无会话展示；从引导进入（fromOnboarding）时登录成功回到引导“绑定路由器”步骤；
+ * - 主流程不出现技术术语。
  */
 class LoginActivity : AppCompatActivity() {
 
-    private lateinit var account: EditText
-    private lateinit var password: EditText
+    private lateinit var identity: android.widget.EditText
+    private lateinit var password: android.widget.EditText
     private lateinit var errorText: TextView
     private lateinit var loginButton: TextView
-    private lateinit var modeTitle: TextView
-    private lateinit var modeLink: TextView
-    private var registerMode = false
     private var secretTaps = 0
+    private var fromOnboarding = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -44,6 +36,7 @@ class LoginActivity : AppCompatActivity() {
         }
         window.statusBarColor = V2.color(this, R.color.v2_bg)
         V2RealRepository.init(this)
+        fromOnboarding = intent.getBooleanExtra(EXTRA_FROM_ONBOARDING, false)
         val forceLogin = intent.getBooleanExtra(MainActivity.EXTRA_FORCE_LOGIN, false)
         if (forceLogin) {
             DemoV2Data.demoSession = false
@@ -54,10 +47,13 @@ class LoginActivity : AppCompatActivity() {
             goMain()
             return
         }
-        if (!forceLogin && !OnboardingPrefs.isDone(this)) {
+        if (!forceLogin && !fromOnboarding && !OnboardingPrefs.isDone(this)) {
             startActivity(OnboardingActivity.intent(this))
             finish()
             return
+        }
+        intent.getStringExtra(EXTRA_NOTICE)?.takeIf { it.isNotBlank() }?.let {
+            android.widget.Toast.makeText(this, it, android.widget.Toast.LENGTH_LONG).show()
         }
         setContentView(buildUi())
     }
@@ -68,37 +64,39 @@ class LoginActivity : AppCompatActivity() {
         page.addView(root)
 
         // 品牌区：连点 7 次进入开发者设置（隐藏入口）
-        val brand = V2.column(this)
-        brand.setPadding(0, V2.dp(this, 36f), 0, V2.dp(this, 24f))
-        brand.gravity = android.view.Gravity.CENTER_HORIZONTAL
-        brand.addView(V2.logo(this, "树", R.color.v2_brand, 64f))
-        brand.addView(V2.text(this, "小树守护", 26f, V2.color(this, R.color.v2_text_1), bold = true))
-        brand.addView(V2.caption(this, "让上网有规矩，也有温度"))
+        val brand = AppUi.authBrand(this)
         brand.isClickable = true
         brand.setOnClickListener { onSecretTap() }
         root.addView(brand)
 
         val card = V2.card(this)
-        modeTitle = V2.h2(this, "家长登录")
-        card.addView(modeTitle)
-        account = input("账号", "")
-        card.addView(account)
-        password = input("密码", "").apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-        }
-        card.addView(password)
-        errorText = V2.text(this, "", 13f, V2.color(this, R.color.v2_danger))
-        errorText.visibility = View.GONE
+        card.addView(V2.h2(this, "欢迎回来"))
+        val lead = V2.body(this, "登录后，管理家里所有设备的上网与答题。")
+        lead.setPadding(0, V2.dp(this, 6f), 0, V2.dp(this, 10f))
+        card.addView(lead)
+
+        val identityField = AppUi.field(this, "邮箱 / 账号", "请输入邮箱；老账号也可输入账号")
+        identity = identityField.input
+        card.addView(identityField.view)
+        val passwordField = AppUi.field(this, "密码", "请输入密码", password = true)
+        password = passwordField.input
+        card.addView(passwordField.view)
+
+        errorText = AppUi.errorText(this)
         card.addView(errorText)
-        loginButton = V2.btn(this, "登 录", V2.BtnStyle.BRAND)
-        loginButton.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 48f))
+        loginButton = AppUi.primaryButton(this, "登 录")
         loginButton.setOnClickListener { submit() }
         card.addView(loginButton)
-        modeLink = V2.text(this, "新用户？创建账号", 14f, V2.color(this, R.color.v2_brand), bold = true)
-        modeLink.setPadding(0, V2.dp(this, 14f), 0, 0)
-        modeLink.isClickable = true
-        modeLink.setOnClickListener { toggleMode() }
-        card.addView(modeLink)
+
+        val links = V2.row(this)
+        links.gravity = android.view.Gravity.CENTER
+        links.setPadding(0, V2.dp(this, 10f), 0, 0)
+        links.addView(AppUi.link(this, "创建账号") { openRegister() })
+        val dot = V2.caption(this, "·")
+        dot.setPadding(V2.dp(this, 8f), V2.dp(this, 10f), V2.dp(this, 8f), V2.dp(this, 10f))
+        links.addView(dot)
+        links.addView(AppUi.link(this, "忘记密码") { startActivity(ForgotPasswordActivity.intent(this)) })
+        card.addView(links)
         root.addView(card)
 
         val about = V2.caption(this, "关于小树守护 · v" + BuildConfig.VERSION_NAME)
@@ -119,64 +117,50 @@ class LoginActivity : AppCompatActivity() {
         }
     }
 
-    private fun toggleMode() {
-        registerMode = !registerMode
-        modeTitle.text = if (registerMode) "创建账号" else "家长登录"
-        loginButton.text = if (registerMode) "注册并登录" else "登 录"
-        modeLink.text = if (registerMode) "已有账号？去登录" else "新用户？创建账号"
-        errorText.visibility = View.GONE
-    }
-
-    private fun input(hint: String, value: String): EditText = EditText(this).apply {
-        this.hint = hint
-        setText(value)
-        textSize = 15f
-        setTextColor(V2.color(this@LoginActivity, R.color.v2_text_1))
-        setHintTextColor(V2.color(this@LoginActivity, R.color.v2_text_3))
-        setBackground(V2.rounded(this@LoginActivity, R.color.v2_surface, 12f, strokeColorRes = R.color.v2_border))
-        setPadding(V2.dp(this@LoginActivity, 12f), V2.dp(this@LoginActivity, 12f), V2.dp(this@LoginActivity, 12f), V2.dp(this@LoginActivity, 12f))
-        minHeight = V2.dp(this@LoginActivity, 48f)
-        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        lp.bottomMargin = V2.dp(this@LoginActivity, 12f)
-        layoutParams = lp
+    private fun openRegister() {
+        startActivity(RegisterActivity.intent(this, fromOnboarding = fromOnboarding))
     }
 
     private fun submit() {
-        val userId = account.text?.toString()?.trim().orEmpty()
+        val id = identity.text?.toString()?.trim().orEmpty()
         val pwd = password.text?.toString().orEmpty()
-        Validators.userIdError(userId)?.let { showError(it); return }
-        Validators.passwordError(pwd)?.let { showError(it); return }
+        if (id.isEmpty()) {
+            showError("请输入邮箱或账号")
+            return
+        }
+        if (id.contains('@') && AuthRules.emailError(id) != null) {
+            showError("请输入正确的邮箱地址")
+            return
+        }
+        if (pwd.isEmpty()) {
+            showError("请输入密码")
+            return
+        }
         hideError()
-        val registering = registerMode
         loginButton.isEnabled = false
-        loginButton.text = if (registering) "注册中…" else "登录中…"
+        loginButton.text = "登录中…"
         lifecycleScope.launch {
             try {
                 V2RealRepository.init(this@LoginActivity)
-                if (registering) V2RealRepository.register(userId, pwd) else V2RealRepository.login(userId, pwd)
-                OnboardingPrefs.markDone(this@LoginActivity)
-                goMain()
+                V2RealRepository.login(id, pwd)
+                if (fromOnboarding) {
+                    startActivity(OnboardingActivity.resumeBindIntent(this@LoginActivity))
+                    finish()
+                } else {
+                    OnboardingPrefs.markDone(this@LoginActivity)
+                    goMain()
+                }
             } catch (e: ApiException) {
-                showError(friendly(e))
+                showError(AuthRules.friendlyError(e.kind.name, e.serverCode, e.retryAfterSeconds))
             } catch (e: CancellationException) {
                 throw e
-            } catch (e: Exception) {
+            } catch (_: Exception) {
                 showError("网络不稳定，请稍后重试")
             } finally {
                 loginButton.isEnabled = true
-                loginButton.text = if (registering) "注册并登录" else "登 录"
+                loginButton.text = "登 录"
             }
         }
-    }
-
-    private fun friendly(e: ApiException): String = when (e.kind) {
-        ApiErrorKind.UNAUTHORIZED -> if (registerMode) "注册未成功，请稍后再试或直接登录" else "账号或密码不正确"
-        ApiErrorKind.CONFLICT -> "这个账号已存在，请直接登录"
-        ApiErrorKind.RATE_LIMITED -> "尝试次数太多，请稍后再试"
-        ApiErrorKind.BAD_REQUEST -> "账号或密码格式不正确"
-        ApiErrorKind.NETWORK, ApiErrorKind.TIMEOUT -> "网络不稳定，请检查网络后重试"
-        ApiErrorKind.SERVER_ERROR -> "服务暂时不可用，请稍后再试"
-        else -> "操作失败，请稍后重试"
     }
 
     private fun showError(message: String) {
@@ -195,5 +179,10 @@ class LoginActivity : AppCompatActivity() {
             },
         )
         finish()
+    }
+
+    companion object {
+        const val EXTRA_FROM_ONBOARDING = "extra_from_onboarding"
+        const val EXTRA_NOTICE = "extra_notice"
     }
 }

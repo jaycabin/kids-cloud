@@ -26,6 +26,7 @@ const schemaFiles = [
   'admin-api/sql/007_parents_nickname.sql',
   'admin-api/sql/008_command_jobs_ota_job.sql',
   'admin-api/sql/009_register_rate.sql',
+  'admin-api/sql/010_email_auth.sql',
 ].map((relative) => `${REPO}${relative}`);
 
 const logger = pino({ level: 'silent' });

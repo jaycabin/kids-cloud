@@ -61,11 +61,11 @@ export function createStubCommandPublisher() {
 /**
  * 创建测试 app（默认自带 PGlite；可注入 db/publisher/config）。
  */
-export async function createTestApp({ config = testConfig(), db, commandPublisher, logger } = {}) {
+export async function createTestApp({ config = testConfig(), db, commandPublisher, smtpTransportFactory, logger } = {}) {
   const database = db ?? (await createPgliteDb());
   const publisher = commandPublisher ?? createStubCommandPublisher();
   const appLogger = logger ?? silentLogger();
-  const app = await buildApp({ config, db: database, commandPublisher: publisher, logger: appLogger });
+  const app = await buildApp({ config, db: database, commandPublisher: publisher, smtpTransportFactory, logger: appLogger });
   return { app, db: database, config, publisher, logger: appLogger };
 }
 

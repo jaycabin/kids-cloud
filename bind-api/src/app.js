@@ -27,6 +27,7 @@ import { pino } from 'pino';
 import { createAudit } from './audit.js';
 import { createRequireInternalToken, createRequireParent } from './authn.js';
 import { createDbService } from './db.js';
+import { createEmailService } from './email.js';
 import { AppError } from './errors.js';
 import { createLockoutStore } from './lockout.js';
 import { registerAuthRoutes } from './routes/auth.js';
@@ -90,13 +91,15 @@ export function createLogger(config) {
  * 组装依赖上下文（DB 门面/审计/JWT/锁定/EMQX 客户端/守卫）。
  * @param {{config: object, db: object, emqxClient: object, logger: object}} deps
  */
-export async function createContext({ config, db, emqxClient, logger, commandPublisher = null }) {
+export async function createContext({ config, db, emqxClient, logger, commandPublisher = null, emailService = null }) {
   const database = createDbService(db);
   const tokens = createTokenService({ secret: config.apiTokenSecret, ttlHours: config.tokenTtlHours });
   const lockout = createLockoutStore(database);
   const audit = createAudit(database, logger);
   const requireParent = createRequireParent({ db: database, tokens });
   const requireInternalToken = createRequireInternalToken({ internalToken: config.internalToken });
+  // 邮箱验证码/SMTP 发信（配置来自 system_settings('smtp')，缓存 30s；测试可注入 fake emailService）
+  const mailer = emailService ?? createEmailService({ db: database, config, logger });
   // 预热 dummy argon2 hash：消除「用户不存在」首个请求的额外耗时差（防枚举，契约 §2.2）
   await warmUpDummyHash();
   return {
@@ -111,6 +114,7 @@ export async function createContext({ config, db, emqxClient, logger, commandPub
     commandPublisher: commandPublisher ?? { publish: async () => ({ ok: false, skipped: true, reason: 'command_publisher_unavailable' }) },
     requireParent,
     requireInternalToken,
+    emailService: mailer,
     logger,
   };
 }
@@ -121,7 +125,7 @@ export async function createContext({ config, db, emqxClient, logger, commandPub
  * @param {{config: object, db: object, emqxClient: object, logger?: object}} deps
  * @returns {Promise<import('fastify').FastifyInstance>}
  */
-export async function buildApp({ config, db, emqxClient, logger, commandPublisher = null } = {}) {
+export async function buildApp({ config, db, emqxClient, logger, commandPublisher = null, emailService = null } = {}) {
   if (!config || typeof config !== 'object') {
     throw new TypeError('buildApp requires config (loadConfig() output)');
   }
@@ -225,7 +229,7 @@ export async function buildApp({ config, db, emqxClient, logger, commandPublishe
     return reply.code(500).send({ error: 'internal_error', request_id: request.id });
   });
 
-  const context = await createContext({ config, db, emqxClient, logger: app.log, commandPublisher });
+  const context = await createContext({ config, db, emqxClient, logger: app.log, commandPublisher, emailService });
 
   registerHealthRoutes(app, context);
   registerAuthRoutes(app, context);

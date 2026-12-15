@@ -17,10 +17,11 @@ const ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH = fileURLToPath(new URL('../../sql/
 const ADMIN_PARENTS_NICKNAME_SCHEMA_PATH = fileURLToPath(new URL('../../sql/007_parents_nickname.sql', import.meta.url));
 const ADMIN_COMMAND_JOBS_OTA_SCHEMA_PATH = fileURLToPath(new URL('../../sql/008_command_jobs_ota_job.sql', import.meta.url));
 const ADMIN_REGISTER_RATE_SCHEMA_PATH = fileURLToPath(new URL('../../sql/009_register_rate.sql', import.meta.url));
+const ADMIN_EMAIL_AUTH_SCHEMA_PATH = fileURLToPath(new URL('../../sql/010_email_auth.sql', import.meta.url));
 
 /**
  * @param {{withSchema?: boolean}} [options]
  */
 export async function createPgliteDb({ withSchema = true } = {}) {
-  return createAdapter({ schemaFiles: withSchema ? [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH, ADMIN_PARENTS_NICKNAME_SCHEMA_PATH, ADMIN_COMMAND_JOBS_OTA_SCHEMA_PATH, ADMIN_REGISTER_RATE_SCHEMA_PATH] : [] });
+  return createAdapter({ schemaFiles: withSchema ? [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH, ADMIN_PARENTS_NICKNAME_SCHEMA_PATH, ADMIN_COMMAND_JOBS_OTA_SCHEMA_PATH, ADMIN_REGISTER_RATE_SCHEMA_PATH, ADMIN_EMAIL_AUTH_SCHEMA_PATH] : [] });
 }

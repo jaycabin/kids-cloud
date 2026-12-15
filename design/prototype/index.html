@@ -1,0 +1,452 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>小树守护 · 产品界面原型</title>
+<style>
+:root{
+  --ink:#17221d; --muted:#77847d; --line:#e8ece8; --paper:#f3f4ef; --card:#ffffff;
+  --green:#1f9d6a; --green-d:#147a51; --green-soft:#e7f5ee; --lime:#dff3c7;
+  --amber:#e5a33a; --amber-soft:#fff4df; --red:#dd5b53; --red-soft:#fdeceb;
+  --blue:#4a7dd6; --blue-soft:#edf3ff; --radius:22px;
+  --shadow:0 18px 45px rgba(23,34,29,.09); --shadow-soft:0 8px 22px rgba(23,34,29,.06);
+}
+*{box-sizing:border-box} html,body{margin:0;min-height:100%}
+body{font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif;background:
+  radial-gradient(900px 500px at 12% -10%,#e7f5ee 0,transparent 60%),
+  radial-gradient(700px 420px at 100% 0,#fff4df 0,transparent 55%),#f3f4ef;color:var(--ink);-webkit-font-smoothing:antialiased}
+button{font:inherit;border:0;background:none;color:inherit;cursor:pointer}
+a{color:inherit;text-decoration:none}
+.gallery{display:grid;grid-template-columns:280px minmax(0,1fr);gap:36px;max-width:1240px;margin:0 auto;padding:40px 28px 72px}
+.side{position:sticky;top:28px;align-self:start}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:28px}
+.brand-mark{width:46px;height:46px;border-radius:15px;background:linear-gradient(145deg,#2dbd82,#147a51);display:grid;place-items:center;color:#fff;font-size:22px;font-weight:800;box-shadow:0 10px 22px rgba(31,157,106,.28)}
+.brand h1{font-size:18px;margin:0;letter-spacing:.5px}.brand p{margin:2px 0 0;font-size:12px;color:var(--muted)}
+.side-label{font-size:11px;letter-spacing:1.6px;color:var(--muted);margin:24px 0 10px;font-weight:700}
+.nav{display:grid;gap:4px}.nav button{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;color:#5e6c64;font-size:13px;text-align:left}
+.nav button:hover{background:#fff}.nav button.active{background:#17221d;color:#fff}
+.nav .idx{width:20px;height:20px;border-radius:7px;background:#e9ede8;color:#6c7971;font-size:11px;display:grid;place-items:center;font-weight:700}
+.nav button.active .idx{background:#2dbd82;color:#fff}
+.side-note{margin-top:26px;font-size:11px;line-height:1.7;color:var(--muted);border-top:1px solid var(--line);padding-top:16px}
+.stage{display:flex;flex-direction:column;align-items:center;gap:18px}
+.stage-head{width:min(420px,100%);display:flex;align-items:center;justify-content:space-between;gap:10px}
+.stage-head .eyebrow{font-size:10px;letter-spacing:2px;color:var(--muted);font-weight:800}
+.stage-head .hint{font-size:11px;color:var(--muted)}
+.phone{width:min(390px,100%);height:820px;background:#fff;border-radius:44px;box-shadow:0 40px 80px rgba(23,34,29,.18),0 0 0 8px #1d2722,0 0 0 10px #39423d;position:relative;overflow:hidden;display:flex;flex-direction:column}
+.statusbar{height:44px;flex:0 0 44px;display:flex;align-items:center;justify-content:space-between;padding:0 24px;font-size:11px;font-weight:700;color:#26322c;background:#fff;position:relative;z-index:2}
+.statusbar .dots{display:flex;gap:4px;align-items:center}.signal{display:flex;gap:2px;align-items:flex-end}.signal i{display:block;width:3px;border-radius:2px;background:#26322c}.signal i:nth-child(1){height:5px}.signal i:nth-child(2){height:8px}.signal i:nth-child(3){height:11px}.signal i:nth-child(4){height:14px}
+.screen{display:none;flex:1;min-height:0;flex-direction:column;background:var(--paper);position:relative;overflow:hidden}
+.screen.active{display:flex}
+.scroll{flex:1;overflow-y:auto;overflow-x:hidden;padding:0 20px 26px;scrollbar-width:none}.scroll::-webkit-scrollbar{display:none}
+.top{padding:8px 0 18px;display:flex;align-items:center;justify-content:space-between;gap:12px}
+.top .hello{font-size:12px;color:var(--muted);margin-bottom:5px}.top h2{margin:0;font-size:23px;letter-spacing:-.3px}
+.icon-btn{width:38px;height:38px;border-radius:13px;background:#fff;display:grid;place-items:center;box-shadow:var(--shadow-soft);position:relative}
+.icon-btn svg{width:18px;height:18px;stroke:#425048;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.badge-dot{position:absolute;top:9px;right:9px;width:6px;height:6px;border-radius:50%;background:var(--red);border:1px solid #fff}
+.card{background:var(--card);border-radius:var(--radius);box-shadow:var(--shadow-soft);padding:18px}
+.hero{background:linear-gradient(145deg,#173c2c 0%,#1b5d40 55%,#1f9d6a 130%);color:#fff;border-radius:26px;padding:20px 20px 18px;box-shadow:0 22px 42px rgba(23,60,44,.24);position:relative;overflow:hidden}
+.hero:after{content:"";position:absolute;width:190px;height:190px;border-radius:50%;right:-78px;top:-95px;background:rgba(223,243,199,.13)}
+.hero:before{content:"";position:absolute;width:120px;height:120px;border-radius:50%;right:30px;bottom:-80px;background:rgba(255,255,255,.07)}
+.hero .row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;position:relative;z-index:1}
+.hero .kicker{font-size:10px;letter-spacing:1.5px;opacity:.7;font-weight:700}
+.hero h3{font-size:21px;margin:5px 0 4px;letter-spacing:-.2px}.hero .sub{font-size:12px;opacity:.78;line-height:1.5}
+.pill{display:inline-flex;align-items:center;gap:6px;padding:6px 10px;border-radius:999px;font-size:10px;font-weight:700;background:rgba(255,255,255,.13);color:#dff3c7;white-space:nowrap}
+.pill .dot{width:5px;height:5px;border-radius:50%;background:#6ee7a8;box-shadow:0 0 0 3px rgba(110,231,168,.16)}
+.hero-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:16px;position:relative;z-index:1}
+.hero-stats div{background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.1);border-radius:14px;padding:9px 10px}
+.hero-stats b{display:block;font-size:17px;margin-bottom:2px}.hero-stats span{font-size:10px;opacity:.7}
+.hero-actions{display:flex;gap:9px;margin-top:14px;position:relative;z-index:1}
+.btn{border-radius:14px;padding:12px 14px;font-size:13px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:6px;transition:.15s transform,.15s box-shadow}
+.btn:active{transform:scale(.98)}.btn-primary{background:#dff3c7;color:#173c2c;box-shadow:0 8px 18px rgba(0,0,0,.12)}.btn-ghost{background:rgba(255,255,255,.1);color:#fff;border:1px solid rgba(255,255,255,.16)}
+.btn-green{background:var(--green);color:#fff;box-shadow:0 10px 22px rgba(31,157,106,.25)}.btn-soft{background:var(--green-soft);color:var(--green-d)}.btn-danger{background:var(--red-soft);color:#b23a33}.btn-line{border:1px solid var(--line);background:#fff;color:#425048}
+.section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;margin:22px 2px 10px}.section-head h4{margin:0;font-size:15px}.section-head a{font-size:11px;color:var(--muted)}
+.quick-grid{display:grid;grid-template-columns:1.25fr .75fr;gap:10px}
+.quick-main{background:#fff;border-radius:20px;padding:15px;display:flex;flex-direction:column;gap:7px;box-shadow:var(--shadow-soft);border:1px solid #edf0eb}
+.quick-main .ico{width:34px;height:34px;border-radius:11px;background:var(--green-soft);display:grid;place-items:center;margin-bottom:2px}
+.quick-main .ico svg{width:18px;height:18px;stroke:var(--green);fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+.quick-main b{font-size:13px}.quick-main span{font-size:10px;line-height:1.45;color:var(--muted)}
+.quick-side{display:grid;gap:10px}.mini{background:#fff;border:1px solid #edf0eb;border-radius:17px;padding:11px;display:flex;flex-direction:column;gap:4px;box-shadow:var(--shadow-soft)}
+.mini b{font-size:12px}.mini span{font-size:9px;color:var(--muted);line-height:1.4}
+.mini .ic{font-size:16px;line-height:1}
+.summary{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:10px}
+.summary div{background:#fff;border:1px solid #edf0eb;border-radius:16px;padding:12px 10px;box-shadow:var(--shadow-soft)}
+.summary b{display:block;font-size:17px;margin-bottom:1px}.summary span{font-size:9px;color:var(--muted)}
+.device-card{display:flex;align-items:center;gap:12px;padding:14px;background:#fff;border-radius:20px;border:1px solid #edf0eb;box-shadow:var(--shadow-soft);margin-top:10px}
+.avatar{width:44px;height:44px;border-radius:15px;background:var(--green-soft);display:grid;place-items:center;flex:0 0 44px;font-weight:800;color:var(--green-d)}
+.device-card .info{flex:1;min-width:0}.device-card .info b{display:block;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.device-card .info p{margin:3px 0 0;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.status{display:inline-flex;align-items:center;gap:5px;padding:4px 8px;border-radius:999px;font-size:9px;font-weight:800;white-space:nowrap}.status.on{background:var(--green-soft);color:var(--green-d)}.status.off{background:#eef0ed;color:#7a857e}.status.warn{background:var(--amber-soft);color:#9a6a14}.status.block{background:var(--red-soft);color:#b23a33}.status.quiz{background:var(--blue-soft);color:#3d68b8}.status .d{width:4px;height:4px;border-radius:50%;background:currentColor}
+.activity{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid #f0f2ee}.activity:last-child{border-bottom:0;padding-bottom:0}.activity .time{width:36px;flex:0 0 36px;font-size:9px;color:var(--muted);padding-top:2px}.activity .body{flex:1;min-width:0}.activity .body b{display:block;font-size:11px;margin-bottom:2px}.activity .body span{font-size:9px;color:var(--muted)}.activity .mark{font-size:9px;font-weight:800;white-space:nowrap}.mark.ok{color:var(--green-d)}.mark.no{color:#b23a33}
+/* auth / onboarding */
+ .auth{flex:1;display:flex;flex-direction:column;justify-content:flex-start;padding:18px 24px 28px;overflow-y:auto;background:
+ radial-gradient(420px 300px at 85% 5%,#dff3c7 0,transparent 65%),#fff}
+.auth .logo{width:64px;height:64px;border-radius:21px;background:linear-gradient(145deg,#2dbd82,#147a51);display:grid;place-items:center;color:#fff;font-weight:900;font-size:27px;box-shadow:0 16px 30px rgba(31,157,106,.28);margin-bottom:18px}
+.auth h2{margin:0;font-size:26px;letter-spacing:-.5px}.auth p.lead{margin:7px 0 24px;font-size:13px;color:var(--muted);line-height:1.65}
+.code-row{display:flex;gap:8px;align-items:center}.code-row .input{flex:1;min-width:0}.code-btn{white-space:nowrap;border:1px solid #cfe5d5;background:var(--green-soft);color:var(--green-d);font-size:10px;font-weight:800;border-radius:12px;padding:13px 11px}
+.field{margin-bottom:12px}.field label{display:block;font-size:10px;font-weight:800;color:#6e7b73;margin:0 0 7px 2px;letter-spacing:.2px}
+.input{width:100%;border:1px solid var(--line);background:#fbfcfa;border-radius:14px;padding:13px 14px;font-size:13px;outline:none;transition:.15s border,.15s box-shadow}.input:focus{border-color:#97d5b5;box-shadow:0 0 0 4px rgba(45,189,130,.1);background:#fff}
+.auth .btn{width:100%;padding:14px;margin-top:6px}.auth .auth-link{margin-top:16px;text-align:center;font-size:12px;color:var(--muted)}.auth .auth-link b{color:var(--green-d)}
+.auth .fine{font-size:10px;line-height:1.6;color:var(--muted);margin-top:12px;padding:10px 12px;background:#f6f8f4;border-radius:12px}
+ .auth .top-link{display:flex;justify-content:flex-end;margin-bottom:18px}.auth .top-link button{font-size:11px;color:var(--muted)}
+.onboard{flex:1;display:flex;flex-direction:column;background:linear-gradient(180deg,#f4f7ee 0%,#fff 65%);padding:18px 24px 26px}
+.onboard .skip{align-self:flex-end;font-size:11px;color:var(--muted);padding:6px}
+.onboard .art{height:250px;border-radius:28px;background:linear-gradient(145deg,#1a4732,#1f9d6a);margin:10px 0 22px;position:relative;overflow:hidden;box-shadow:0 24px 40px rgba(20,90,60,.2)}
+.onboard .art:before{content:"";position:absolute;width:210px;height:210px;border-radius:50%;background:rgba(223,243,199,.18);right:-60px;top:-70px}.onboard .art:after{content:"";position:absolute;width:150px;height:150px;border-radius:50%;background:rgba(255,255,255,.08);left:-50px;bottom:-60px}
+.router-art{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:168px;height:96px;border-radius:24px;background:linear-gradient(160deg,#f9fff9,#d8f0e2);box-shadow:0 20px 30px rgba(0,0,0,.2)}
+.router-art:before{content:"";position:absolute;left:22px;right:22px;bottom:-28px;height:14px;border-radius:50%;background:rgba(0,0,0,.18);filter:blur(8px)}
+.router-art .led{position:absolute;top:18px;left:20px;display:flex;gap:7px}.router-art .led i{width:7px;height:7px;border-radius:50%;background:#2dbd82;box-shadow:0 0 0 3px rgba(45,189,130,.16)}.router-art .led i:nth-child(2){background:#e5a33a;box-shadow:0 0 0 3px rgba(229,163,58,.15)}.router-art .wave{position:absolute;left:50%;top:50%;transform:translate(-50%,-30%);width:56px;height:56px;border:3px solid #147a51;border-radius:50%;opacity:.75}.router-art .wave:before,.router-art .wave:after{content:"";position:absolute;inset:9px;border:2px solid #147a51;border-radius:50%;opacity:.55}.router-art .wave:after{inset:20px;opacity:.35}
+.onboard .step{font-size:10px;letter-spacing:2px;color:var(--green-d);font-weight:800}.onboard h2{font-size:26px;line-height:1.25;margin:8px 0 8px;letter-spacing:-.5px}.onboard p{font-size:13px;line-height:1.7;color:var(--muted);margin:0}.onboard .dots{display:flex;gap:6px;margin:20px 0 14px}.onboard .dots i{width:7px;height:7px;border-radius:50%;background:#d9dfd7}.onboard .dots i.on{width:22px;border-radius:99px;background:var(--green)}
+.onboard .actions{margin-top:auto;display:grid;gap:9px}.onboard .actions .btn{width:100%;padding:14px}
+/* tabs / lists */
+.page-head{padding:14px 0 12px;display:flex;align-items:center;justify-content:space-between}.page-head h2{margin:0;font-size:23px;letter-spacing:-.3px}.page-head p{margin:4px 0 0;font-size:11px;color:var(--muted)}
+.seg{display:flex;gap:6px;overflow-x:auto;padding:2px 0 8px;scrollbar-width:none}.seg::-webkit-scrollbar{display:none}.seg button{white-space:nowrap;padding:7px 11px;border-radius:99px;font-size:10px;font-weight:700;background:#fff;color:#68756d;border:1px solid #e9ede7}.seg button.on{background:#17221d;color:#fff;border-color:#17221d}
+.router-card{background:linear-gradient(145deg,#1b2d24,#245c40);color:#fff;border-radius:24px;padding:18px;box-shadow:0 18px 36px rgba(23,60,44,.2)}
+.router-card .row{display:flex;justify-content:space-between;gap:10px;align-items:flex-start}.router-card h3{font-size:18px;margin:0 0 3px}.router-card .sub{font-size:11px;opacity:.7}.router-card .meta{display:grid;grid-template-columns:repeat(3,1fr);gap:7px;margin-top:15px}.router-card .meta div{background:rgba(255,255,255,.08);border-radius:12px;padding:8px}.router-card .meta b{display:block;font-size:12px}.router-card .meta span{font-size:9px;opacity:.65}
+.client{display:flex;align-items:center;gap:11px;padding:13px 14px;background:#fff;border:1px solid #edf0eb;border-radius:18px;margin-top:9px;box-shadow:var(--shadow-soft)}.client .avatar{width:40px;height:40px;flex:0 0 40px;border-radius:13px;font-size:14px}.client .info{flex:1;min-width:0}.client .info b{font-size:12px;display:block}.client .info span{font-size:9px;color:var(--muted)}.client .right{text-align:right;display:grid;gap:5px;justify-items:end}
+.chev{width:16px;height:16px;stroke:#9aa49d;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+/* nav */
+.bottomnav{flex:0 0 78px;background:rgba(255,255,255,.96);border-top:1px solid #edf0eb;display:grid;grid-template-columns:repeat(5,1fr);align-items:center;padding:7px 8px 10px;backdrop-filter:blur(10px);position:relative;z-index:3}
+.bottomnav button{display:flex;flex-direction:column;align-items:center;gap:3px;color:#98a29b;font-size:8px;font-weight:700}.bottomnav svg{width:21px;height:21px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}.bottomnav button.on{color:var(--green-d)}.bottomnav button.on svg{stroke-width:2.1}.bottomnav .dot{width:4px;height:4px;border-radius:50%;background:var(--green);margin-top:-1px;opacity:0}.bottomnav button.on .dot{opacity:1}
+/* detail */
+.detail-nav{display:flex;align-items:center;gap:10px;padding:8px 0 14px}.detail-nav button{width:34px;height:34px;border-radius:12px;background:#fff;display:grid;place-items:center;box-shadow:var(--shadow-soft)}.detail-nav h2{font-size:19px;margin:0;flex:1}.detail-nav .cap{font-size:10px;color:var(--muted)}
+.device-hero{background:linear-gradient(145deg,#fff,#eef8f1);border:1px solid #e1eee5;border-radius:24px;padding:16px}
+.device-hero .main{display:flex;align-items:center;gap:12px}.device-hero .main .avatar{width:52px;height:52px;border-radius:17px;font-size:20px}.device-hero h3{margin:0;font-size:17px}.device-hero p{margin:3px 0 0;font-size:10px;color:var(--muted)}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:14px}.kv div{background:#fff;border:1px solid #edf0eb;border-radius:13px;padding:9px 10px}.kv span{display:block;font-size:9px;color:var(--muted)}.kv b{font-size:12px}
+.action-row{display:grid;grid-template-columns:1fr 1fr;gap:9px;margin-top:12px}.action-row .btn{width:100%}
+.rule{padding:12px 0;border-bottom:1px solid #f0f2ee;display:flex;align-items:center;gap:10px}.rule:last-child{border-bottom:0;padding-bottom:0}.rule .ic{width:34px;height:34px;border-radius:11px;background:#f5f7f3;display:grid;place-items:center;font-size:15px}.rule .txt{flex:1}.rule .txt b{display:block;font-size:11px}.rule .txt span{font-size:9px;color:var(--muted)}.switch{width:38px;height:22px;border-radius:99px;background:#dfe5df;position:relative;transition:.18s flex:0 0 38px}.switch:after{content:"";position:absolute;width:16px;height:16px;border-radius:50%;background:#fff;top:3px;left:3px;transition:.18s;box-shadow:0 2px 5px rgba(0,0,0,.18)}.switch.on{background:var(--green)}.switch.on:after{left:19px}
+/* activity */
+.realtime{display:flex;align-items:center;gap:8px;background:#fff;border:1px solid #edf0eb;border-radius:14px;padding:9px 11px;margin:8px 0 4px;box-shadow:var(--shadow-soft)}.live{width:7px;height:7px;border-radius:50%;background:#2dbd82;box-shadow:0 0 0 4px rgba(45,189,130,.12)}.realtime b{font-size:11px}.realtime span{font-size:9px;color:var(--muted);margin-left:auto}
+.req{display:flex;gap:10px;padding:11px 0;border-bottom:1px solid #f0f2ee}.req .ic{width:34px;height:34px;flex:0 0 34px;border-radius:11px;background:#f5f7f3;display:grid;place-items:center;font-size:14px}.req .body{flex:1;min-width:0}.req .body b{display:block;font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.req .body span{font-size:9px;color:var(--muted)}.req .tag{font-size:9px;font-weight:800}.req .tag.ok{color:var(--green-d)}.req .tag.no{color:#b23a33}
+.notice{background:#f6f8f4;border:1px dashed #dbe6dc;border-radius:14px;padding:10px 12px;font-size:10px;line-height:1.6;color:#6f7b73;margin:8px 0 12px}
+/* profile */
+.profile-head{display:flex;align-items:center;gap:12px;padding:8px 0 18px}.profile-head .avatar{width:58px;height:58px;border-radius:19px;font-size:22px;background:linear-gradient(145deg,#dff3c7,#aee3c4)}.profile-head h2{margin:0;font-size:20px}.profile-head p{margin:4px 0 0;font-size:10px;color:var(--muted)}
+.menu{background:#fff;border:1px solid #edf0eb;border-radius:20px;overflow:hidden;box-shadow:var(--shadow-soft);margin-bottom:12px}.menu button{width:100%;display:flex;align-items:center;gap:11px;padding:15px 14px;border-bottom:1px solid #f1f3ef;text-align:left}.menu button:last-child{border-bottom:0}.menu .mi{width:32px;height:32px;border-radius:10px;background:#f5f7f3;display:grid;place-items:center;font-size:14px;flex:0 0 32px}.menu .mt{flex:1}.menu .mt b{display:block;font-size:12px}.menu .mt span{font-size:9px;color:var(--muted)}
+/* modal */
+.overlay{position:absolute;inset:0;background:rgba(16,24,19,.42);display:none;align-items:flex-end;z-index:20;border-radius:0;backdrop-filter:blur(2px)}.overlay.open{display:flex}
+.sheet{width:100%;background:#fff;border-radius:26px 26px 0 0;padding:18px 20px 26px;animation:up .24s ease-out}.sheet .handle{width:38px;height:4px;border-radius:99px;background:#e3e8e1;margin:0 auto 16px}.sheet h3{margin:0 0 5px;font-size:18px}.sheet p{margin:0 0 15px;font-size:11px;color:var(--muted);line-height:1.6}.options{display:grid;grid-template-columns:1fr 1fr;gap:8px}.options button{padding:12px;border:1px solid var(--line);border-radius:13px;font-size:12px;font-weight:700;background:#fbfcfa}.options button.primary{background:var(--green);color:#fff;border-color:var(--green)}.sheet .confirm{width:100%;margin-top:12px;padding:13px}.sheet .cancel{width:100%;margin-top:8px;padding:10px;font-size:11px;color:var(--muted)}
+@keyframes up{from{transform:translateY(30px);opacity:.6}to{transform:none;opacity:1}}
+/* desktop */
+@media(max-width:900px){.gallery{grid-template-columns:1fr;padding:16px 12px 40px;gap:12px}.side{position:relative;top:0}.side-label,.side-note{display:none}.nav{display:flex;overflow-x:auto;gap:4px;padding-bottom:4px}.nav button{white-space:nowrap;padding:8px 10px;font-size:11px}.nav .idx{display:none}.brand{margin-bottom:8px}.brand h1{font-size:15px}.brand p{display:none}.phone{height:calc(100vh - 170px);min-height:620px;max-height:820px;box-shadow:0 20px 50px rgba(23,34,29,.16),0 0 0 6px #1d2722}}
+@media(max-width:420px){.stage-head{display:none}.gallery{padding:0}.phone{width:100%;height:100vh;max-height:none;border-radius:0;box-shadow:none}.phone{box-shadow:none}}
+/* 纯手机截图模式：?shot=1 只渲染 390x844 手机屏 */
+body.shot{background:#f3f4ef}
+body.shot .gallery{display:block;width:430px;max-width:none;margin:0 auto;padding:28px 20px}
+body.shot .side,body.shot .stage-head{display:none}
+body.shot .stage{display:block}
+body.shot .phone{width:390px;height:844px;max-height:none;margin:0 auto;border-radius:40px;box-shadow:0 28px 60px rgba(23,34,29,.16),0 0 0 7px #1d2722,0 0 0 9px #39423d}
+</style>
+</head>
+<body>
+<div class="gallery">
+  <aside class="side">
+    <div class="brand"><div class="brand-mark">树</div><div><h1>小树守护</h1><p>家长端 · 产品界面原型 v0.1</p></div></div>
+    <div class="side-label">界面导航</div>
+    <div class="nav" id="nav"></div>
+    <div class="side-note">设计原则：首页做态势与紧急操作，细节收进设备/管控；所有“解除限制”都有确认、倒计时和恢复入口。<br><br>单路由器版本，不展示多机管理。</div>
+  </aside>
+  <main class="stage">
+    <div class="stage-head"><div class="eyebrow">PARENT APP · HTML PROTOTYPE</div><div class="hint">点左侧或底部导航切换</div></div>
+    <div class="phone" id="phone">
+      <div class="statusbar"><span>9:41</span><div class="dots"><div class="signal"><i></i><i></i><i></i><i></i></div><span style="margin-left:4px;font-size:10px">5G</span><span style="font-size:10px">🔋</span></div></div>
+
+      <!-- 引导 1 -->
+      <section class="screen active" id="s-onboard1">
+        <div class="onboard">
+          <button class="skip" data-goto="s-login">跳过引导</button>
+          <div class="art"><div class="router-art"><div class="led"><i></i><i></i><i></i></div><div class="wave"></div></div></div>
+          <div class="step">第 1 步 / 共 4 步</div>
+          <h2>把上网这件事<br>变得简单一点</h2>
+          <p>小树守护帮你管理家里的网络：什么时候能上网、能玩什么、答题后放行多久，都不用再吼孩子。</p>
+          <div class="dots"><i class="on"></i><i></i><i></i><i></i></div>
+          <div class="actions"><button class="btn btn-green" data-goto="s-onboard2">开始设置</button></div>
+        </div>
+      </section>
+
+      <!-- 引导 2 -->
+      <section class="screen" id="s-onboard2">
+        <div class="onboard">
+          <button class="skip" data-goto="s-login">跳过引导</button>
+          <div class="art" style="background:linear-gradient(145deg,#284e3c,#4a7dd6)"><div class="router-art" style="width:120px;height:120px;border-radius:36px;display:grid;place-items:center"><div style="font-size:42px">📶</div></div></div>
+          <div class="step">第 2 步 / 共 4 步</div>
+          <h2>先让路由器<br>连上家里的网</h2>
+          <p>给路由器插上电源，用网线连到光猫；手机连上路由器的 WiFi 后，回到这里继续。</p>
+          <div class="dots"><i></i><i class="on"></i><i></i><i></i></div>
+          <div class="actions"><button class="btn btn-green" data-goto="s-onboard3">已连好，下一步</button><button class="btn btn-line" data-goto="s-login">先登录看看</button></div>
+        </div>
+      </section>
+
+      <!-- 引导 3 / 注册 -->
+      <section class="screen" id="s-onboard3">
+        <div class="onboard">
+          <button class="skip" data-goto="s-login">跳过引导</button>
+          <div class="art" style="background:linear-gradient(145deg,#1b2d24,#1f9d6a)"><div style="position:absolute;inset:0;display:grid;place-items:center;color:#dff3c7"><div style="text-align:center"><div style="font-size:38px;margin-bottom:8px">👨‍👩‍👧</div><div style="font-size:12px;opacity:.8">一个账号，守护全家</div></div></div></div>
+          <div class="step">第 3 步 / 共 4 步</div>
+          <h2>创建家长账号</h2>
+          <p>用邮箱创建账号，注册时会给邮箱发一个 6 位验证码。密码请至少 10 位，并同时包含字母和数字。</p>
+          <div class="dots"><i></i><i></i><i class="on"></i><i></i></div>
+          <div class="actions"><button class="btn btn-green" data-goto="s-register">创建账号</button><button class="btn btn-line" data-goto="s-login">已有账号，去登录</button></div>
+        </div>
+      </section>
+
+      <!-- 引导 4 / 绑路由器 -->
+      <section class="screen" id="s-onboard4">
+        <div class="onboard">
+          <button class="skip" data-goto="s-home">稍后再说</button>
+          <div class="art" style="height:200px;background:linear-gradient(145deg,#1f9d6a,#147a51)"><div style="position:absolute;inset:0;display:grid;place-items:center"><div style="width:120px;height:120px;background:#fff;border-radius:24px;display:grid;place-items:center;font-size:48px;box-shadow:0 18px 30px rgba(0,0,0,.2)">▦</div></div></div>
+          <div class="step">第 4 步 / 共 4 步</div>
+          <h2>绑定你的路由器</h2>
+          <p>扫描路由器底部的二维码，或手动输入设备编号和 6 位绑定码。绑定后就能远程管理家里的网络。</p>
+          <div class="dots"><i></i><i></i><i></i><i class="on"></i></div>
+          <div class="actions"><button class="btn btn-green" data-goto="s-bind">扫码绑定</button><button class="btn btn-line" data-goto="s-home">稍后绑定，先进入</button></div>
+        </div>
+      </section>
+
+      <!-- 登录 -->
+      <section class="screen" id="s-login">
+        <div class="auth">
+          <div class="top-link"><button data-goto="s-onboard1">新手引导</button></div>
+          <div class="logo">树</div>
+          <h2>欢迎回来</h2>
+          <p class="lead">登录后就能看到家里的网络状态，随时放行或限制。</p>
+          <div class="field"><label>邮箱 / 老账号</label><input class="input" type="email" placeholder="邮箱登录；老账号可填账号"></div>
+          <div class="field"><label>密码</label><input class="input" type="password" placeholder="请输入密码"></div>
+          <button class="btn btn-green" data-goto="s-home">登 录</button>
+          <div class="auth-link">还没有账号？<b data-goto="s-register">创建一个</b></div>
+          <div class="fine">忘记密码？<b data-goto="s-forgot">用邮箱找回</b></div>
+        </div>
+      </section>
+
+      <!-- 注册 -->
+      <section class="screen" id="s-register">
+        <div class="auth">
+          <div class="top-link"><button data-goto="s-login">已有账号？去登录</button></div>
+          <div class="logo">树</div>
+          <h2>创建家长账号</h2>
+          <p class="lead">用邮箱注册，验证码会发送到你的邮箱。</p>
+          <div class="field"><label>邮箱</label><input class="input" type="email" placeholder="name@example.com"></div>
+          <div class="field"><label>验证码</label><div class="code-row"><input class="input" inputmode="numeric" placeholder="6 位验证码"><button class="code-btn">获取验证码</button></div></div>
+          <div class="field"><label>密码</label><input class="input" type="password" placeholder="至少 10 位，包含字母和数字"></div>
+          <div class="field"><label>确认密码</label><input class="input" type="password" placeholder="再输入一次密码"></div>
+          <div class="fine">密码至少 10 位，且需同时包含字母和数字。验证码 10 分钟内有效，注册成功后会自动登录。</div>
+          <button class="btn btn-green" data-goto="s-onboard4">注册并登录</button>
+          <div class="auth-link">注册即表示同意《用户协议》和《隐私政策》</div>
+        </div>
+      </section>
+
+      <!-- 找回密码 -->
+      <section class="screen" id="s-forgot">
+        <div class="auth">
+          <div class="top-link"><button data-goto="s-login">返回登录</button></div>
+          <div class="logo">树</div>
+          <h2>找回密码</h2>
+          <p class="lead">输入注册邮箱，收到验证码后设置新密码。成功后所有旧登录都会失效。</p>
+          <div class="field"><label>邮箱</label><input class="input" type="email" placeholder="name@example.com"></div>
+          <div class="field"><label>验证码</label><div class="code-row"><input class="input" inputmode="numeric" placeholder="6 位验证码"><button class="code-btn">获取验证码</button></div></div>
+          <div class="field"><label>新密码</label><input class="input" type="password" placeholder="至少 10 位，包含字母和数字"></div>
+          <div class="field"><label>确认新密码</label><input class="input" type="password" placeholder="再输入一次密码"></div>
+          <button class="btn btn-green" data-goto="s-login">重置密码</button>
+          <div class="fine">如果没收到，请检查垃圾箱；60 秒后可重新获取。</div>
+        </div>
+      </section>
+
+      <!-- 绑定 -->
+      <section class="screen" id="s-bind">
+        <div class="scroll">
+          <div class="detail-nav"><button data-goto="s-onboard4">‹</button><h2>绑定路由器</h2><span class="cap">第 4 步</span></div>
+          <div class="card" style="text-align:center;padding:26px 18px">
+            <div style="width:150px;height:150px;margin:0 auto 14px;border-radius:24px;background:#f4f8f3;border:2px dashed #cfe2d4;display:grid;place-items:center;font-size:56px;color:#1f9d6a">▦</div>
+            <h3 style="margin:0;font-size:17px">扫描路由器底部二维码</h3>
+            <p style="font-size:11px;color:var(--muted);line-height:1.7;margin:7px 0 16px">二维码里包含设备编号和绑定码，扫一下就自动填好。找不到二维码也可以手动输入。</p>
+            <div class="field" style="text-align:left"><label>设备编号</label><input class="input" placeholder="例如 KIDS-XXXX"></div>
+            <div class="field" style="text-align:left"><label>6 位绑定码</label><input class="input" placeholder="路由器标签上的 6 位数字"></div>
+            <button class="btn btn-green" data-goto="s-home">完成绑定</button>
+            <button class="btn btn-line" style="margin-top:8px" data-goto="s-home">先跳过</button>
+          </div>
+          <div class="notice">绑定码在路由器底部标签上，只用于第一次绑定。绑定后这台手机就是家长设备。</div>
+        </div>
+      </section>
+
+      <!-- 首页 -->
+      <section class="screen" id="s-home">
+        <div class="scroll">
+          <div class="top"><div><div class="hello">上午好，林妈妈</div><h2>我家网络</h2></div><button class="icon-btn" data-goto="s-activity"><svg viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></svg><span class="badge-dot"></span></button></div>
+          <div class="hero">
+            <div class="row"><div><div class="kicker">家庭网络状态</div><h3>正常守护中</h3><div class="sub">路由器在线 · 6 台设备已连接</div></div><div class="pill"><span class="dot"></span>安全</div></div>
+            <div class="hero-stats"><div><b>6</b><span>在线设备</span></div><div><b>2</b><span>受限设备</span></div><div><b>2h18m</b><span>今日上网</span></div></div>
+            <div class="hero-actions"><button class="btn btn-primary" data-modal="allow">临时全放行</button><button class="btn btn-ghost" data-goto="s-control">管理规则</button></div>
+          </div>
+          <div class="section-head"><h4>快捷操作</h4><a data-goto="s-network">查看网络</a></div>
+          <div class="quick-grid">
+            <button class="quick-main" style="text-align:left" data-modal="allow"><div class="ico"><svg viewBox="0 0 24 24"><path d="M12 2v4M12 18v4M4.9 4.9l2.8 2.8M16.3 16.3l2.8 2.8M2 12h4M18 12h4M4.9 19.1l2.8-2.8M16.3 7.7l2.8-2.8"/></svg></div><b>临时全放行</b><span>孩子临时需要查资料？选 15/30/60 分钟，到点自动恢复。</span></button>
+            <div class="quick-side"><button class="mini" style="text-align:left" data-modal="block"><b>一键全封锁</b><span>紧急情况才用</span></button><button class="mini" style="text-align:left" data-goto="s-control"><b>睡前 / 时段</b><span>23:00 自动断网</span></button></div>
+          </div>
+          <div class="section-head"><h4>今日摘要</h4></div>
+          <div class="summary"><div><b>1</b><span>答题通过</span></div><div><b>12</b><span>拦截请求</span></div><div><b>2</b><span>新应用</span></div></div>
+          <div class="section-head"><h4>孩子设备</h4><a data-goto="s-network">全部</a></div>
+          <div class="device-card" data-goto="s-detail"><div class="avatar">宇</div><div class="info"><b>小宇的平板</b><p>已限时 · 23:00 自动断网</p></div><span class="status warn"><span class="d"></span>临时放行 23 分钟</span><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></div>
+          <div class="section-head"><h4>最近动态</h4><a data-goto="s-activity">全部</a></div>
+          <div class="card" style="padding:8px 14px">
+            <div class="activity"><div class="time">10:42</div><div class="body"><b>抖音 · 短视频</b><span>小宇的平板 · 应用限制</span></div><div class="mark no">已拦截</div></div>
+            <div class="activity"><div class="time">10:31</div><div class="body"><b>作业帮 · 学习</b><span>小宇的平板 · 学习白名单</span></div><div class="mark ok">已放行</div></div>
+            <div class="activity"><div class="time">10:05</div><div class="body"><b>答题通过 · 数学小测</b><span>小宇的平板 · 放行 30 分钟</span></div><div class="mark ok">已通过</div></div>
+          </div>
+        </div>
+        <nav class="bottomnav">
+          <button class="on" data-goto="s-home"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21v-7h6v7"/></svg><span>首页</span><i class="dot"></i></button>
+          <button data-goto="s-network"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>设备</span><i class="dot"></i></button>
+          <button data-goto="s-control"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#fff"/><circle cx="16" cy="12" r="2" fill="#fff"/><circle cx="10" cy="18" r="2" fill="#fff"/></svg><span>管控</span><i class="dot"></i></button>
+          <button data-goto="s-activity"><svg viewBox="0 0 24 24"><path d="M3 12h4l2 5 4-10 2 5h6"/></svg><span>动态</span><i class="dot"></i></button>
+          <button data-goto="s-profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>我的</span><i class="dot"></i></button>
+        </nav>
+      </section>
+
+      <!-- 设备/网络 -->
+      <section class="screen" id="s-network">
+        <div class="scroll">
+          <div class="page-head"><div><h2>我家网络</h2><p>一台路由器，守护家里所有设备</p></div><button class="icon-btn" data-goto="s-bind"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button></div>
+          <div class="router-card">
+            <div class="row"><div><h3>小树路由器</h3><div class="sub">客厅 · 在线 12 天 6 小时</div></div><span class="pill"><span class="dot"></span>运行正常</span></div>
+            <div class="meta"><div><b>2.4G / 5G</b><span>WiFi 已开启</span></div><div><b>6</b><span>连接设备</span></div><div><b>23:00</b><span>自动断网</span></div></div>
+          </div>
+          <div class="section-head"><h4>连接设备</h4><a>刷新</a></div>
+          <div class="client" data-goto="s-detail"><div class="avatar">宇</div><div class="info"><b>小宇的平板</b><span>在线 · 已限时 · 剩余 23 分钟</span></div><span class="status warn"><span class="d"></span>临时放行</span><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></div>
+          <div class="client" data-goto="s-detail"><div class="avatar" style="background:#edf3ff;color:#3d68b8">妈</div><div class="info"><b>林妈妈的手机</b><span>在线 · 不限制</span></div><span class="status on"><span class="d"></span>放行</span><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></div>
+          <div class="client" data-goto="s-detail"><div class="avatar" style="background:#fff4df;color:#9a6a14">电</div><div class="info"><b>客厅电视</b><span>在线 · 视频限制</span></div><span class="status block"><span class="d"></span>受限</span><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></div>
+          <div class="client" data-goto="s-detail"><div class="avatar" style="background:#eef0ed;color:#7a857e">笔</div><div class="info"><b>小宇的电话手表</b><span>离线 · 上次 21:12</span></div><span class="status off"><span class="d"></span>离线</span><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></div>
+          <div class="notice">设备页只管理“谁在用网络”，具体应用/网址规则在「管控」里统一设置。</div>
+        </div>
+        <nav class="bottomnav">
+          <button data-goto="s-home"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21v-7h6v7"/></svg><span>首页</span><i class="dot"></i></button>
+          <button class="on" data-goto="s-network"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>设备</span><i class="dot"></i></button>
+          <button data-goto="s-control"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#fff"/><circle cx="16" cy="12" r="2" fill="#fff"/><circle cx="10" cy="18" r="2" fill="#fff"/></svg><span>管控</span><i class="dot"></i></button>
+          <button data-goto="s-activity"><svg viewBox="0 0 24 24"><path d="M3 12h4l2 5 4-10 2 5h6"/></svg><span>动态</span><i class="dot"></i></button>
+          <button data-goto="s-profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>我的</span><i class="dot"></i></button>
+        </nav>
+      </section>
+
+      <!-- 设备详情 -->
+      <section class="screen" id="s-detail">
+        <div class="scroll">
+          <div class="detail-nav"><button data-goto="s-network">‹</button><h2>小宇的平板</h2><span class="cap">在线</span></div>
+          <div class="device-hero"><div class="main"><div class="avatar">宇</div><div><h3>小宇的平板</h3><p>连接 WiFi：小树之家 · 192.168.10.23</p></div><span class="status warn" style="margin-left:auto"><span class="d"></span>临时放行</span></div>
+            <div class="kv"><div><span>当前规则</span><b>已限时</b></div><div><span>剩余放行</span><b>23 分钟</b></div><div><span>今日上网</span><b>1 小时 42 分</b></div><div><span>最近答题</span><b>数学小测 · 通过</b></div></div>
+            <div class="action-row"><button class="btn btn-soft" data-modal="allow">临时放行</button><button class="btn btn-danger" data-modal="block">立即断网</button></div>
+          </div>
+          <div class="section-head"><h4>应用与游戏</h4><a data-goto="s-control">管理</a></div>
+          <div class="card" style="padding:6px 14px">
+            <div class="rule"><div class="ic">🎮</div><div class="txt"><b>游戏</b><span>王者荣耀、和平精英</span></div><div class="switch on"></div></div>
+            <div class="rule"><div class="ic">📱</div><div class="txt"><b>短视频</b><span>抖音、快手</span></div><div class="switch on"></div></div>
+            <div class="rule"><div class="ic">📚</div><div class="txt"><b>学习</b><span>作业帮、词典（始终放行）</span></div><div class="switch on"></div></div>
+            <div class="rule"><div class="ic">❓</div><div class="txt"><b>未识别</b><span>新应用，默认拦截</span></div><div class="switch"></div></div>
+          </div>
+          <div class="section-head"><h4>最近动态</h4><a data-goto="s-activity">全部</a></div>
+          <div class="card" style="padding:8px 14px">
+            <div class="activity"><div class="time">10:42</div><div class="body"><b>抖音 · 短视频</b><span>命中“短视频”规则</span></div><div class="mark no">已拦截</div></div>
+            <div class="activity"><div class="time">10:31</div><div class="body"><b>作业帮 · 学习</b><span>学习白名单</span></div><div class="mark ok">已放行</div></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 管控 -->
+      <section class="screen" id="s-control">
+        <div class="scroll">
+          <div class="page-head"><div><h2>管控</h2><p>规则统一设置，对所有连接设备生效</p></div><button class="icon-btn" data-goto="s-control"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/></svg></button></div>
+          <div class="seg"><button class="on">时段</button><button>应用</button><button>网站</button><button>答题</button><button>白名单</button></div>
+          <div class="card">
+            <div class="section-head" style="margin:0 0 4px"><h4>睡前断网</h4><div class="switch on"></div></div>
+            <p style="margin:0;font-size:10px;color:var(--muted);line-height:1.6">每天 23:00 – 次日 06:30，所有孩子设备自动断网。</p>
+            <div class="kv"><div><span>开始</span><b>23:00</b></div><div><span>结束</span><b>06:30</b></div></div>
+          </div>
+          <div class="section-head"><h4>应用与游戏</h4><a>全部</a></div>
+          <div class="card" style="padding:6px 14px">
+            <div class="rule"><div class="ic">🎮</div><div class="txt"><b>游戏</b><span>王者荣耀、和平精英</span></div><div class="switch on"></div></div>
+            <div class="rule"><div class="ic">📱</div><div class="txt"><b>短视频</b><span>抖音、快手</span></div><div class="switch on"></div></div>
+            <div class="rule"><div class="ic">💬</div><div class="txt"><b>社交</b><span>微信、QQ</span></div><div class="switch"></div></div>
+            <div class="rule"><div class="ic">🌐</div><div class="txt"><b>网站</b><span>游戏、成人内容</span></div><div class="switch on"></div></div>
+          </div>
+          <div class="section-head"><h4>答题放行</h4><a data-goto="s-control">配置</a></div>
+          <div class="card">
+            <div class="rule" style="padding-top:0"><div class="ic">🧠</div><div class="txt"><b>答题通过后放行</b><span>数学小测 · 正确率 80% · 放行 30 分钟</span></div><div class="switch on"></div></div>
+            <div class="rule" style="border-bottom:0;padding-bottom:0"><div class="ic">⏱</div><div class="txt"><b>失败冷却</b><span>答错后 10 分钟内不能重复答题</span></div><b style="font-size:12px">10 分钟</b></div>
+            <button class="btn btn-line" style="width:100%;margin-top:12px" data-goto="s-control">编辑试卷与规则</button>
+          </div>
+          <div class="notice">这里设置的是全屋默认规则；如果只想限制某一台设备，去「设备」页单独设置。</div>
+        </div>
+        <nav class="bottomnav">
+          <button data-goto="s-home"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21v-7h6v7"/></svg><span>首页</span><i class="dot"></i></button>
+          <button data-goto="s-network"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>设备</span><i class="dot"></i></button>
+          <button class="on" data-goto="s-control"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#fff"/><circle cx="16" cy="12" r="2" fill="#fff"/><circle cx="10" cy="18" r="2" fill="#fff"/></svg><span>管控</span><i class="dot"></i></button>
+          <button data-goto="s-activity"><svg viewBox="0 0 24 24"><path d="M3 12h4l2 5 4-10 2 5h6"/></svg><span>动态</span><i class="dot"></i></button>
+          <button data-goto="s-profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>我的</span><i class="dot"></i></button>
+        </nav>
+      </section>
+
+      <!-- 动态 -->
+      <section class="screen" id="s-activity">
+        <div class="scroll">
+          <div class="page-head"><div><h2>动态</h2><p>实时看孩子在用什么、有没有被拦住</p></div><button class="icon-btn" data-goto="s-profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg></button></div>
+          <div class="realtime"><span class="live"></span><b>实时更新中</b><span>3 秒前</span></div>
+          <div class="seg"><button class="on">全部</button><button>已拦截</button><button>已放行</button><button>答题</button><button>小宇的平板</button></div>
+          <div class="card" style="padding:6px 14px">
+            <div class="req"><div class="ic">🎵</div><div class="body"><b>抖音 · douyin.com</b><span>小宇的平板 · 10:42:18 · 命中短视频规则</span></div><span class="tag no">拦截</span></div>
+            <div class="req"><div class="ic">📚</div><div class="body"><b>作业帮 · zuoyebang.com</b><span>小宇的平板 · 10:31:06 · 学习白名单</span></div><span class="tag ok">放行</span></div>
+            <div class="req"><div class="ic">🌐</div><div class="body"><b>ssl.google-analytics.com</b><span>客厅电视 · 10:28:44 · 未识别</span></div><span class="tag no">拦截</span></div>
+            <div class="req"><div class="ic">🧠</div><div class="body"><b>答题通过 · 数学小测</b><span>小宇的平板 · 10:05 · 放行 30 分钟</span></div><span class="tag ok">通过</span></div>
+            <div class="req"><div class="ic">🎮</div><div class="body"><b>王者荣耀 · 游戏</b><span>小宇的平板 · 09:58 · 游戏规则</span></div><span class="tag no">拦截</span></div>
+          </div>
+          <div class="notice">原型示意：实时网址/应用请求需要路由器逐条上报；当前后端只有设备事件，正式版接入后再展示真实请求。</div>
+        </div>
+        <nav class="bottomnav">
+          <button data-goto="s-home"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21v-7h6v7"/></svg><span>首页</span><i class="dot"></i></button>
+          <button data-goto="s-network"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>设备</span><i class="dot"></i></button>
+          <button data-goto="s-control"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#fff"/><circle cx="16" cy="12" r="2" fill="#fff"/><circle cx="10" cy="18" r="2" fill="#fff"/></svg><span>管控</span><i class="dot"></i></button>
+          <button class="on" data-goto="s-activity"><svg viewBox="0 0 24 24"><path d="M3 12h4l2 5 4-10 2 5h6"/></svg><span>动态</span><i class="dot"></i></button>
+          <button data-goto="s-profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>我的</span><i class="dot"></i></button>
+        </nav>
+      </section>
+
+      <!-- 我的 -->
+      <section class="screen" id="s-profile">
+        <div class="scroll">
+          <div class="profile-head"><div class="avatar">林</div><div><h2>林妈妈</h2><p>家庭管理员 · 小树路由器</p></div><span class="status on" style="margin-left:auto"><span class="d"></span>在线</span></div>
+          <div class="menu">
+            <button data-goto="s-network"><div class="mi">🏠</div><div class="mt"><b>家庭与成员</b><span>1 位家长 · 1 个孩子</span></div><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            <button data-modal="password"><div class="mi">🔒</div><div class="mt"><b>修改密码</b><span>定期更换更安全</span></div><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            <button data-goto="s-activity"><div class="mi">🔔</div><div class="mt"><b>通知与提醒</b><span>答题、离线、新应用</span></div><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            <button data-modal="privacy"><div class="mi">🛡️</div><div class="mt"><b>隐私与日志保留</b><span>网址记录保留 7 天</span></div><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+          </div>
+          <div class="menu">
+            <button data-modal="help"><div class="mi">💬</div><div class="mt"><b>帮助与客服</b><span>使用问题、售后</span></div><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+            <button data-modal="about"><div class="mi">🌱</div><div class="mt"><b>关于小树守护</b><span>v1.3.0 · 单路由器版</span></div><svg class="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg></button>
+          </div>
+          <div style="text-align:center;font-size:9px;color:#a1aba3;padding:12px 0 24px">小树守护 · 让上网有规矩，也有温度</div>
+        </div>
+        <nav class="bottomnav">
+          <button data-goto="s-home"><svg viewBox="0 0 24 24"><path d="m3 10 9-7 9 7v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/><path d="M9 21v-7h6v7"/></svg><span>首页</span><i class="dot"></i></button>
+          <button data-goto="s-network"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/></svg><span>设备</span><i class="dot"></i></button>
+          <button data-goto="s-control"><svg viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"/><circle cx="8" cy="6" r="2" fill="#fff"/><circle cx="16" cy="12" r="2" fill="#fff"/><circle cx="10" cy="18" r="2" fill="#fff"/></svg><span>管控</span><i class="dot"></i></button>
+          <button data-goto="s-activity"><svg viewBox="0 0 24 24"><path d="M3 12h4l2 5 4-10 2 5h6"/></svg><span>动态</span><i class="dot"></i></button>
+          <button class="on" data-goto="s-profile"><svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg><span>我的</span><i class="dot"></i></button>
+        </nav>
+      </section>
+
+      <!-- modals -->
+      <div class="overlay" id="m-allow"><div class="sheet"><div class="handle"></div><h3>临时全放行</h3><p>所有孩子设备暂时不受限制。到时间会自动恢复，也可以随时手动恢复。</p><div class="options"><button>15 分钟</button><button class="primary">30 分钟</button><button>60 分钟</button><button>直到手动恢复</button></div><button class="btn btn-green confirm" data-close>确认放行</button><button class="cancel" data-close>取消</button></div></div>
+      <div class="overlay" id="m-block"><div class="sheet"><div class="handle"></div><h3>一键全封锁</h3><p>所有孩子设备立即断网，家长设备不受影响。适合紧急情况，确认后生效。</p><div class="options"><button class="primary">确认全封锁</button><button data-close>再想想</button></div><button class="cancel" data-close>取消</button></div></div>
+      <div class="overlay" id="m-password"><div class="sheet"><div class="handle"></div><h3>修改密码</h3><p>修改成功后需要重新登录。</p><div class="field"><label>当前密码</label><input class="input" type="password"></div><div class="field"><label>新密码</label><input class="input" type="password" placeholder="至少 10 位，含字母和数字"></div><div class="field"><label>确认新密码</label><input class="input" type="password"></div><button class="btn btn-green confirm" data-close>保存</button><button class="cancel" data-close>取消</button></div></div>
+      <div class="overlay" id="m-privacy"><div class="sheet"><div class="handle"></div><h3>隐私与日志保留</h3><p>网址请求记录保留 7 天，仅家庭管理员可见；答题记录保留 30 天。敏感域名会做脱敏展示。正式上线前会提供完整隐私政策。</p><button class="btn btn-line confirm" data-close>知道了</button></div></div>
+      <div class="overlay" id="m-help"><div class="sheet"><div class="handle"></div><h3>帮助与客服</h3><p>忘记密码、绑定失败、路由器离线等问题，请联系购买渠道或客服协助。正式版会在这里提供在线工单。</p><button class="btn btn-line confirm" data-close>知道了</button></div></div>
+      <div class="overlay" id="m-about"><div class="sheet"><div class="handle"></div><h3>小树守护</h3><p>版本 1.3.0 · 单路由器版<br>让上网有规矩，也有温度。</p><button class="btn btn-line confirm" data-close>关闭</button></div></div>
+    </div>
+  </main>
+</div>
+<script>
+const screens=[['s-onboard1','引导 1 · 欢迎'],['s-onboard2','引导 2 · 连路由器'],['s-onboard3','引导 3 · 创建账号'],['s-onboard4','引导 4 · 绑定'],['s-login','登录'],['s-register','注册'],['s-forgot','找回密码'],['s-bind','绑定路由器'],['s-home','首页'],['s-network','设备 / 我的网络'],['s-detail','设备详情'],['s-control','管控'],['s-activity','动态'],['s-profile','我的']];
+const nav=document.getElementById('nav');
+screens.forEach(([id,label],i)=>{const b=document.createElement('button');b.innerHTML=`<span class="idx">${String(i+1).padStart(2,'0')}</span>${label}`;b.dataset.goto=id;nav.appendChild(b)});
+function show(id){document.querySelectorAll('.screen').forEach(s=>s.classList.toggle('active',s.id===id));document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.goto===id));document.querySelector('.phone').scrollTop=0;}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-goto]');if(t){e.preventDefault();show(t.dataset.goto);return}const m=e.target.closest('[data-modal]');if(m){document.getElementById('m-'+m.dataset.modal)?.classList.add('open');return}const c=e.target.closest('[data-close]');if(c){c.closest('.overlay')?.classList.remove('open');return}if(e.target.classList.contains('overlay'))e.target.classList.remove('open')});
+const params=new URLSearchParams(location.search);if(params.get('shot')==='1')document.body.classList.add('shot');const target=params.get('screen');if(target&&document.getElementById(target))show(target);else show('s-home');const modal=params.get('modal');if(modal)document.getElementById('m-'+modal)?.classList.add('open');
+</script>
+</body>
+</html>

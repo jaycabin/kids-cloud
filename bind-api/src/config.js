@@ -4,6 +4,8 @@
  * 环境变量名与 infra-ops 的 compose/.env 对接，见 docs/04 §环境变量。
  */
 
+import { createHash } from 'node:crypto';
+
 import { z } from 'zod';
 
 import { ConfigError } from './errors.js';
@@ -50,6 +52,8 @@ const EnvSchema = z.object({
   INGEST_MQTT_PASSWORD: z.string().min(16).max(256).optional(),
   TOKEN_TTL_HOURS: z.coerce.number().min(1).max(8760).optional(),
   INTERNAL_TOKEN: z.string().min(32),
+  /** SMTP 密码加密 key（base64 32B；缺省仅非生产从 API_TOKEN_SECRET 派生，见 docs/31）。 */
+  SMTP_CONFIG_KEY: z.string().optional(),
 
   MQTT_CALLBACK_ALLOW_CIDR: z.string().min(1).default('172.29.0.0/24'),
   STRICT_DEVICE_CLIENTID: z.string().default('false'),
@@ -185,6 +189,21 @@ export function loadConfig(env = process.env) {
     issues.push('API_TOKEN_SECRET and INTERNAL_TOKEN must differ');
   }
 
+  // SMTP 配置加密 key：优先 env SMTP_CONFIG_KEY（base64 32B）；非生产缺省从 API_TOKEN_SECRET 派生（仅 dev/test）。
+  // 生产未配置 → 不启动失败（SMTP 可选），但写/读 SMTP 配置的接口会明确返回 503。
+  let smtpConfigKey = null;
+  if (parsed.SMTP_CONFIG_KEY) {
+    try {
+      const key = Buffer.from(parsed.SMTP_CONFIG_KEY, 'base64');
+      if (key.length !== 32) issues.push('SMTP_CONFIG_KEY must be base64-encoded 32 bytes');
+      else smtpConfigKey = key;
+    } catch {
+      issues.push('SMTP_CONFIG_KEY must be base64-encoded 32 bytes');
+    }
+  } else if (parsed.NODE_ENV !== 'production') {
+    smtpConfigKey = createHash('sha256').update(parsed.API_TOKEN_SECRET, 'utf8').digest();
+  }
+
   const pg = buildPgConfig(parsed, issues);
   const emqx = buildEmqxConfig(parsed, issues);
   const tokenTtlHours = parsed.TOKEN_TTL_HOURS ?? parsed.JWT_TTL_HOURS ?? 168;
@@ -244,6 +263,7 @@ export function loadConfig(env = process.env) {
     ingestMqttPassword: parsed.INGEST_MQTT_PASSWORD ?? null,
     tokenTtlHours,
     internalToken: parsed.INTERNAL_TOKEN,
+    smtpConfigKey,
 
     mqttAllowCidrs: cidrResult.cidrs,
     strictDeviceClientId,

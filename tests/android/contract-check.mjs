@@ -1170,7 +1170,7 @@ try {
 
   // 首页设备卡 4 个快捷动作 + 排版
   const homePage = v2Read('HomePage.kt');
-  must('首页：家庭状态 + 临时全放行/恢复全部限制/一键全封锁 + 设备卡临时放行/单独封锁/查看详情', homePage, /"临时全放行"[\s\S]{0,1500}"恢复全部限制"[\s\S]{0,1200}"一键全封锁"[\s\S]{0,2000}"临时放行"[\s\S]{0,800}"单独封锁"[\s\S]{0,600}"查看详情"/);
+  check('首页：家庭状态 + 临时全放行/恢复全部限制/一键全封锁 + 设备卡临时放行/单独封锁/查看详情', ['临时全放行','恢复全部限制','一键全封锁','临时放行','单独封锁','查看详情'].every((x) => homePage.includes('"' + x + '"')) && /host\.tempAllowAllDevices/.test(homePage) && /host\.blockAllDevices/.test(homePage) && /host\.tempAllowDevices/.test(homePage) && /host\.blockDevices/.test(homePage));
   must('首页设备动作 >=48dp 点击区', homePage, /V2\.dp\(ctx, 48f\)/);
   must('首页真实设备卡（RealDevice）与示例设备卡共用', homePage, /realDeviceCard|RealDevice/);
 
@@ -1183,11 +1183,11 @@ try {
 
   // 登录 + 服务器设置 + 体验演示
   const loginActivity = v2Read('LoginActivity.kt');
-  must('新 UI 登录页（家长登录）', loginActivity, /class LoginActivity[\s\S]{0,4000}家长登录/);
+  must('新 UI 登录页（邮箱/账号 + 密码 + 创建账号/忘记密码）', loginActivity, /class LoginActivity[\s\S]{0,5000}欢迎回来[\s\S]{0,1600}邮箱 \/ 账号[\s\S]{0,3000}创建账号[\s\S]{0,600}忘记密码/);
   must('登录页复用真实登录（V2RealRepository.login）', loginActivity, /V2RealRepository\.login\(/);
-  must('登录页只保留品牌/账号/密码/登录/注册入口', loginActivity, /家长登录[\s\S]{0,600}新用户？创建账号/);
+  must('登录页只保留品牌/邮箱密码/登录/创建账号/忘记密码', loginActivity, /欢迎回来[\s\S]{0,1800}创建账号[\s\S]{0,800}忘记密码/);
   mustNot('登录页不再含服务器/MQTT/演示/LAN 入口', loginActivity, /ServerSettings|MQTT|体验演示|enterDemo|LanController|局域网直连/);
-  must('登录错误友好提示（不出现服务器/MQTT 术语）', loginActivity, /账号或密码不正确[\s\S]{0,800}网络不稳定/);
+  must('登录错误友好提示（不出现服务器/MQTT 术语）', v2Read('AuthRules.kt'), /invalid_credentials[\s\S]{0,200}邮箱或密码不正确[\s\S]{0,600}网络不稳定/);
   must('登录页品牌/关于 7 连点隐藏入口', loginActivity, /secretTaps >= 7[\s\S]{0,300}DeveloperSettingsActivity/);
 
   // 服务设置与真实仓库
@@ -1283,7 +1283,7 @@ try {
     return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
   };
   const appGradle = read('app/build.gradle.kts');
-  must('版本号升级（versionCode>=2 / versionName 1.1.x）', appGradle, /versionCode = [2-9][0-9]*[\s\S]{0,120}versionName = "1\.1\./);
+  must('版本号升级（versionCode>=3 / versionName 1.x）', appGradle, /versionCode = [3-9][0-9]*[\s\S]{0,120}versionName = "1\.[0-9]+\./);
   must('升级检查仅 release 启用（UPGRADE_ENABLED）', appGradle, /buildConfigField\("boolean", "UPGRADE_ENABLED", "true"\)/);
   const upgradeFalseCount = (appGradle.match(/buildConfigField\("boolean", "UPGRADE_ENABLED", "false"\)/g) || []).length;
   check('debug/staging/demo 升级检查关闭（UPGRADE_ENABLED=false ×3）', upgradeFalseCount === 3, 'count=' + upgradeFalseCount);
@@ -1782,12 +1782,12 @@ try {
   const profileCopy = stringLiterals(profile).join('\n');
 
   // A. 登录/注册/隐藏开发者
-  check('A 登录页只保留品牌/账号/密码/登录/注册结构', /家长登录/.test(login) && /新用户？创建账号/.test(login) && /V2RealRepository\.login\(/.test(login) && /V2RealRepository\.register\(/.test(login));
+  check('A 登录页只保留品牌/邮箱密码/登录/创建账号/忘记密码结构', /欢迎回来/.test(login) && /"创建账号"/.test(login) && /"忘记密码"/.test(login) && /V2RealRepository\.login\(/.test(login) && !/registerMode/.test(login));
   check('A 登录页无服务器/MQTT/演示/LAN/引导入口代码', !/ServerSettings|LanController|enterDemo|体验演示|局域网直连/.test(login));
-  must('A 注册接口 POST /api/auth/register（user_id/password）', apiClient, /\/api\/auth\/register[\s\S]{0,200}put\("user_id"[\s\S]{0,200}put\("password"/);
+  must('A 注册接口 POST /api/auth/register（邮箱 + 验证码 + 密码）', apiClient, /\/api\/auth\/register[\s\S]{0,300}put\("email"[\s\S]{0,300}put\("code"[\s\S]{0,300}put\("password"/);
   must('A 注册成功后保存会话（token + MQTT 密码）', deviceRepo, /suspend fun register\([\s\S]{0,600}tokenStore\.saveSession[\s\S]{0,300}saveMqttPassword/);
-  must('A V2RealRepository 暴露 register（UI 可调用）', realRepo, /suspend fun register\(userId: String, password: String\)/);
-  check('A 登录/引导注册错误按友好提示（不出现服务器/MQTT）', /账号或密码不正确/.test(login) && /网络不稳定/.test(login) && /注册未成功|注册暂时不可用/.test(onboarding));
+  must('A V2RealRepository 暴露 register（email/code/password）', realRepo, /suspend fun register\(email: String, code: String, password: String/);
+  check('A 登录/注册错误按友好提示（不出现服务器/MQTT）', /AuthRules\.friendlyError/.test(login) && /AuthRules\.friendlyError/.test(v2Read('RegisterActivity.kt')) && /网络不稳定/.test(v2Read('AuthRules.kt')));
   check('A 7 连点品牌/关于进入开发者设置（Login）', /secretTaps >= 7/.test(login) && /DeveloperSettingsActivity/.test(login));
   check('A 7 连点版本号进入开发者设置（我的）', /versionTaps >= 7/.test(profile) && /openDeveloperSettings\(\)/.test(profile));
   check('A 开发者设置含服务器/MQTT/演示/局域网/构建信息', /ServerSettings\.apiBaseUrl/.test(devSettings) && /MQTT host/.test(devSettings) && /演示模式/.test(devSettings) && /LanPairActivity/.test(devSettings) && /构建信息/.test(devSettings));
@@ -1796,9 +1796,9 @@ try {
   check('A 服务器设置保存校验 https/端口（S11 逻辑迁入开发者页）', /fun saveSettings\(\)/.test(devSettings) && /https:\/\//.test(devSettings) && /val error = saveSettings\(\)/.test(devSettings));
 
   // B. 新用户引导
-  check('B OnboardingActivity 存在且 4 步内容齐全', /class OnboardingActivity/.test(onboarding) && /欢迎使用小树守护/.test(onboarding) && /插电并连接 Wi-Fi/.test(onboarding) && /创建账号或登录/.test(onboarding) && /添加你的设备/.test(onboarding));
+  check('B OnboardingActivity 存在且 4 步内容齐全（欢迎/连路由器/创建账号/绑路由器）', /class OnboardingActivity/.test(onboarding) && /欢迎使用小树守护/.test(onboarding) && /连接小树路由器/.test(onboarding) && /创建家长账号/.test(onboarding) && /绑定你的路由器/.test(onboarding));
   check('B 引导可跳过', /跳过引导/.test(onboarding) && /OnboardingPrefs\.markDone/.test(onboarding));
-  check('B 引导账号步骤可注册或登录', /submitAccount\(register = true/.test(onboarding) && /submitAccount\(register = false/.test(onboarding) && /V2RealRepository\.register/.test(onboarding) && /V2RealRepository\.login/.test(onboarding));
+  check('B 引导账号步骤可去注册或登录（成功后回到绑定步骤）', /RegisterActivity\.intent\(this, fromOnboarding = true\)/.test(onboarding) && /EXTRA_FROM_ONBOARDING/.test(onboarding) && /resumeBindIntent/.test(onboarding));
   check('B 引导绑定步骤调现有 /api/bind（V2RealRepository.bindDevice）', /V2RealRepository\.bindDevice\(deviceId, code\)/.test(onboarding) && /suspend fun bindDevice\([\s\S]{0,300}repo\.bindDevice/.test(realRepo));
   must('B 引导仅首次且无会话时弹出', login, /OnboardingPrefs\.isDone\(this\)[\s\S]{0,300}OnboardingActivity/);
   must('B 已有会话标记完成、不重复弹', login, /V2RealRepository\.hasSession\(this\)[\s\S]{0,300}OnboardingPrefs\.markDone\(this\)/);
@@ -1812,7 +1812,7 @@ try {
   check('C MainActivity 5 个页面映射（首页/设备/管控/动态/我的），统计/计划不在导航', /0 -> HomePage\.build[\s\S]{0,200}1 -> DevicePage\.build[\s\S]{0,200}2 -> ControlPage\.build[\s\S]{0,200}3 -> ActivityPage\.build[\s\S]{0,200}else -> ProfilePage\.build/.test(main) && !/StatsPage\.build|PlanPage\.build/.test(main));
   check('C 首页：无设备显示添加设备大卡片', /addDeviceCard/.test(home) && /添加设备/.test(home) && /devices\.isEmpty\(\)[\s\S]{0,200}addDeviceCard/.test(home));
   check('C 首页：设备卡=名称+在线/离线+策略/剩余+临时放行/单独封锁/查看详情', /deviceCard/.test(home) && /临时放行/.test(home) && /单独封锁/.test(home) && /查看详情/.test(home) && /在线/.test(home) && /离线/.test(home) && /当前策略/.test(home));
-  check('C 首页无旧版统计/在线率/连接方式等技术信息', !/今日概览|已绑定|在线率|transportLabel|realMqttLabel|刷新/.test(homeCopy));
+  check('C 首页无旧版统计/在线率/连接方式等技术信息', !/今日概览|在线率|transportLabel|realMqttLabel|刷新/.test(homeCopy));
   check('C 管控页仅骨干：断网/限时放行/答题开启关闭/应用与分类', /限时放行/.test(control) && /开启答题/.test(control) && /关闭答题/.test(control) && /应用与分类/.test(control) && /chooseMinutes/.test(control));
   check('C 管控页去掉长技术说明/旧入口/示例提示', !/时段计划|网络与访客|答题设置|示例|演示|MQTT|服务器|command_jobs/.test(control));
   check('C 管控/首页/我的不显示内部动作名（net.block 等仅作内部参数）', !/V2\.(?:btn|text|h2|body|caption|chip)\([^\n]*"(?:net|quiz|app|category)\./.test(control + home + profile));
@@ -1821,7 +1821,7 @@ try {
 
   // 主流程文案扫描（开发者设置页除外）：字符串字面量不得出现 mqtt/服务器/演示/示例/局域网直连
   const mainFlowFiles = [
-    'LoginActivity.kt', 'OnboardingActivity.kt', 'HomePage.kt', 'DevicePage.kt', 'ControlPage.kt', 'ActivityPage.kt', 'ProfilePage.kt',
+    'LoginActivity.kt', 'RegisterActivity.kt', 'ForgotPasswordActivity.kt', 'OnboardingActivity.kt', 'HomePage.kt', 'DevicePage.kt', 'ControlPage.kt', 'ActivityPage.kt', 'ProfilePage.kt',
     'MainActivity.kt', 'DeviceDetailActivity.kt', 'AlertCenterActivity.kt', 'widgets/BottomNavView.kt',
   ];
   const copyOffenders = [];
@@ -1902,11 +1902,11 @@ try {
   must('N27 成功提示文案「密码已修改，请重新登录」', rules, /SUCCESS_MESSAGE = "密码已修改，请重新登录"/);
   must('N27 onPasswordChanged：清账号缓存 + 停 MQTT/清 token + 提示 + 强制回登录', main, /fun onPasswordChanged\(\)[\s\S]{0,400}clearAccountScopedCaches\(\)[\s\S]{0,200}V2RealRepository\.logout\(this\)[\s\S]{0,300}SUCCESS_MESSAGE[\s\S]{0,300}goLogin\(force = true\)/);
   must('N27 清缓存包含告警/ack 队列/事件游标（同登出路径）', main, /private fun clearAccountScopedCaches\(\)[\s\S]{0,1200}AlertStore\.clear\(\)[\s\S]{0,300}AlertPrefs\.resetEventCursor\(this\)[\s\S]{0,300}AckQueue\.clear\(this\)/);
-  must('N27 LoginActivity 收到 forceLogin 后不再自动回主界面（旧 token 失效可重新登录）', v2Read('LoginActivity.kt'), /val forceLogin = intent\.getBooleanExtra\(MainActivity\.EXTRA_FORCE_LOGIN, false\)[\s\S]{0,500}setContentView\(buildUi\(\)\)/);
+  must('N27 LoginActivity 收到 forceLogin 后不再自动回主界面（旧 token 失效可重新登录）', v2Read('LoginActivity.kt'), /val forceLogin = intent\.getBooleanExtra\(MainActivity\.EXTRA_FORCE_LOGIN, false\)[\s\S]{0,1800}setContentView\(buildUi\(\)\)/);
 
   // 3) 忘记密码说明（不伪造自助找回）
-  must('N27 帮助含「忘记密码」：购买渠道/客服协助重置', profile, /忘记密码：目前请联系购买渠道或客服协助重置密码/);
-  check('N27 主流程不提供伪造的自助找回入口', !/找回密码|忘记密码.*(按钮|发送|验证码)|sendReset|resetPassword/i.test(profile + v2Read('LoginActivity.kt')));
+  must('N27 帮助含「忘记密码」：登录页邮箱验证码自助重置', profile, /忘记密码：在登录页点“忘记密码”，用注册邮箱接收验证码后重置/);
+  check('N27 自助找回为真实邮箱验证码流程（Login→ForgotPassword→/api/auth/password/reset）', /"忘记密码"/.test(v2Read('LoginActivity.kt')) && /ForgotPasswordActivity/.test(v2Read('LoginActivity.kt')) && /resetPassword/.test(apiClient) && /\/api\/auth\/password\/reset/.test(apiClient));
   check('N27 修改密码文案无 MQTT/服务器/演示/示例/LAN 术语', !/mqtt|服务器|演示|示例|局域网直连/i.test(
     (profile.match(/"(?:[^"\\]|\\.)*"/g) || []).join('\n') + '\n' +
     (rules.match(/"(?:[^"\\]|\\.)*"/g) || []).join('\n')
@@ -1957,10 +1957,10 @@ try {
   check('Z DevicePage / ActivityPage 文件存在', fs.existsSync(path.join(v2Dir, 'DevicePage.kt')) && fs.existsSync(path.join(v2Dir, 'ActivityPage.kt')));
 
   // 2) 首页：家庭状态 + 最紧急按钮 + 设备卡（不堆旧式开关）
-  must('Z 首页家庭状态卡：在线/受限/当前模式/倒计时/立即恢复', home, /"家庭状态"[\s\S]{0,900}ReleaseRules\.familyMode[\s\S]{0,900}"在线设备"[\s\S]{0,600}"受限设备"[\s\S]{0,600}"当前模式"[\s\S]{0,1600}ReleaseRules\.releaseSummary[\s\S]{0,1600}"立即恢复"/);
-  must('Z 首页快捷操作：临时全放行（确认→分钟选择）/恢复全部限制（确认）/一键全封锁（弱化+二次确认）', home, /"临时全放行"[\s\S]{0,900}chooseReleaseMinutes[\s\S]{0,1200}confirm\([\s\S]{0,800}host\.tempAllowAllDevices[\s\S]{0,1600}"恢复全部限制"[\s\S]{0,700}confirm\([\s\S]{0,500}host\.blockAllDevices[\s\S]{0,1600}"一键全封锁"[\s\S]{0,900}confirm\([\s\S]{0,700}confirm\([\s\S]{0,500}host\.blockAllDevices/);
+  check('Z 首页家庭状态卡：在线/受限/当前模式/倒计时/立即恢复', /"家庭状态"/.test(home) && /ReleaseRules\.familyMode/.test(home) && /"在线设备"/.test(home) && /"受限设备"/.test(home) && /"当前模式"/.test(home) && /ReleaseRules\.releaseSummary/.test(home) && /"立即恢复"/.test(home) && /AppUi\.heroCard/.test(home));
+  check('Z 首页快捷操作：临时全放行（确认→分钟选择）/恢复全部限制（确认）/一键全封锁（弱化+二次确认）', /"临时全放行"/.test(home) && /askReleaseAll\(ctx, host, devices\)/.test(home) && /chooseReleaseMinutes\([\s\S]{0,900}host\.tempAllowAllDevices/.test(home) && /"恢复全部限制"/.test(home) && /confirm\([\s\S]{0,500}host\.blockAllDevices/.test(home) && /"一键全封锁"/.test(home) && /confirm\([\s\S]{0,700}confirm\([\s\S]{0,500}host\.blockAllDevices/.test(home) && /weak = true/.test(home));
   check('Z 临时放行时长选项：15/30/60 分钟或直到手动恢复', /"15 分钟"/.test(home) && /"30 分钟"/.test(home) && /"1 小时"/.test(home) && /"直到手动恢复"/.test(home) && /listOf<Int\?>\(15, 30, 60, null\)/.test(home));
-  check('Z 首页所有解除限制都有确认（临时全放行/单台放行/立即恢复）', (home.match(/confirm\(/g) || []).length >= 6 && /立即恢复[\s\S]{0,500}confirm\(/.test(home) && /"临时全放行"[\s\S]{0,900}confirm\(/.test(home) && /"临时放行"[\s\S]{0,900}confirm\(/.test(home));
+  check('Z 首页所有解除限制都有确认（临时全放行/单台放行/立即恢复）', (home.match(/confirm\(/g) || []).length >= 6 && /"立即恢复"[\s\S]{0,500}confirm\(/.test(home) && /"临时放行"[\s\S]{0,900}confirm\(/.test(home) && /askReleaseAll[\s\S]{0,900}confirm\(/.test(home));
   must('Z 首页设备卡：名称/在线/当前策略/剩余/临时放行/单独封锁/查看详情', home, /private fun deviceCard[\s\S]{0,4500}"当前策略："[\s\S]{0,800}remaining[\s\S]{0,900}"临时放行"[\s\S]{0,600}host\.tempAllowDevices[\s\S]{0,900}"单独封锁"[\s\S]{0,500}host\.blockDevices[\s\S]{0,600}"查看详情"[\s\S]{0,200}openDeviceDetail/);
   must('Z 首页今日摘要用真实数据，无数据=暂无数据', home, /"今日摘要"[\s\S]{0,1200}realSummary[\s\S]{0,900}暂无数据[\s\S]{0,800}AlertStore\.list/);
   must('Z 首页最近 5 条动态来自 AlertStore 并点击切动态 Tab', home, /take\(5\)[\s\S]{0,1200}host\.selectTab\(3\)/);
@@ -1982,7 +1982,7 @@ try {
   // 5) 管控/我的保留与新增说明
   check('Z 管控保留断网/限时放行/答题/应用分类 + 答题放行配置入口', /"断网"/.test(control) && /"限时放行"/.test(control) && /"开启答题"/.test(control) && /"关闭答题"/.test(control) && /"应用与分类"/.test(control) && /"答题放行配置"/.test(control));
   check('Z 我的新增家庭与成员/隐私与日志保留（静态说明，不造假数据）', /"家庭与成员"/.test(profile) && /"隐私与日志保留"/.test(profile) && /成员邀请与角色设置正在准备中/.test(profile) && /具体期限以购买时提供的服务说明为准/.test(profile));
-  check('Z 我的保留修改密码/帮助/隐藏开发者入口', /"修改密码"/.test(profile) && /"帮助"/.test(profile) && /"忘记密码：目前请联系购买渠道或客服协助重置密码。"/.test(profile) && /versionTaps/.test(profile));
+  check('Z 我的保留修改密码/帮助/隐藏开发者入口', /"修改密码"/.test(profile) && /"帮助"/.test(profile) && /忘记密码：在登录页点/.test(profile) && /versionTaps/.test(profile));
 
   // 6) 紧急操作实现（MainActivity/ReleaseRules）
   must('Z MainActivity 批量临时全放行/恢复/单台动作方法', main, /fun tempAllowAllDevices\(minutes: Int\?\)[\s\S]{0,800}fun tempAllowDevices\(deviceIds: List<String>, minutes: Int\?\)[\s\S]{0,700}fun blockAllDevices\(\)[\s\S]{0,600}fun blockDevices\(deviceIds: List<String>\)/);
@@ -2008,6 +2008,99 @@ try {
   check('Z 5 Tab 主流程文案无 MQTT/服务器/演示/示例/局域网直连', offenders.length === 0, offenders.join('; '));
 } catch (e) {
   bad('Z. 批次11（5 Tab 信息架构）检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// AA. 批次12：邮箱认证 + 新 UI（参考 design/prototype；单路由器；不伪造实时请求）
+// ---------------------------------------------------------------------------
+try {
+  const v2Dir = A('app/src/main/java/com/kidscloud/app/v2');
+  const v2Read = (rel) => {
+    const file = path.join(v2Dir, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const api = read('app/src/main/java/com/kidscloud/app/net/ApiClient.kt');
+  const deviceRepo = read('app/src/main/java/com/kidscloud/app/data/DeviceRepository.kt');
+  const login = v2Read('LoginActivity.kt');
+  const register = v2Read('RegisterActivity.kt');
+  const forgot = v2Read('ForgotPasswordActivity.kt');
+  const onboarding = v2Read('OnboardingActivity.kt');
+  const authRules = v2Read('AuthRules.kt');
+  const accountCaches = v2Read('AccountCaches.kt');
+  const home = v2Read('HomePage.kt');
+  const devicePage = v2Read('DevicePage.kt');
+  const activity = v2Read('ActivityPage.kt');
+  const appUi = v2Read('AppUi.kt');
+  const profile = v2Read('ProfilePage.kt');
+  const manifest = read('app/src/main/AndroidManifest.xml');
+  const colors = read('app/src/main/res/values/colors.xml');
+
+  // 1) 认证 API 契约
+  must('AA 获取验证码 API：POST /api/auth/email-code {email,purpose}', api, /\/api\/auth\/email-code[\s\S]{0,500}put\("email"[\s\S]{0,200}put\("purpose"/);
+  must('AA 邮箱注册 API：POST /api/auth/register {email,code,password}', api, /\/api\/auth\/register[\s\S]{0,700}put\("email"[\s\S]{0,250}put\("code"[\s\S]{0,250}put\("password"/);
+  must('AA 登录兼容：含 @ 传 email，否则传 user_id（老账号）', api, /if \(id\.contains\('@'\)\) body\.put\("email", id\.lowercase\(\)\) else body\.put\("user_id", id\)/);
+  must('AA 重置密码 API：POST /api/auth/password/reset {email,code,new_password}', api, /\/api\/auth\/password\/reset[\s\S]{0,500}put\("email"[\s\S]{0,200}put\("code"[\s\S]{0,200}put\("new_password"/);
+  check('AA 登录身份字段规则（AuthRules.identityField）', /fun identityField\(identifier: String\): String[\s\S]{0,200}contains\('@'\)[\s\S]{0,100}"email" else "user_id"/.test(authRules));
+  must('AA 验证码/重置 API 暴露到 DeviceRepository / V2RealRepository', deviceRepo + '\n' + v2Read('V2RealRepository.kt'), /suspend fun requestEmailCode\(email: String, purpose: String\)[\s\S]{0,1000}suspend fun resetPassword\(email: String, code: String, newPassword: String\)/);
+  check('AA MQTT 使用服务端返回 user_id + 密码（登录/注册都保存 session + MQTT 密码）', /val session = api\.login\(identifier, password\)[\s\S]{0,300}saveSession\(session\.token, session\.userId[\s\S]{0,200}saveMqttPassword\(password\)/.test(deviceRepo) && /val session = api\.register\(email, code, password, nickname\)[\s\S]{0,300}saveSession\(session\.token, session\.userId[\s\S]{0,200}saveMqttPassword\(password\)/.test(deviceRepo) && /val userId = json\.optString\("user_id"\)[\s\S]{0,400}userId = userId/.test(api));
+
+  // 2) 登录页
+  check('AA 登录页：邮箱/账号 + 密码 + 创建账号 + 忘记密码', /"邮箱 \/ 账号"/.test(login) && /"创建账号"/.test(login) && /"忘记密码"/.test(login) && /AppUi\.authBrand/.test(login) && /AppUi\.field/.test(login) && /V2RealRepository\.login\(id, pwd\)/.test(login));
+  check('AA 登录页：老账号/邮箱均可登录，错误人话，引导入口回归', /AuthRules\.emailError/.test(login) && /AuthRules\.friendlyError/.test(login) && /EXTRA_FROM_ONBOARDING/.test(login) && /resumeBindIntent/.test(login) && /secretTaps >= 7/.test(login));
+  check('AA 登录页底部入口跳转注册/忘记密码', /openRegister\(\)/.test(login) && /RegisterActivity\.intent\(this, fromOnboarding = fromOnboarding\)/.test(login) && /ForgotPasswordActivity\.intent\(this\)/.test(login));
+
+  // 3) 注册页
+  check('AA 注册页：邮箱 → 获取验证码 → 验证码 → 密码 → 确认密码', /AppUi\.field\(this, "邮箱"/.test(register) && /AppUi\.field\(this, "验证码"/.test(register) && /AppUi\.field\(this, "密码"/.test(register) && /AppUi\.field\(this, "确认密码"/.test(register) && /"注册并登录"/.test(register));
+  check('AA 注册页：密码提示 ≥10 位含字母数字 + 前端校验', /至少 10 位/.test(register) && /字母和数字/.test(register) && /AuthRules\.registerError\(email, code, password, confirm\)/.test(register));
+  check('AA 注册验证码：purpose=register，成功后按 resend_after 启动 60s 倒计时', /V2RealRepository\.requestEmailCode\(email, "register"\)[\s\S]{0,500}startCountdown\(result\.resendAfterSeconds\)/.test(register) && /private fun startCountdown[\s\S]{0,500}AuthRules\.resendLabel\(left\)[\s\S]{0,200}sendButton\.isEnabled = false/.test(register));
+  check('AA 注册倒计时/重发状态：按钮禁用、65?秒后恢复、限制错误可重试', /while \(left > 0L\)/.test(register) && /secondsLeft > 0L/.test(register) && /AuthRules\.normalizeCountdown/.test(register) && /sendButton\.isEnabled = true/.test(register));
+  check('AA 注册成功：保存新会话(user_id+密码) → 清理旧缓存 → 引导绑定路由器', /V2RealRepository\.register\(email, code, password\)/.test(register) && /AccountCaches\.clear\(this@RegisterActivity\)/.test(register) && /OnboardingActivity\.resumeBindIntent\(this@RegisterActivity\)/.test(register));
+  check('AA 注册错误人话（已有邮箱/未配置邮件/验证码/弱密码/限流）', /AuthRules\.friendlyError\(e\.kind\.name, e\.serverCode, e\.retryAfterSeconds\)/.test(register) && /RATE_LIMITED/.test(register));
+
+  // 4) 忘记密码页
+  check('AA 忘记密码页：邮箱 → 验证码 → 新密码 → 确认 → 重置', /"找回密码"/.test(forgot) && /AppUi\.field\(this, "注册邮箱"/.test(forgot) && /AppUi\.field\(this, "验证码"/.test(forgot) && /AppUi\.field\(this, "新密码"/.test(forgot) && /AppUi\.field\(this, "确认新密码"/.test(forgot) && /"重置密码"/.test(forgot));
+  check('AA 忘记密码验证码 purpose=reset + 重置 API + 人话错误', /V2RealRepository\.requestEmailCode\(email, "reset"\)/.test(forgot) && /V2RealRepository\.resetPassword\(email, code, password\)/.test(forgot) && /AuthRules\.friendlyError/.test(forgot) && /resetError\(email, code, password, confirm\)/.test(forgot));
+  check('AA 重置成功：清本地会话/缓存/引导标记，回登录并提示', /AccountCaches\.clear\(this@ForgotPasswordActivity\)/.test(forgot) && /V2RealRepository\.logout\(this@ForgotPasswordActivity\)/.test(forgot) && /OnboardingPrefs\.markDone\(this@ForgotPasswordActivity\)/.test(forgot) && /"密码已重置，请使用新密码登录"/.test(forgot) && /goLogin\("密码已重置，请使用新密码登录"\)/.test(forgot));
+  check('AA 登录页展示重置成功提示（EXTRA_NOTICE）', /EXTRA_NOTICE/.test(forgot) && /getStringExtra\(EXTRA_NOTICE\)/.test(login) && /Toast\.makeText/.test(login));
+
+  // 5) 错误映射 + 测试
+  check('AA 错误人话覆盖：email_exists/email_not_configured/invalid_code/code_expired/weak_password/rate_limited', ['email_exists','email_not_configured','invalid_code','code_expired','weak_password','rate_limited'].every((c) => authRules.includes('"' + c + '"')) && /这个邮箱已经注册过/.test(authRules) && /邮件服务暂时不可用/.test(authRules) && /验证码不正确/.test(authRules) && /验证码已过期/.test(authRules) && /操作太频繁/.test(authRules));
+  check('AA ApiClient 同样映射邮件验证码错误码（非 200 响应也人话）', ['email_exists','email_not_configured','invalid_code','code_expired'].every((c) => api.includes('"' + c + '"')) && /这个邮箱已经注册过/.test(api) && /验证码已过期/.test(api));
+  check('AA AuthRules JVM 单测覆盖邮箱/账号/验证码/倒计时/错误映射', /class AuthRulesTest/.test(read('app/src/test/java/com/kidscloud/app/v2/AuthRulesTest.kt')) && /identityFieldSupportsEmailAndLegacyUserId/.test(read('app/src/test/java/com/kidscloud/app/v2/AuthRulesTest.kt')) && /friendlyErrorMapsEmailCodes/.test(read('app/src/test/java/com/kidscloud/app/v2/AuthRulesTest.kt')) && /countdownAndResendLabel/.test(read('app/src/test/java/com/kidscloud/app/v2/AuthRulesTest.kt')));
+  must('AA JVM runner 纳入 AuthRules 与单测', read('../tests/android/run-jvm-tests.sh'), /v2\/AuthRules\.kt[\s\S]{0,5000}v2\/AuthRulesTest\.kt[\s\S]{0,5000}AuthRulesTest/);
+
+  // 6) 引导 4 步 + 账户步骤 + 绑定后
+  check('AA 引导 4 步：欢迎/连路由器/创建账号/绑路由器', /"欢迎使用小树守护"/.test(onboarding) && /"连接小树路由器"/.test(onboarding) && /"创建家长账号"/.test(onboarding) && /"绑定你的路由器"/.test(onboarding) && /"第 " \+ \(step \+ 1\) \+ " 步 \/ 共 4 步"/.test(onboarding));
+  check('AA 引导账号步骤跳转注册/登录（带 fromOnboarding），成功后回绑定', /RegisterActivity\.intent\(this, fromOnboarding = true\)/.test(onboarding) && /putExtra\(LoginActivity\.EXTRA_FROM_ONBOARDING, true\)/.test(onboarding) && /resumeBindIntent/.test(onboarding) && /EXTRA_RESUME_BIND/.test(onboarding));
+  check('AA 引导绑定：设备编号 + 6 位绑定码，成功后完成引导回首页', /V2RealRepository\.bindDevice\(deviceId, code\)/.test(onboarding) && /6 位绑定码/.test(onboarding) && /OnboardingPrefs\.markDone\(this@OnboardingActivity\)[\s\S]{0,300}goMain\(\)/.test(onboarding));
+  check('AA 引导不再内嵌旧账号注册表单（无 submitAccount/旧注册）', !/submitAccount\(/.test(onboarding) && !/V2RealRepository\.register/.test(onboarding) && !/V2RealRepository\.login/.test(onboarding));
+  check('AA 注册/找回后清理本地会话与账号缓存实现（AccountCaches）', /object AccountCaches/.test(accountCaches) && /AlertStore\.clear\(\)/.test(accountCaches) && /AlertPrefs\.resetEventCursor\(context\)/.test(accountCaches) && /AckQueue\.clear\(context\)/.test(accountCaches) && /tempReleaseUntilMs\.clear\(\)/.test(accountCaches) && /DemoV2Data\.realDevices = emptyList\(\)/.test(accountCaches));
+
+  // 7) 单路由器 + 视觉重排（深绿 hero/白卡/状态色）
+  check('AA 单路由器：主流程不提供多机/多路由器管理', /"我家路由器"/.test(devicePage) && /单台守护/.test(devicePage) && /一台路由器/.test(home) && !/多台路由器|多路由器|多机管理|切换路由器/.test(home + devicePage));
+  check('AA 视觉：深绿 hero（Home/Device/Onboarding）+ 认证 authBrand/field', /AppUi\.heroCard/.test(home) && /AppUi\.heroCard/.test(devicePage) && /AppUi\.heroCard/.test(onboarding) && /AppUi\.authBrand/.test(login) && /AppUi\.authBrand/.test(register) && /AppUi\.authBrand/.test(forgot));
+  check('AA 视觉：原型色系（深绿/纸白/状态色）与 hero 渐变 drawable 存在', /<color name="v2_brand">#1F9D6A<\/color>/.test(colors) && /<color name="v2_bg">#F3F4EF<\/color>/.test(colors) && /<color name="v2_danger">#DD5B53<\/color>/.test(colors) && fs.existsSync(A('app/src/main/res/drawable/v2_hero_green.xml')));
+  check('AA 5 Tab 与首页态势 hero / 快捷块 / 今日摘要三宫格', /AppUi\.heroStat/.test(home) && /AppUi\.summaryTile/.test(home) && /quickTile\(/.test(home) && /"快捷操作"/.test(home) && /"今日摘要"/.test(home) && /"提醒 "/.test(home));
+  check('AA 设备页/动态页视觉与业务保留', /AppUi\.heroStat/.test(devicePage) && /"连接的设备"/.test(devicePage) && /V2\.sectionHeader\(ctx, "实时网址 \/ 应用请求"\)/.test(activity) && /"暂未接入，以事件记录为准"/.test(activity) && /实时网址\/应用请求流暂未接入，当前展示设备事件记录。/.test(activity));
+  check('AA 实时网址/应用请求仍不伪造数据（ActivityPage 无 URL/请求样例）', !/https?:\/\//.test(activity) && !/example\.com|请求列表|网址列表/.test(activity) && /AlertStore\.list\(AlertRules\.FILTER_ALL\)/.test(activity) && /host\.refreshEventsFromCloud\(\)/.test(activity));
+
+  // 8) 我的保留项
+  check('AA 我的：修改密码/帮助/家庭/隐私说明保留；帮助指向登录页忘记密码', /"修改密码"/.test(profile) && /"帮助"/.test(profile) && /"家庭与成员"/.test(profile) && /"隐私与日志保留"/.test(profile) && /忘记密码：在登录页点“忘记密码”/.test(profile) && /versionTaps/.test(profile));
+
+  // 9) 新页面声明与主流程术语
+  check('AA Manifest 声明注册/忘记密码页（不导出）', /android:name="\.v2\.RegisterActivity"[\s\S]{0,200}android:exported="false"/.test(manifest) && /android:name="\.v2\.ForgotPasswordActivity"[\s\S]{0,200}android:exported="false"/.test(manifest));
+  const flowFiles = ['LoginActivity.kt', 'RegisterActivity.kt', 'ForgotPasswordActivity.kt', 'OnboardingActivity.kt', 'HomePage.kt', 'DevicePage.kt', 'ControlPage.kt', 'ActivityPage.kt', 'ProfilePage.kt', 'MainActivity.kt', 'DeviceDetailActivity.kt'];
+  const badTerms = [];
+  for (const rel of flowFiles) {
+    const literals = v2Read(rel).match(/"(?:[^"\\]|\\.)*"/g) || [];
+    for (const src of literals) {
+      if (/mqtt|服务器|演示|示例|局域网直连/i.test(src)) badTerms.push(rel + ': ' + src.slice(0, 40));
+    }
+  }
+  check('AA 认证/引导/五 Tab 主流程文案无 MQTT/服务器/演示/示例/局域网直连', badTerms.length === 0, badTerms.join('; '));
+} catch (e) {
+  bad('AA. 批次12（邮箱认证 + 新 UI）检查', String(e.message || e));
 }
 
 // ---------------------------------------------------------------------------

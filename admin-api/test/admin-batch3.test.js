@@ -252,7 +252,7 @@ describe('A11/A12 工单 assignee 与 OTA 固件状态', () => {
 
     const ok = await as(operator, 'POST', '/api/admin/ota-jobs', { firmware_id: publishedId, target: { type: 'all' } });
     assert.equal(ok.statusCode, 201, ok.body);
-    assert.equal(ok.json().job.status, 'queued');
+    assert.ok(['queued', 'running'].includes(ok.json().job.status), `创建后状态：${ok.json().job.status}（N19 起 OTA 创建即下发）`);
   });
 });
 

@@ -25,11 +25,25 @@ object ActivityPage {
 
         root.addView(V2.titleRow(ctx, "动态", "设备事件与提醒"))
 
+        root.addView(V2.sectionHeader(ctx, "实时网址 / 应用请求"))
         val note = V2.softCard(ctx, R.color.v2_info_soft)
-        note.addView(
-            V2.body(ctx, "实时网址/应用请求流暂未接入，当前展示设备事件记录。"),
-        )
+        val liveHead = V2.row(ctx)
+        liveHead.gravity = android.view.Gravity.CENTER_VERTICAL
+        val dot = View(ctx).apply {
+            background = V2.rounded(ctx, R.color.v2_warning, 999f)
+            layoutParams = LinearLayout.LayoutParams(V2.dp(ctx, 8f), V2.dp(ctx, 8f))
+        }
+        liveHead.addView(dot)
+        val liveTitle = V2.text(ctx, "暂未接入，以事件记录为准", 14f, V2.color(ctx, R.color.v2_text_1), bold = true)
+        liveTitle.setPadding(V2.dp(ctx, 8f), 0, 0, 0)
+        liveHead.addView(liveTitle)
+        note.addView(liveHead)
+        val noteBody = V2.body(ctx, "实时网址/应用请求流暂未接入，当前展示设备事件记录。")
+        noteBody.setPadding(0, V2.dp(ctx, 6f), 0, 0)
+        note.addView(noteBody)
+        note.addView(V2.caption(ctx, "设备端逐请求上报接入后，这里会自动显示；当前不展示任何虚构请求。"))
         root.addView(note)
+        root.addView(V2.sectionHeader(ctx, "事件记录"))
 
         val all = AlertStore.list(AlertRules.FILTER_ALL).sortedByDescending { it.tsSeconds }
         val deviceIds = all.map { it.deviceId }.filter { it.isNotBlank() }.distinct()

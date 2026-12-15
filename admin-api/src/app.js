@@ -24,6 +24,8 @@ import { registerDeviceRoutes } from './routes/devices.js';
 import { registerQuestionBankRoutes } from './routes/exam-question-bank.js';
 import { registerExamRecordsRoutes } from './routes/exam-records.js';
 import { registerT50bRoutes } from './routes/t50b.js';
+import { registerSettingsEmailRoutes } from './routes/settings-email.js';
+import { createSmtpService } from './services/smtp.js';
 import { registerExamTemplateRoutes } from './routes/exam-templates.js';
 import { registerFirmwareRoutes } from './routes/firmware.js';
 import { registerHeartbeatRoutes } from './routes/heartbeat.js';
@@ -73,7 +75,7 @@ export function createLogger(config) {
  * 构建 Fastify 应用（不监听；测试用 app.inject）。
  * @param {{config: object, db: object, commandPublisher: object, logger?: object}} deps
  */
-export async function buildApp({ config, db, commandPublisher, logger } = {}) {
+export async function buildApp({ config, db, commandPublisher, logger, smtpTransportFactory = null } = {}) {
   if (!config || typeof config !== 'object') throw new TypeError('buildApp requires config');
   if (!db || typeof db.query !== 'function') throw new TypeError('buildApp requires db implementing query(text, params)');
   if (!commandPublisher || typeof commandPublisher.publish !== 'function' || typeof commandPublisher.kickUsername !== 'function') {
@@ -139,7 +141,8 @@ export async function buildApp({ config, db, commandPublisher, logger } = {}) {
   // 预热 dummy argon2：不存在用户的登录也等耗时（防枚举）
   await warmUpDummyHash();
 
-  const deps = { config, db: dbService, auth, tokens, limiter, audit, commandPublisher, logger: app.log };
+  const smtpService = createSmtpService({ config, db: dbService, logger: app.log, transportFactory: smtpTransportFactory });
+  const deps = { config, db: dbService, auth, tokens, limiter, audit, commandPublisher, smtpService, logger: app.log };
   registerHealthRoutes(app, deps);
   registerAuthRoutes(app, deps);
   registerDashboardRoutes(app, deps);
@@ -162,6 +165,7 @@ export async function buildApp({ config, db, commandPublisher, logger } = {}) {
   registerExamTemplateRoutes(app, deps);
   registerExamRecordsRoutes(app, deps);
   registerT50bRoutes(app, deps);
+  registerSettingsEmailRoutes(app, deps);
 
   app.setNotFoundHandler((request, reply) => {
     if (request.url.startsWith('/api/')) {

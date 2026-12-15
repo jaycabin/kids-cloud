@@ -52,6 +52,7 @@ export const ROUTES = Object.freeze([
   { path: '#/alerts', name: 'alerts', title: '告警', capability: 'alerts:read' },
   { path: '#/audit', name: 'audit', title: '审计', capability: 'audit:read' },
   { path: '#/operators', name: 'operators', title: '操作员', capability: 'operators:read' },
+  { path: '#/settings/email', name: 'emailSettings', title: '邮件发送', capability: 'operators:write' },
 ]);
 
 /** 侧栏导航（按角色能力过滤）。 */
@@ -102,7 +103,10 @@ const NAV_GROUPS = Object.freeze([
   },
   {
     group: '系统',
-    items: [{ path: '#/operators', label: '操作员', icon: 'operator', capability: 'operators:read', names: ['operators'] }],
+    items: [
+      { path: '#/operators', label: '操作员', icon: 'operator', capability: 'operators:read', names: ['operators'] },
+      { path: '#/settings/email', label: '邮件发送', icon: 'send', capability: 'operators:write', names: ['emailSettings'] },
+    ],
   },
 ]);
 

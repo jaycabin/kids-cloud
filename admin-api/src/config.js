@@ -4,6 +4,8 @@
  * 与 bind-api 同库：DB 连接支持 ADMIN_DB_URL 或 PG_xxx / DB_xxx 分项。
  */
 
+import { createHash } from 'node:crypto';
+
 import { z } from 'zod';
 
 import { ConfigError } from './errors.js';
@@ -28,6 +30,8 @@ const EnvSchema = z.object({
   ADMIN_SEED_PASSWORD: z.string().min(6).max(128).optional(),
 
   ADMIN_JWT_SECRET: z.string().min(32),
+  /** SMTP 密码加密 key（base64 32B；缺省仅非生产从 ADMIN_JWT_SECRET 派生，见 docs/31）。 */
+  SMTP_CONFIG_KEY: z.string().optional(),
   ADMIN_SESSION_TTL_HOURS: z.coerce.number().min(1).max(168).default(12),
   ADMIN_COOKIE_SECURE: z.string().default('false'),
   ADMIN_ALLOWED_ORIGIN: z.string().optional(),
@@ -154,6 +158,7 @@ function buildEmqxConfig(env, issues) {
  * @param {Record<string, string|undefined>} env
  */
 export function loadConfig(env = process.env) {
+  let smtpConfigKey = null;
   const parsed = EnvSchema.safeParse(env);
   if (!parsed.success) {
     const issues = parsed.error.issues.map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`);
@@ -168,6 +173,21 @@ export function loadConfig(env = process.env) {
   if (parsed.data.ADMIN_DB_DRIVER === 'pglite' && parsed.data.NODE_ENV === 'production') {
     issues.push('ADMIN_DB_DRIVER=pglite is a local dev driver and must not be used with NODE_ENV=production');
   }
+  // SMTP 配置加密 key：优先 SMTP_CONFIG_KEY（base64 32B）；非生产缺省从 ADMIN_JWT_SECRET 派生。
+  // 生产未配置不阻断启动（SMTP 可选），但保存/测试 SMTP 配置会明确返回 503。
+  if (process.env.SMTP_CONFIG_KEY || env.SMTP_CONFIG_KEY) {
+    const rawKey = env.SMTP_CONFIG_KEY ?? process.env.SMTP_CONFIG_KEY;
+    try {
+      const key = Buffer.from(rawKey, 'base64');
+      if (key.length !== 32) issues.push('SMTP_CONFIG_KEY must be base64-encoded 32 bytes');
+      else smtpConfigKey = key;
+    } catch {
+      issues.push('SMTP_CONFIG_KEY must be base64-encoded 32 bytes');
+    }
+  } else if (parsed.data.NODE_ENV !== 'production') {
+    smtpConfigKey = createHash('sha256').update(parsed.data.ADMIN_JWT_SECRET, 'utf8').digest();
+  }
+
   if (issues.length > 0) throw new ConfigError(issues);
 
   const minutesToSeconds = (minutes) => minutes * 60;
@@ -187,6 +207,7 @@ export function loadConfig(env = process.env) {
     seedAdminPassword: parsed.data.ADMIN_SEED_PASSWORD ?? null,
 
     jwtSecret: parsed.data.ADMIN_JWT_SECRET,
+    smtpConfigKey,
     sessionTtlHours: parsed.data.ADMIN_SESSION_TTL_HOURS,
     cookieSecure,
     allowedOrigin: parsed.data.ADMIN_ALLOWED_ORIGIN ?? null,

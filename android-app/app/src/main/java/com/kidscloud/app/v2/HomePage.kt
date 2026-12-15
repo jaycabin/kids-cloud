@@ -28,7 +28,7 @@ object HomePage {
         val root = V2.pageContent(ctx)
         page.addView(root)
 
-        root.addView(header(ctx))
+        root.addView(header(ctx, host))
         if (devices.isEmpty()) {
             root.addView(addDeviceCard(ctx, host))
         } else {
@@ -79,12 +79,45 @@ object HomePage {
         return card
     }
 
-    private fun header(ctx: Activity): View {
+    private fun header(ctx: Activity, host: MainActivity): View {
+        val row = V2.row(ctx)
         val col = V2.column(ctx)
-        col.addView(V2.h1(ctx, "你好"))
-        col.addView(V2.caption(ctx, "家里的上网状态，一眼看清"))
-        col.setPadding(0, V2.dp(ctx, 8f), 0, V2.dp(ctx, 12f))
-        return col
+        col.addView(V2.text(ctx, greeting(), 12f, V2.color(ctx, R.color.v2_text_2)))
+        col.addView(V2.h1(ctx, "我家网络"))
+        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val unread = AlertStore.unreadCount()
+        val chipLabel = if (unread > 0) "提醒 " + unread else "提醒"
+        val chip = V2.text(
+            ctx,
+            chipLabel,
+            13f,
+            V2.color(ctx, if (unread > 0) R.color.v2_danger else R.color.v2_text_2),
+            bold = unread > 0,
+        )
+        chip.setBackground(
+            V2.rounded(
+                ctx,
+                R.color.v2_surface,
+                999f,
+                strokeColorRes = if (unread > 0) R.color.v2_danger_soft else R.color.v2_border,
+            ),
+        )
+        chip.setPadding(V2.dp(ctx, 12f), V2.dp(ctx, 7f), V2.dp(ctx, 12f), V2.dp(ctx, 7f))
+        chip.isClickable = true
+        chip.setOnClickListener { host.selectTab(3) }
+        row.addView(chip)
+        row.setPadding(0, V2.dp(ctx, 8f), 0, V2.dp(ctx, 12f))
+        return row
+    }
+
+    private fun greeting(): String {
+        val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        return when (hour) {
+            in 5..10 -> "早上好"
+            in 11..13 -> "中午好"
+            in 14..17 -> "下午好"
+            else -> "晚上好"
+        }
     }
 
     private fun familyCard(
@@ -93,8 +126,7 @@ object HomePage {
         devices: List<DemoV2Data.RealDevice>,
         now: Long,
     ): View {
-        val card = V2.card(ctx)
-        card.addView(V2.h2(ctx, "家庭状态"))
+        val hero = AppUi.heroCard(ctx)
         val online = devices.count { it.online }
         val restricted = devices.count { it.restricted }
         val activeReleases = ReleaseRules.activeReleaseIds(DemoV2Data.tempReleaseUntilMs, now)
@@ -104,29 +136,60 @@ object HomePage {
             devices.map { DeviceState(it.online, it.restricted) },
             activeReleases.isNotEmpty(),
         )
+        hero.addView(V2.text(ctx, "家庭状态", 12f, 0xCCFFFFFF.toInt()))
+        val modeTitle = when (mode) {
+            FamilyMode.NORMAL -> "正常守护中"
+            FamilyMode.TEMP_RELEASE -> "临时放行中"
+            FamilyMode.FULL_BLOCK -> "全封锁中"
+            FamilyMode.PARTIAL -> "部分受限"
+        }
+        hero.addView(V2.text(ctx, modeTitle, 23f, android.graphics.Color.WHITE, bold = true))
+        val subtitle = if (devices.isEmpty()) {
+            "还没有设备，先添加一台路由器"
+        } else {
+            "已绑定 " + devices.size + " 台设备 · 在线 " + online + " 台"
+        }
+        val sub = V2.text(ctx, subtitle, 12f, 0xB3FFFFFF.toInt())
+        sub.setPadding(0, V2.dp(ctx, 4f), 0, 0)
+        hero.addView(sub)
+
         val row = V2.row(ctx)
-        row.setPadding(0, V2.dp(ctx, 10f), 0, V2.dp(ctx, 6f))
-        row.addView(statCol(ctx, "在线设备", online.toString() + " 台"), weight())
-        row.addView(statCol(ctx, "受限设备", restricted.toString() + " 台"), weight())
-        row.addView(statCol(ctx, "当前模式", mode.label), weight())
-        card.addView(row)
+        row.setPadding(0, V2.dp(ctx, 14f), 0, 0)
+        row.addView(AppUi.heroStat(ctx, "在线设备", online.toString() + " 台"), AppUi.weight())
+        row.addView(V2.space(ctx, 8f))
+        row.addView(AppUi.heroStat(ctx, "受限设备", restricted.toString() + " 台"), AppUi.weight())
+        row.addView(V2.space(ctx, 8f))
+        row.addView(AppUi.heroStat(ctx, "当前模式", mode.label), AppUi.weight())
+        hero.addView(row)
 
         if (activeReleases.isNotEmpty()) {
             val values = activeReleases.mapNotNull { DemoV2Data.tempReleaseUntilMs[it] }
             val summary = ReleaseRules.releaseSummary(values, now)
-            val text = V2.body(ctx, "临时放行中" + (summary?.let { "：" + it } ?: ""))
-            text.setPadding(0, V2.dp(ctx, 8f), 0, 0)
-            card.addView(text)
-            val restore = V2.btn(ctx, "立即恢复", V2.BtnStyle.DANGER)
-            restore.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(ctx, 44f))
-            restore.setOnClickListener {
+            val releaseRow = V2.row(ctx)
+            releaseRow.setPadding(0, V2.dp(ctx, 12f), 0, 0)
+            releaseRow.gravity = android.view.Gravity.CENTER_VERTICAL
+            val text = V2.text(ctx, "临时放行中" + (summary?.let { "：" + it } ?: ""), 12f, 0xD9FFFFFF.toInt())
+            releaseRow.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+            val restore = AppUi.heroAction(ctx, "立即恢复", false) {
                 confirm(ctx, "立即恢复", "将立即恢复对全部设备的限制，确定吗？", "立即恢复") {
                     host.blockAllDevices()
                 }
             }
-            card.addView(restore)
+            releaseRow.addView(restore)
+            hero.addView(releaseRow)
         }
-        return card
+
+        val actions = V2.row(ctx)
+        actions.setPadding(0, V2.dp(ctx, 14f), 0, 0)
+        val releaseAll = AppUi.heroAction(ctx, "临时全放行", true) { askReleaseAll(ctx, host, devices) }
+        releaseAll.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        actions.addView(releaseAll)
+        actions.addView(V2.space(ctx, 10f))
+        val manage = AppUi.heroAction(ctx, "管理规则", false) { host.selectTab(2) }
+        manage.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        actions.addView(manage)
+        hero.addView(actions)
+        return hero
     }
 
     private fun statCol(ctx: Activity, label: String, value: String): View {
@@ -137,61 +200,87 @@ object HomePage {
     }
 
     private fun urgentCard(ctx: Activity, host: MainActivity, devices: List<DemoV2Data.RealDevice>): View {
-        val card = V2.card(ctx)
-        card.addView(V2.h2(ctx, "快捷操作"))
-        val countText = if (devices.isEmpty()) "还没有设备" else "共 " + devices.size + " 台设备"
-        card.addView(V2.caption(ctx, countText))
-        val releaseAll = V2.btn(ctx, "临时全放行", V2.BtnStyle.BRAND)
-        releaseAll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(ctx, 48f)).apply {
-            topMargin = V2.dp(ctx, 10f)
-        }
-        releaseAll.setOnClickListener {
-            if (devices.isEmpty()) {
-                V2.toast(ctx, "还没有可操作的设备")
-                return@setOnClickListener
-            }
-            chooseReleaseMinutes(ctx, "临时全放行多久？") { minutes ->
-                val scope = "全部 " + devices.size + " 台设备"
-                val detail = if (minutes == null) "临时放行（直到手动恢复）" else "临时放行 " + minutes + " 分钟"
-                confirm(ctx, "确认临时放行", "将对" + scope + detail + "，确定吗？", "确认放行") {
-                    host.tempAllowAllDevices(minutes)
-                }
-            }
-        }
-        card.addView(releaseAll)
+        val wrap = V2.column(ctx)
+        wrap.setPadding(0, 0, 0, V2.dp(ctx, 4f))
+        val head = V2.row(ctx)
+        head.addView(V2.h2(ctx, "快捷操作"), LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        head.addView(V2.caption(ctx, "全部设备"))
+        wrap.addView(head)
 
-        val restoreAll = V2.btn(ctx, "恢复全部限制", V2.BtnStyle.OUTLINE)
-        restoreAll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(ctx, 44f)).apply {
-            topMargin = V2.dp(ctx, 8f)
+        val mainTile = quickTile(ctx, "临时全放行", "全部设备临时上网，可随时恢复", true, R.color.v2_brand_soft) {
+            askReleaseAll(ctx, host, devices)
         }
-        restoreAll.setOnClickListener {
-            if (devices.isEmpty()) {
-                V2.toast(ctx, "还没有可操作的设备")
-                return@setOnClickListener
-            }
-            confirm(ctx, "恢复全部限制", "将对全部设备恢复上网限制，确定吗？", "恢复限制") {
-                host.blockAllDevices()
-            }
-        }
-        card.addView(restoreAll)
+        wrap.addView(mainTile)
 
-        // 弱化的“一键全封锁”：二次确认，避免误触
-        val blockAll = V2.text(ctx, "一键全封锁", 13f, V2.color(ctx, R.color.v2_text_3))
-        blockAll.setPadding(0, V2.dp(ctx, 12f), 0, V2.dp(ctx, 4f))
-        blockAll.isClickable = true
-        blockAll.setOnClickListener {
+        val row = V2.row(ctx)
+        row.setPadding(0, V2.dp(ctx, 8f), 0, 0)
+        val restoreTile = quickTile(ctx, "恢复全部限制", "让上网规则重新生效", false, R.color.v2_surface) {
             if (devices.isEmpty()) {
                 V2.toast(ctx, "还没有可操作的设备")
-                return@setOnClickListener
-            }
-            confirm(ctx, "一键全封锁", "将立即限制全部设备上网，确定吗？", "继续") {
-                confirm(ctx, "再次确认", "一键全封锁会立即断开所有设备的上网，确定继续吗？", "确认全封锁") {
+            } else {
+                confirm(ctx, "恢复全部限制", "将对全部设备恢复上网限制，确定吗？", "恢复限制") {
                     host.blockAllDevices()
                 }
             }
         }
-        card.addView(blockAll)
-        return card
+        restoreTile.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        row.addView(restoreTile)
+        row.addView(V2.space(ctx, 8f))
+        val blockTile = quickTile(ctx, "一键全封锁", "全部设备立即断网（需二次确认）", false, R.color.v2_surface, weak = true) {
+            if (devices.isEmpty()) {
+                V2.toast(ctx, "还没有可操作的设备")
+            } else {
+                confirm(ctx, "一键全封锁", "将立即限制全部设备上网，确定吗？", "继续") {
+                    confirm(ctx, "再次确认", "一键全封锁会立即断开所有设备的上网，确定继续吗？", "确认全封锁") {
+                        host.blockAllDevices()
+                    }
+                }
+            }
+        }
+        blockTile.layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+        row.addView(blockTile)
+        wrap.addView(row)
+        return wrap
+    }
+
+    private fun askReleaseAll(ctx: Activity, host: MainActivity, devices: List<DemoV2Data.RealDevice>) {
+        if (devices.isEmpty()) {
+            V2.toast(ctx, "还没有可操作的设备")
+            return
+        }
+        chooseReleaseMinutes(ctx, "临时全放行多久？") { minutes ->
+            val detail = if (minutes == null) "临时放行（直到手动恢复）" else "临时放行 " + minutes + " 分钟"
+            confirm(ctx, "确认临时放行", "将对全部 " + devices.size + " 台设备" + detail + "，确定吗？", "确认放行") {
+                host.tempAllowAllDevices(minutes)
+            }
+        }
+    }
+
+    private fun quickTile(
+        ctx: Activity,
+        title: String,
+        subtitle: String,
+        primary: Boolean,
+        bgRes: Int,
+        weak: Boolean = false,
+        onClick: () -> Unit,
+    ): View {
+        val col = V2.column(ctx)
+        col.setBackground(V2.rounded(ctx, bgRes, 18f, strokeColorRes = if (primary) null else R.color.v2_border))
+        col.setPadding(V2.dp(ctx, 14f), V2.dp(ctx, 14f), V2.dp(ctx, 14f), V2.dp(ctx, 14f))
+        col.addView(
+            V2.text(
+                ctx,
+                title,
+                16f,
+                if (weak) V2.color(ctx, R.color.v2_text_2) else if (primary) V2.color(ctx, R.color.v2_brand_dark) else V2.color(ctx, R.color.v2_text_1),
+                bold = true,
+            ),
+        )
+        col.addView(V2.caption(ctx, subtitle))
+        col.isClickable = true
+        col.setOnClickListener { onClick() }
+        return col
     }
 
     private fun deviceCard(ctx: Activity, host: MainActivity, device: DemoV2Data.RealDevice, now: Long): View {
@@ -269,9 +358,14 @@ object HomePage {
         val allEvents = AlertStore.list(AlertRules.FILTER_ALL)
         val todayEvents = allEvents.count { it.tsSeconds * 1000L >= startOfTodayMs() }
         val eventText = if (allEvents.isEmpty()) "暂无数据" else todayEvents.toString() + " 条"
-        card.addView(V2.labelledRow(ctx, "在线设备", online.toString() + " 台"))
-        card.addView(V2.labelledRow(ctx, "今日上网时长", durationText))
-        card.addView(V2.labelledRow(ctx, "今日事件", eventText))
+        val row = V2.row(ctx)
+        row.setPadding(0, V2.dp(ctx, 10f), 0, 0)
+        row.addView(AppUi.summaryTile(ctx, "在线设备", online.toString() + " 台", R.color.v2_success), AppUi.weight())
+        row.addView(V2.space(ctx, 8f))
+        row.addView(AppUi.summaryTile(ctx, "今日上网", durationText, R.color.v2_info), AppUi.weight())
+        row.addView(V2.space(ctx, 8f))
+        row.addView(AppUi.summaryTile(ctx, "今日事件", eventText, R.color.v2_warning), AppUi.weight())
+        card.addView(row)
         return card
     }
 

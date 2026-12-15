@@ -488,6 +488,17 @@ export const api = {
     return request('POST', `/api/admin/operators/${enc(id)}/2fa/reset`, {});
   },
 
+  // ---- 系统：邮件发送（SMTP 配置，docs/31）----
+  emailSettings() {
+    return request('GET', '/api/admin/settings/email');
+  },
+  updateEmailSettings(payload) {
+    return request('PUT', '/api/admin/settings/email', { body: payload });
+  },
+  testEmailSettings(payload) {
+    return request('POST', '/api/admin/settings/email/test', { body: payload });
+  },
+
   // ---- V1.5 固件 / OTA（docs/15 §2.1）----
   firmware(params = {}) {
     return request('GET', '/api/admin/firmware', { query: params });

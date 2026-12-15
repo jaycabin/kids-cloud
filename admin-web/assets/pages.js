@@ -3699,6 +3699,7 @@ export const PAGES = Object.freeze({
   commands: renderCommands,
   ota: renderOta,
   appVersions: renderAppVersions,
+  emailSettings: renderEmailSettings,
   forbidden: renderForbidden,
   notFound: renderNotFound,
 });
@@ -7971,4 +7972,102 @@ function openAppVersionPublishModal(app, row, onDone) {
       return result;
     },
   });
+}
+
+
+// ===========================================================================
+// 6.7 系统 → 邮件发送（SMTP 配置，docs/31；仅 superadmin）
+// ===========================================================================
+export async function renderEmailSettings(app) {
+  const view = mountView(app);
+  if (!app.profile || app.profile.role !== 'superadmin') {
+    view.innerHTML = pageHead('邮件发送', 'SMTP 配置与测试发送') + '<div class="card"><div class="state">当前账号无权访问该页面（仅超级管理员）。</div></div>';
+    return;
+  }
+  view.innerHTML = pageHead(
+    '邮件发送',
+    'SMTP 配置用于注册验证码与找回密码邮件；密码加密保存且不回显。发件人名称默认“小树守护”。',
+    '<button class="btn btn-ghost btn-sm" type="button" data-act="refresh">' + icon('refresh', 14) + '刷新</button>',
+  ) + '<div data-email-settings></div>';
+  const host = view.querySelector('[data-email-settings]');
+
+  async function load() {
+    showLoading(host, 5);
+    let payload;
+    try {
+      payload = await app.api.emailSettings();
+    } catch (error) {
+      showError(host, error, load);
+      return;
+    }
+    const email = (payload && payload.email) || {};
+    const configured = Boolean(payload && payload.smtp_configured);
+    host.innerHTML = `${configured ? '' : '<div class="banner warn">' + icon('alertTriangle', 16) + ' SMTP 尚未配置：注册/找回验证码将不可用。请填写并保存配置后点“测试发送”验证。</div>'}
+      <div class="card">
+        <div class="card-hd"><h3>SMTP 服务器</h3><span class="card-sub">密码加密存储（AES-256-GCM），留空表示不修改</span></div>
+        <div class="card-bd">
+          <div class="form-grid">
+            <div class="field"><label>SMTP Host</label><input class="input" name="host" value="${esc(email.host || '')}" placeholder="smtp.example.com" /></div>
+            <div class="field"><label>端口</label><input class="input" name="port" type="number" value="${esc(String(email.port || 587))}" min="1" max="65535" /></div>
+            <div class="field"><label>加密方式</label><select class="select" name="security">
+              <option value="tls" ${email.security === 'tls' ? 'selected' : ''}>TLS（465）</option>
+              <option value="starttls" ${email.security === 'starttls' ? 'selected' : ''}>STARTTLS（587）</option>
+              <option value="none" ${email.security === 'none' ? 'selected' : ''}>不加密（不推荐）</option>
+            </select></div>
+            <div class="field"><label>用户名</label><input class="input" name="username" value="${esc(email.username || '')}" placeholder="选填；无认证可留空" /></div>
+            <div class="field"><label>密码</label><input class="input" name="password" type="password" value="" placeholder="${email.password_set ? '已设置，留空不修改' : '未设置'}" autocomplete="new-password" /></div>
+            <div class="field"><label>发件人邮箱</label><input class="input" name="from_email" value="${esc(email.from_email || '')}" placeholder="noreply@example.com" /></div>
+            <div class="field"><label>发件人名称</label><input class="input" name="from_name" value="${esc(email.from_name || '小树守护')}" placeholder="小树守护" /></div>
+          </div>
+          <div class="inline-actions mt-14">
+            <button class="btn btn-primary" type="button" data-act="save">保存配置</button>
+            <button class="btn btn-soft" type="button" data-act="test">测试发送</button>
+            ${email.updated_at ? '<span class="small muted">最后更新：' + esc(fmtDateTime(email.updated_at)) + '</span>' : ''}
+          </div>
+        </div>
+      </div>`;
+    bindActs(host, {
+      save: async () => {
+        const get = (name) => (host.querySelector(`[name="${name}"]`) || {}).value;
+        const payload = {
+          host: String(get('host') || '').trim(),
+          port: Number(get('port')),
+          security: String(get('security') || 'starttls'),
+          username: String(get('username') || '').trim(),
+          from_email: String(get('from_email') || '').trim(),
+          from_name: String(get('from_name') || '').trim() || '小树守护',
+        };
+        const password = String(get('password') || '');
+        if (password) payload.password = password;
+        try {
+          await app.api.updateEmailSettings(payload);
+          toast('SMTP 配置已保存');
+          await load();
+        } catch (error) {
+          toastApiError(error, '保存失败');
+        }
+      },
+      test: () => {
+        formModal({
+          title: '测试发送',
+          subtitle: '使用当前已保存配置发送一封测试邮件',
+          bodyHtml: '<div class="form-grid">' + formField({ label: '收件人邮箱', name: 'to', required: true, placeholder: 'you@example.com' }) + '</div>',
+          submitText: '发送',
+          validate: (values) => (/^\S+@\S+\.\S+$/.test(String(values.to || '').trim()) ? {} : { to: '邮箱格式不正确' }),
+          onSubmit: async (values) => {
+            try {
+              await app.api.testEmailSettings({ to: String(values.to).trim() });
+              toast('测试邮件已发送');
+            } catch (error) {
+              toastApiError(error, '测试发送失败');
+            }
+            return false;
+          },
+        });
+      },
+    });
+  }
+
+  bindActs(view.querySelector('.page-head'), { refresh: load });
+  await load();
 }

@@ -64,7 +64,21 @@
             android:theme="@style/Theme.KidsCloud.V2"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- 新 UI 登录页（内部页，不导出）：品牌/账号/密码/登录/注册 + 隐藏开发者入口。 -->
+        <!-- 批次12：邮箱注册（内部页，不导出）。 -->
+        <activity
+            android:name=".v2.RegisterActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 批次12：忘记密码（邮箱验证码重置；内部页，不导出）。 -->
+        <activity
+            android:name=".v2.ForgotPasswordActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2"
+            android:windowSoftInputMode="adjustResize" />
+
+        <!-- 新 UI 登录页（内部页，不导出）：邮箱/密码/登录 + 创建账号/忘记密码 + 隐藏开发者入口。 -->
         <activity
             android:name=".v2.LoginActivity"
             android:exported="false"

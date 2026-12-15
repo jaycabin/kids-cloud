@@ -3,7 +3,6 @@ package com.kidscloud.app.v2
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
-import android.text.InputType
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -13,22 +12,22 @@ import androidx.lifecycle.lifecycleScope
 import com.kidscloud.app.R
 import com.kidscloud.app.net.ApiErrorKind
 import com.kidscloud.app.net.ApiException
-import com.kidscloud.app.util.Validators
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 /**
- * 产品化 B：首次使用 4 步引导（可跳过）：
- *  1 欢迎 → 2 插电/连 Wi-Fi → 3 创建账号或登录 → 4 输入设备标签 6 位绑定码（POST /api/bind）→ 完成。
- * 已有会话/已有设备不弹（LoginActivity/MainActivity 维护 OnboardingPrefs）；全流程不出现技术词。
- * bindOnly=true 时直接进入第 4 步（首页/我的「添加设备」复用）。
+ * 批次12：首次使用 4 步引导（可跳过）：
+ *  1 欢迎 → 2 连接小树路由器 → 3 创建家长账号（去注册/登录） → 4 绑定路由器（设备编号 + 6 位绑定码，POST /api/bind）。
+ * - 已有会话/已有设备不弹；跳过/完成后记 OnboardingPrefs；
+ * - resumeBind：注册/登录成功后回到第 4 步绑定路由器；
+ * - bindOnly：首页/我的「添加设备」复用绑定步骤（取消返回）。
+ * 不出现技术术语；不伪造扫码。
  */
 class OnboardingActivity : AppCompatActivity() {
 
     private var step = 0
     private var bindOnly = false
-    private var accountValue = ""
-    private var passwordValue = ""
+    private var resumeBind = false
     private var deviceValue = ""
     private var codeValue = ""
     private var errorText: TextView? = null
@@ -39,10 +38,10 @@ class OnboardingActivity : AppCompatActivity() {
         window.statusBarColor = V2.color(this, R.color.v2_bg)
         V2RealRepository.init(this)
         bindOnly = intent.getBooleanExtra(EXTRA_BIND_ONLY, false)
-        if (bindOnly) {
+        resumeBind = intent.getBooleanExtra(EXTRA_RESUME_BIND, false)
+        if (bindOnly || resumeBind) {
             if (!V2RealRepository.hasSession(this)) {
-                startActivity(LoginActivity::class.java.let { Intent(this, it) })
-                finish()
+                goLogin()
                 return
             }
             step = STEP_BIND
@@ -64,22 +63,19 @@ class OnboardingActivity : AppCompatActivity() {
 
         val top = V2.row(this)
         top.addView(V2.space(this, 1f), LinearLayout.LayoutParams(0, 1))
-        val skipText = if (bindOnly) "取消" else "跳过引导"
-        val skip = V2.text(this, skipText, 14f, V2.color(this, R.color.v2_text_2))
+        val skipLabel = when {
+            bindOnly -> "取消"
+            step == STEP_BIND -> "稍后再说"
+            else -> "跳过引导"
+        }
+        val skip = V2.text(this, skipLabel, 14f, V2.color(this, R.color.v2_text_2))
         skip.setPadding(V2.dp(this, 12f), V2.dp(this, 8f), 0, V2.dp(this, 8f))
         skip.isClickable = true
-        skip.setOnClickListener {
-            if (bindOnly) {
-                finish()
-            } else {
-                OnboardingPrefs.markDone(this)
-                goLoginOrMain()
-            }
-        }
+        skip.setOnClickListener { onSkip() }
         top.addView(skip)
         root.addView(top)
 
-        if (!bindOnly) {
+        if (!bindOnly && !resumeBind) {
             root.addView(V2.caption(this, "第 " + (step + 1) + " 步 / 共 4 步"))
         }
 
@@ -89,81 +85,104 @@ class OnboardingActivity : AppCompatActivity() {
             STEP_ACCOUNT -> renderAccount(root)
             else -> renderBind(root)
         }
-        errorText = null
         setContentView(page)
     }
 
-    private fun errorText(): TextView = V2.text(this, "", 13f, V2.color(this, R.color.v2_danger)).also {
-        it.visibility = View.GONE
+    private fun onSkip() {
+        when {
+            bindOnly -> finish()
+            else -> {
+                OnboardingPrefs.markDone(this)
+                if (V2RealRepository.hasSession(this)) goMain() else goLogin()
+            }
+        }
+    }
+
+    private fun errorText(): TextView = AppUi.errorText(this).also {
         errorText = it
     }
 
     private fun renderWelcome(root: LinearLayout) {
-        val hello = V2.column(this)
-        hello.setPadding(0, V2.dp(this, 48f), 0, V2.dp(this, 24f))
-        hello.gravity = android.view.Gravity.CENTER_HORIZONTAL
-        hello.addView(V2.logo(this, "树", R.color.v2_brand, 72f))
-        hello.addView(V2.h1(this, "欢迎使用小树守护"))
-        hello.addView(V2.body(this, "把设备插上电、连好家里的 Wi-Fi，就能在手机上管孩子的上网时间。"))
-        root.addView(hello)
+        val hero = AppUi.heroCard(this)
+        val mark = V2.logo(this, "树", R.color.v2_brand, 72f).apply {
+            setTextColor(android.graphics.Color.WHITE)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(0x33FFFFFF)
+                cornerRadius = V2.dp(this@OnboardingActivity, 22f).toFloat()
+            }
+            gravity = android.view.Gravity.CENTER
+        }
+        val heroRow = V2.row(this)
+        heroRow.gravity = android.view.Gravity.CENTER
+        heroRow.addView(mark)
+        hero.addView(heroRow)
+        val title = V2.text(this, "小树守护", 26f, android.graphics.Color.WHITE, bold = true)
+        title.gravity = android.view.Gravity.CENTER
+        title.setPadding(0, V2.dp(this, 14f), 0, V2.dp(this, 4f))
+        hero.addView(title)
+        val caption = V2.text(this, "让上网有规矩，也有温度", 13f, 0xCCFFFFFF.toInt())
+        caption.gravity = android.view.Gravity.CENTER
+        hero.addView(caption)
+        root.addView(hero)
 
-        val next = V2.btn(this, "开始设置", V2.BtnStyle.BRAND)
-        next.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 48f))
+        root.addView(V2.h2(this, "欢迎使用小树守护"))
+        val body = V2.body(this, "小树守护帮你管理家里的网络：什么时候能上网、能玩什么、答题后放行多久，都不用再吼孩子。")
+        body.setPadding(0, V2.dp(this, 8f), 0, V2.dp(this, 18f))
+        root.addView(body)
+
+        val next = AppUi.primaryButton(this, "开始设置")
         next.setOnClickListener { goStep(STEP_SETUP) }
         root.addView(next)
     }
 
     private fun renderSetup(root: LinearLayout) {
-        root.addView(V2.titleRow(this, "插电并连接 Wi-Fi", "三步把设备连到家里网络"))
+        root.addView(V2.titleRow(this, "连接小树路由器", "三步把路由器连到家里网络"))
         val card = V2.card(this)
-        card.addView(stepRow("1", "把设备插上电源，等指示灯亮起"))
+        card.addView(stepRow("1", "把路由器插上电源，等指示灯亮起"))
         card.addView(V2.divider(this))
-        card.addView(stepRow("2", "用手机连接设备标签上写的 Wi-Fi 名称"))
+        card.addView(stepRow("2", "用手机连接路由器标签上写的 Wi-Fi 名称"))
         card.addView(V2.divider(this))
         card.addView(stepRow("3", "连好后回到这里，继续下一步"))
         root.addView(card)
 
-        val next = V2.btn(this, "已连好，下一步", V2.BtnStyle.BRAND)
-        next.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 48f))
+        val next = AppUi.primaryButton(this, "已连好，下一步")
         next.setOnClickListener { goStep(STEP_ACCOUNT) }
         root.addView(next)
+        val loginLook = V2.text(this, "先登录看看", 13f, V2.color(this, R.color.v2_text_2))
+        loginLook.gravity = android.view.Gravity.CENTER
+        loginLook.setPadding(0, V2.dp(this, 14f), 0, 0)
+        loginLook.isClickable = true
+        loginLook.setOnClickListener {
+            OnboardingPrefs.markDone(this)
+            goLogin()
+        }
+        root.addView(loginLook)
         root.addView(backLink { goStep(STEP_WELCOME) })
     }
 
     private fun renderAccount(root: LinearLayout) {
-        if (V2RealRepository.hasSession(this)) {
-            goStep(STEP_BIND)
-            return
-        }
-        root.addView(V2.titleRow(this, "创建账号或登录", "账号用来在手机上管理家里的设备"))
+        root.addView(V2.titleRow(this, "创建家长账号", "只需要一个邮箱和密码"))
         val card = V2.card(this)
-        card.addView(V2.h2(this, "家长账号"))
-        val account = input("账号（3–64 位字母、数字、_ 或 -）", accountValue)
-        card.addView(account)
-        val password = input("密码", passwordValue).apply {
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+        card.addView(
+            V2.body(this, "账号用于登录和找回密码；密码至少 10 位，并同时包含字母和数字。"),
+        )
+        val create = AppUi.primaryButton(this, "创建账号")
+        create.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 50f)).apply {
+            topMargin = V2.dp(this@OnboardingActivity, 14f)
         }
-        card.addView(password)
-        val error = errorText()
-        card.addView(error)
-
-        val create = V2.btn(this, "创建账号并继续", V2.BtnStyle.BRAND)
-        create.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 48f))
         create.setOnClickListener {
-            accountValue = account.text?.toString()?.trim().orEmpty()
-            passwordValue = password.text?.toString().orEmpty()
-            submitAccount(register = true, error)
+            startActivity(RegisterActivity.intent(this, fromOnboarding = true))
         }
         card.addView(create)
 
-        val login = V2.btn(this, "已有账号，登录并继续", V2.BtnStyle.OUTLINE)
-        login.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 44f)).apply {
+        val login = V2.btn(this, "已有账号，去登录", V2.BtnStyle.OUTLINE)
+        login.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 46f)).apply {
             topMargin = V2.dp(this@OnboardingActivity, 10f)
         }
         login.setOnClickListener {
-            accountValue = account.text?.toString()?.trim().orEmpty()
-            passwordValue = password.text?.toString().orEmpty()
-            submitAccount(register = false, error)
+            startActivity(Intent(this, LoginActivity::class.java).apply {
+                putExtra(LoginActivity.EXTRA_FROM_ONBOARDING, true)
+            })
         }
         card.addView(login)
         root.addView(card)
@@ -171,38 +190,38 @@ class OnboardingActivity : AppCompatActivity() {
     }
 
     private fun renderBind(root: LinearLayout) {
-        root.addView(V2.titleRow(this, "添加你的设备", "输入设备标签上的 6 位绑定码"))
-        val card = V2.card(this)
-        card.addView(V2.body(this, "设备标签上还有设备编号（形如 KIDS-XXXX），请一并填写。"))
-        val device = input("设备编号（标签上的 KIDS-XXXX）", deviceValue)
-        card.addView(device)
-        val code = input("6 位绑定码", codeValue).apply {
-            inputType = InputType.TYPE_CLASS_NUMBER
+        root.addView(V2.titleRow(this, "绑定你的路由器", "输入路由器标签上的设备编号和 6 位绑定码"))
+        if (!V2RealRepository.hasSession(this)) {
+            val card = V2.card(this)
+            card.addView(V2.body(this, "请先登录或创建账号，再绑定路由器。"))
+            val login = AppUi.primaryButton(this, "去登录 / 创建账号")
+            login.setOnClickListener {
+                OnboardingPrefs.markDone(this)
+                goLogin()
+            }
+            card.addView(login)
+            root.addView(card)
+            return
         }
-        card.addView(code)
+        val card = V2.card(this)
+        card.addView(V2.body(this, "设备编号和 6 位绑定码都印在路由器底部标签上。"))
+        val deviceField = AppUi.field(this, "设备编号", "标签上的设备编号（形如 KIDS-XXXX）")
+        deviceField.input.setText(deviceValue)
+        card.addView(deviceField.view)
+        val codeField = AppUi.field(this, "6 位绑定码", "请输入 6 位数字绑定码", number = true)
+        codeField.input.setText(codeValue)
+        card.addView(codeField.view)
         val error = errorText()
         card.addView(error)
-        val bind = V2.btn(this, "完成添加", V2.BtnStyle.BRAND)
-        bind.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 48f))
+        val bind = AppUi.primaryButton(this, "完成绑定")
         bind.setOnClickListener {
-            deviceValue = device.text?.toString()?.trim().orEmpty()
-            codeValue = code.text?.toString()?.trim().orEmpty()
+            deviceValue = deviceField.input.text?.toString()?.trim().orEmpty()
+            codeValue = codeField.input.text?.toString()?.trim().orEmpty()
             submitBind(error)
         }
         card.addView(bind)
-        if (!bindOnly) {
-            val later = V2.btn(this, "稍后再说，先进入", V2.BtnStyle.OUTLINE)
-            later.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 44f)).apply {
-                topMargin = V2.dp(this@OnboardingActivity, 10f)
-            }
-            later.setOnClickListener {
-                OnboardingPrefs.markDone(this)
-                goMain()
-            }
-            card.addView(later)
-        }
         root.addView(card)
-        if (!bindOnly) root.addView(backLink { goStep(STEP_ACCOUNT) })
+        if (!bindOnly && !resumeBind) root.addView(backLink { goStep(STEP_ACCOUNT) })
     }
 
     private fun stepRow(index: String, text: String): View {
@@ -217,51 +236,11 @@ class OnboardingActivity : AppCompatActivity() {
 
     private fun backLink(onClick: () -> Unit): View {
         val back = V2.text(this, "上一步", 14f, V2.color(this, R.color.v2_brand), bold = true)
+        back.gravity = android.view.Gravity.CENTER
         back.setPadding(0, V2.dp(this, 16f), 0, 0)
         back.isClickable = true
         back.setOnClickListener { onClick() }
         return back
-    }
-
-    private fun input(hint: String, value: String): EditText = EditText(this).apply {
-        this.hint = hint
-        setText(value)
-        textSize = 15f
-        setTextColor(V2.color(this@OnboardingActivity, R.color.v2_text_1))
-        setHintTextColor(V2.color(this@OnboardingActivity, R.color.v2_text_3))
-        setBackground(V2.rounded(this@OnboardingActivity, R.color.v2_surface, 12f, strokeColorRes = R.color.v2_border))
-        setPadding(V2.dp(this@OnboardingActivity, 12f), V2.dp(this@OnboardingActivity, 12f), V2.dp(this@OnboardingActivity, 12f), V2.dp(this@OnboardingActivity, 12f))
-        minHeight = V2.dp(this@OnboardingActivity, 48f)
-        val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-        lp.bottomMargin = V2.dp(this@OnboardingActivity, 12f)
-        layoutParams = lp
-    }
-
-    private fun submitAccount(register: Boolean, error: TextView) {
-        if (busy) return
-        val userId = accountValue
-        val pwd = passwordValue
-        val validation = Validators.userIdError(userId) ?: Validators.passwordError(pwd)
-        if (validation != null) {
-            showError(error, validation)
-            return
-        }
-        busy = true
-        lifecycleScope.launch {
-            try {
-                V2RealRepository.init(this@OnboardingActivity)
-                if (register) V2RealRepository.register(userId, pwd) else V2RealRepository.login(userId, pwd)
-                goStep(STEP_BIND)
-            } catch (e: ApiException) {
-                showError(error, friendlyAccount(e, register))
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                showError(error, "网络不稳定，请稍后重试")
-            } finally {
-                busy = false
-            }
-        }
     }
 
     private fun submitBind(error: TextView) {
@@ -274,7 +253,7 @@ class OnboardingActivity : AppCompatActivity() {
                 return
             }
             !code.matches(Regex("^\\d{6}$")) -> {
-                showError(error, "请输入设备标签上的 6 位绑定码")
+                showError(error, "请输入路由器标签上的 6 位绑定码")
                 return
             }
         }
@@ -286,16 +265,17 @@ class OnboardingActivity : AppCompatActivity() {
                 OnboardingPrefs.markDone(this@OnboardingActivity)
                 goMain()
             } catch (e: ApiException) {
-                // 409 already_bound 视为已在账号下，直接完成
-                if (e.kind == ApiErrorKind.CONFLICT || e.serverCode == "already_bound") {
-                    OnboardingPrefs.markDone(this@OnboardingActivity)
-                    goMain()
-                } else if (e.kind == ApiErrorKind.UNAUTHORIZED) {
-                    OnboardingPrefs.markDone(this@OnboardingActivity)
-                    V2RealRepository.logout(this@OnboardingActivity)
-                    goLogin()
-                } else {
-                    showError(error, friendlyBind(e))
+                when {
+                    e.kind == ApiErrorKind.CONFLICT || e.serverCode == "already_bound" -> {
+                        OnboardingPrefs.markDone(this@OnboardingActivity)
+                        goMain()
+                    }
+                    e.kind == ApiErrorKind.UNAUTHORIZED -> {
+                        AccountCaches.clear(this@OnboardingActivity)
+                        V2RealRepository.logout(this@OnboardingActivity)
+                        goLogin()
+                    }
+                    else -> showError(error, friendlyBind(e))
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -307,23 +287,13 @@ class OnboardingActivity : AppCompatActivity() {
         }
     }
 
-    private fun friendlyAccount(e: ApiException, register: Boolean): String = when (e.kind) {
-        ApiErrorKind.UNAUTHORIZED -> if (register) "注册未成功，请稍后再试或直接登录" else "账号或密码不正确"
-        ApiErrorKind.CONFLICT -> "这个账号已存在，请直接登录"
-        ApiErrorKind.RATE_LIMITED -> "尝试次数太多，请稍后再试"
-        ApiErrorKind.BAD_REQUEST -> "账号或密码格式不正确"
-        ApiErrorKind.NETWORK, ApiErrorKind.TIMEOUT -> "网络不稳定，请检查网络后重试"
-        ApiErrorKind.SERVER_ERROR -> if (register) "注册暂时不可用，请稍后再试或直接登录" else "服务暂时不可用，请稍后再试"
-        else -> if (register) "注册未成功，请稍后再试或直接登录" else "操作失败，请稍后重试"
-    }
-
-    private fun friendlyBind(e: ApiException): String = when (e.kind) {
-        ApiErrorKind.BAD_REQUEST -> "绑定码不正确，请检查设备标签后重试"
-        ApiErrorKind.FORBIDDEN -> "这个设备已被其他账号绑定"
-        ApiErrorKind.RATE_LIMITED -> "尝试次数太多，请稍后再试"
-        ApiErrorKind.NETWORK, ApiErrorKind.TIMEOUT -> "网络不稳定，请检查网络后重试"
-        ApiErrorKind.SERVER_ERROR -> "服务暂时不可用，请稍后再试"
-        else -> "添加未成功，请稍后重试"
+    private fun friendlyBind(e: ApiException): String = when {
+        e.serverCode == "invalid_bind_code" -> "绑定码不正确，请检查路由器标签后重试"
+        e.kind == ApiErrorKind.FORBIDDEN -> "这个路由器已被其他账号绑定"
+        e.kind == ApiErrorKind.RATE_LIMITED -> "尝试次数太多，请稍后再试"
+        e.kind == ApiErrorKind.NETWORK || e.kind == ApiErrorKind.TIMEOUT -> "网络不稳定，请检查网络后重试"
+        e.kind == ApiErrorKind.SERVER_ERROR -> "服务暂时不可用，请稍后再试"
+        else -> "绑定未成功，请稍后重试"
     }
 
     private fun showError(error: TextView, message: String) {
@@ -334,10 +304,6 @@ class OnboardingActivity : AppCompatActivity() {
     private fun goStep(next: Int) {
         step = next.coerceIn(STEP_WELCOME, STEP_BIND)
         render()
-    }
-
-    private fun goLoginOrMain() {
-        if (V2RealRepository.hasSession(this)) goMain() else goLogin()
     }
 
     private fun goMain() {
@@ -364,10 +330,16 @@ class OnboardingActivity : AppCompatActivity() {
         private const val STEP_ACCOUNT = 2
         private const val STEP_BIND = 3
         private const val EXTRA_BIND_ONLY = "extra_bind_only"
+        private const val EXTRA_RESUME_BIND = "extra_resume_bind"
 
         fun intent(context: Context): Intent = Intent(context, OnboardingActivity::class.java)
 
+        /** 首页/我的「添加设备」：仅绑定步骤，取消返回。 */
         fun bindOnlyIntent(context: Context): Intent =
             Intent(context, OnboardingActivity::class.java).putExtra(EXTRA_BIND_ONLY, true)
+
+        /** 注册/登录成功/引导流程：回到第 4 步绑定路由器。 */
+        fun resumeBindIntent(context: Context): Intent =
+            Intent(context, OnboardingActivity::class.java).putExtra(EXTRA_RESUME_BIND, true)
     }
 }

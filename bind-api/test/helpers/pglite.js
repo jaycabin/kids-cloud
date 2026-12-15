@@ -20,7 +20,7 @@ import { DbError } from '../../src/errors.js';
 /** 仓库根 postgres/init/002_schema.sql（测试直接执行真 DDL，绝不复制/改写）。 */
 export const SCHEMA_PATH = fileURLToPath(new URL('../../../postgres/init/002_schema.sql', import.meta.url));
 /** V1.5/V1.8 迁移链（与生产 scripts/admin-migrate.sh 顺序一致；均幂等）。 */
-export const MIGRATION_PATHS = ['001_admin.sql', '002_v15.sql', '003_exam.sql', '004_telemetry.sql', '005_ota_appver.sql', '006_telemetry_categories.sql', '007_parents_nickname.sql', '008_command_jobs_ota_job.sql', '009_register_rate.sql'].map(
+export const MIGRATION_PATHS = ['001_admin.sql', '002_v15.sql', '003_exam.sql', '004_telemetry.sql', '005_ota_appver.sql', '006_telemetry_categories.sql', '007_parents_nickname.sql', '008_command_jobs_ota_job.sql', '009_register_rate.sql', '010_email_auth.sql'].map(
   (file) => fileURLToPath(new URL(`../../../admin-api/sql/${file}`, import.meta.url)),
 );
 
