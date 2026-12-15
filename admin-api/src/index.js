@@ -29,6 +29,7 @@ const ADMIN_OTA_APPVER_SCHEMA_PATH = path.join(SRC_DIR, '../sql/005_ota_appver.s
 const ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH = path.join(SRC_DIR, '../sql/006_telemetry_categories.sql');
 const ADMIN_PARENTS_NICKNAME_SCHEMA_PATH = path.join(SRC_DIR, '../sql/007_parents_nickname.sql');
 const ADMIN_COMMAND_JOBS_OTA_SCHEMA_PATH = path.join(SRC_DIR, '../sql/008_command_jobs_ota_job.sql');
+const ADMIN_REGISTER_RATE_SCHEMA_PATH = path.join(SRC_DIR, '../sql/009_register_rate.sql');
 
 /** 按 config.dbDriver 创建 DB（pg Pool / PGlite）。 */
 export async function createDatabase(config, logger) {
@@ -37,7 +38,7 @@ export async function createDatabase(config, logger) {
     const { createPgliteDb } = await import('./pglite.js');
     return createPgliteDb({
       dataDir: config.pgliteDataDir,
-      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH, ADMIN_PARENTS_NICKNAME_SCHEMA_PATH, ADMIN_COMMAND_JOBS_OTA_SCHEMA_PATH],
+      schemaFiles: [CORE_SCHEMA_PATH, ADMIN_SCHEMA_PATH, ADMIN_V15_SCHEMA_PATH, ADMIN_EXAM_SCHEMA_PATH, ADMIN_TELEMETRY_SCHEMA_PATH, ADMIN_OTA_APPVER_SCHEMA_PATH, ADMIN_TELEMETRY_CATEGORIES_SCHEMA_PATH, ADMIN_PARENTS_NICKNAME_SCHEMA_PATH, ADMIN_COMMAND_JOBS_OTA_SCHEMA_PATH, ADMIN_REGISTER_RATE_SCHEMA_PATH],
       logger,
     });
   }

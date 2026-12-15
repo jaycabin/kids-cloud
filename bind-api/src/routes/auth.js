@@ -41,24 +41,24 @@ function parseOrThrow(request, schema, statusCode, code) {
 
 export function registerAuthRoutes(app, deps) {
   const { db, audit, tokens, lockout, lockoutPolicies, emqx } = deps;
-  /** 注册限流桶（单实例内存；多实例需换共享存储，nginx 层兜底）。 */
-  const registerBuckets = new Map();
-
-  /** 记录一次注册请求；超限返回需等待秒数（0=放行）。 */
-  function consumeRegister(ip, nowMs) {
-    const windowStart = nowMs - REGISTER_WINDOW_MS;
-    const timestamps = (registerBuckets.get(ip) ?? []).filter((ts) => ts > windowStart);
-    if (timestamps.length >= REGISTER_MAX_PER_IP) {
-      const retryAfter = Math.max(1, Math.ceil((timestamps[0] + REGISTER_WINDOW_MS - nowMs) / 1000));
-      registerBuckets.set(ip, timestamps);
-      return retryAfter;
+  /**
+   * 注册限流（N28）：使用 PostgreSQL register_rate_limits 表，跨实例/重启共享。
+   * 记录一次请求；超限返回需等待秒数（0=放行）。窗口内只保留最近 REGISTER_MAX 条。
+   */
+  async function consumeRegister(ip) {
+    const { rows } = await db.query(
+      "SELECT count(*)::int AS n, min(ts) AS first FROM register_rate_limits WHERE ip = $1 AND ts > now() - ($2::int * interval '1 second')",
+      [ip, Math.floor(REGISTER_WINDOW_MS / 1000)],
+    );
+    const n = rows[0] ? rows[0].n : 0;
+    if (n >= REGISTER_MAX_PER_IP) {
+      const first = rows[0] && rows[0].first ? new Date(rows[0].first).getTime() : Date.now();
+      return Math.max(1, Math.ceil((first + REGISTER_WINDOW_MS - Date.now()) / 1000));
     }
-    timestamps.push(nowMs);
-    registerBuckets.set(ip, timestamps);
-    if (registerBuckets.size > 10_000) {
-      for (const [key, list] of registerBuckets) {
-        if (list.every((ts) => ts <= windowStart)) registerBuckets.delete(key);
-      }
+    await db.query('INSERT INTO register_rate_limits (ip) VALUES ($1)', [ip]);
+    // 轻量清理：约每 50 次请求删一次 1 小时前的记录，避免表无限增长。
+    if (Math.random() < 0.02) {
+      await db.query("DELETE FROM register_rate_limits WHERE ts < now() - interval '1 hour'").catch(() => {});
     }
     return 0;
   }
@@ -66,7 +66,7 @@ export function registerAuthRoutes(app, deps) {
   // P0 POST /api/auth/register — 家长自助注册（契约 §6.2；token_version=1；nickname 可选 ≤32）
   app.post('/api/auth/register', async (request, reply) => {
     const ip = typeof request.ip === 'string' ? request.ip : 'unknown';
-    const retryAfter = consumeRegister(ip, Date.now());
+    const retryAfter = await consumeRegister(ip);
     if (retryAfter > 0) {
       throw new AppError(429, 'too_many_requests', {
         message: 'too many registration attempts',
