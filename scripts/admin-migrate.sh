@@ -51,6 +51,7 @@ TELEMETRY_SQL="${PROJECT_DIR}/admin-api/sql/004_telemetry.sql"
 OTA_APPVER_SQL="${PROJECT_DIR}/admin-api/sql/005_ota_appver.sql"
 TELEMETRY_CATEGORIES_SQL="${PROJECT_DIR}/admin-api/sql/006_telemetry_categories.sql"
 PARENTS_NICKNAME_SQL="${PROJECT_DIR}/admin-api/sql/007_parents_nickname.sql"
+COMMAND_JOBS_OTA_SQL="${PROJECT_DIR}/admin-api/sql/008_command_jobs_ota_job.sql"
 
 # V1.8 增量迁移（004 telemetry / 005 ota_appver）：文件存在才执行/校验，
 # 避免 cloud 任务尚未落地 SQL 时阻断既有环境；文件一旦加入即自动纳入 --check/apply。
@@ -136,6 +137,9 @@ grep -q 'ADD COLUMN IF NOT EXISTS top_categories' "$TELEMETRY_CATEGORIES_SQL" \
   || die "admin-api/sql/006_telemetry_categories.sql 未找到预期幂等 DDL（top_categories）" 2
 grep -q 'ADD COLUMN IF NOT EXISTS nickname' "$PARENTS_NICKNAME_SQL" \
   || die "admin-api/sql/007_parents_nickname.sql 未找到预期幂等 DDL（nickname）" 2
+[[ -r "$COMMAND_JOBS_OTA_SQL" ]] || die "缺少 command_jobs ota_job_id schema：${COMMAND_JOBS_OTA_SQL}" 2
+grep -q 'ADD COLUMN IF NOT EXISTS ota_job_id' "$COMMAND_JOBS_OTA_SQL" \
+  || die "admin-api/sql/008_command_jobs_ota_job.sql 未找到预期幂等 DDL（ota_job_id）" 2
 for _f in "${V18_EXTRA_SQLS[@]}"; do
   grep -qE 'CREATE TABLE IF NOT EXISTS|ALTER TABLE' "$_f" \
     || die "$(basename "$_f") 未找到预期幂等 DDL（CREATE TABLE IF NOT EXISTS / ALTER TABLE）" 2
@@ -263,6 +267,9 @@ log "T58 telemetry categories schema 完成"
 log "执行 parents nickname schema：${PARENTS_NICKNAME_SQL} ..."
 run_sql_file "$PARENTS_NICKNAME_SQL" || die "parents nickname schema 执行失败（admin-api/sql/007_parents_nickname.sql）" 1
 log "parents nickname schema 完成"
+log "执行 command_jobs ota_job_id schema：${COMMAND_JOBS_OTA_SQL} ..."
+run_sql_file "$COMMAND_JOBS_OTA_SQL" || die "command_jobs ota_job_id schema 执行失败（admin-api/sql/008_command_jobs_ota_job.sql）" 1
+log "command_jobs ota_job_id schema 完成"
 for _f in "${V18_EXTRA_SQLS[@]}"; do
   log "执行 V1.8 增量 schema：$(basename "$_f") ..."
   run_sql_file "$_f" || die "V1.8 增量 schema 执行失败（$(basename "$_f")）" 1

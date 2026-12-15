@@ -143,9 +143,9 @@ export function registerOtaJobRoutes(app, deps) {
           [jobId, device.device_id],
         );
         await tx.query(
-          `INSERT INTO command_jobs (id, caller_type, caller_id, device_id, action, params, status, expires_at)
-           VALUES ($1, 'admin', $2, $3, 'ota.update', $4::jsonb, 'pending', now() + interval '30 minutes')`,
-          [commandId, String(request.admin.id), device.device_id, JSON.stringify({ manifest_id: String(body.firmware_id), version: firmwareResult.rows[0].version, ota_job_id: String(jobId) })],
+          `INSERT INTO command_jobs (id, caller_type, caller_id, device_id, action, params, status, expires_at, ota_job_id)
+           VALUES ($1, 'admin', $2, $3, 'ota.update', $4::jsonb, 'pending', now() + interval '30 minutes', $5)`,
+          [commandId, String(request.admin.id), device.device_id, JSON.stringify({ manifest_id: String(body.firmware_id), version: firmwareResult.rows[0].version, ota_job_id: String(jobId) }), jobId],
         );
       }
       const auditId = await audit.write(

@@ -136,6 +136,12 @@ run_action() {
 # ---------------------------------------------------------------------------
 process_line() { # "<topic> <payload>"
 	_line=$1
+	# N22：mosquitto_sub -d 的调试行会进入 stdout FIFO（Client ... / Subscribed ...），不是消息，静默忽略。
+	case "$_line" in
+		'Client '*|'Subscribed '*|'Unsubscribed '*)
+			return 0
+			;;
+	esac
 	case "$_line" in
 		'')
 			log_warn 'sub: empty line ignored'

@@ -24,6 +24,7 @@ const schemaFiles = [
   'admin-api/sql/005_ota_appver.sql',
   'admin-api/sql/006_telemetry_categories.sql',
   'admin-api/sql/007_parents_nickname.sql',
+  'admin-api/sql/008_command_jobs_ota_job.sql',
 ].map((relative) => `${REPO}${relative}`);
 
 const logger = pino({ level: 'silent' });

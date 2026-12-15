@@ -304,8 +304,9 @@ describe('OTA 任务', () => {
     const expected = Math.max(1, Math.ceil(total / 2));
     assert.equal(response.json().dispatched, expected);
     const jobId = response.json().job.id;
-    const cmds = await h.db.query("SELECT count(*)::int AS n FROM command_jobs WHERE params->>'ota_job_id' = $1", [String(jobId)]);
+    const cmds = await h.db.query("SELECT count(*)::int AS n, count(ota_job_id)::int AS with_col FROM command_jobs WHERE params->>'ota_job_id' = $1", [String(jobId)]);
     assert.equal(cmds.rows[0].n, expected);
+    assert.equal(cmds.rows[0].with_col, expected, 'N21: command_jobs.ota_job_id should be populated');
     const devices = await h.db.query('SELECT count(*)::int AS n FROM ota_devices WHERE job_id = $1', [jobId]);
     assert.equal(devices.rows[0].n, expected);
   });

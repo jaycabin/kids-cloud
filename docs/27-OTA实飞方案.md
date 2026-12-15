@@ -336,3 +336,10 @@ node scripts/ota-batch2-readiness.mjs --device-id KIDS-CLOUD01 \
 - N21（缓解）：`command_jobs.params.ota_job_id` 记录任务归属；回执/对账按 job 归属；仍缺数据库外键，N18/N21 保留在未修清单。
 - N29：`GET /api/me` 返回 nickname（外网实测 201 注册后回显“小树家长”）。
 - 固件测试 **149/149**；最终 1.3.2 镜像 out-final7：sha256 `67634a2c4ba4985f1eefaf76f4f2c620fbcfd5a2c3e9ee5be5168023756a7e0f`，size 15,619,818；已签名、更新线上 firmware id=1，并发送 QQ。
+
+## 19. 批次 4 补丁（final8，2026-12-15 08:00）
+
+- N18/N21：迁移 `008_command_jobs_ota_job.sql` 增加 `command_jobs.ota_job_id`；任务台派发写列；回执/对账按列归属；版本对账限定到该设备该固件的**最新任务**，旧失败任务不再被后来成功升级连带标 installed。
+- N22：固件订阅读取忽略 `mosquitto_sub -d` 的 `Client/Subscribed` 调试行，日志不再刷 `unexpected topic ignored`；固件测试 149/149。
+- 最终镜像 out-final8：sha256 `add712343940a28fe849e1b157055d8df04f6e11e6130def2c7097615d9cbf27`，size 15,619,831；已签名、更新线上 firmware id=1、已发 QQ。
+- 100 Bug：**93 已修 / 7 未修**（N23、N25、N26、N27、N28、N30、N31）。

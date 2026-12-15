@@ -200,7 +200,7 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
       `UPDATE command_jobs
           SET status = $2, result = $3::jsonb, result_at = now(), updated_at = now()
         WHERE id = $1 AND status IN ('pending','sent','offline')
-        RETURNING id, action, device_id, params`,
+        RETURNING id, action, device_id, params, ota_job_id`,
       [data.id, status, JSON.stringify(data)],
     );
     if (updated.rows.length === 0) return { status: 'ignored', id: data.id };
@@ -227,7 +227,7 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
       const progress = data.code === 0 && data.msg === 'installed_after_reboot' ? 100 : Number(data.data?.progress ?? 0);
       const otaStatus = String(data.data?.status ?? (data.code === 0 ? 'installed' : 'failed'));
       // N18/N21：优先按 command_jobs.params.ota_job_id 归属到具体任务；旧命令无该字段才退回按设备最新任务。
-      const jobIdFromParams = job.params && job.params.ota_job_id ? Number(job.params.ota_job_id) : null;
+      const jobIdFromParams = job.ota_job_id ? Number(job.ota_job_id) : (job.params && job.params.ota_job_id ? Number(job.params.ota_job_id) : null);
       const { rows: otaJob } = jobIdFromParams
         ? await db.query(
             `SELECT d.job_id, j.firmware_id FROM ota_devices d JOIN ota_jobs j ON j.id = d.job_id WHERE d.job_id = $1 AND d.device_id = $2 LIMIT 1`,
@@ -353,7 +353,9 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
          JOIN firmware f ON f.id = j.firmware_id
          JOIN devices dev ON dev.device_id = d.device_id
         WHERE d.status <> 'installed' AND dev.fw_version = f.version
-          AND (d.status <> 'failed' OR COALESCE(d.error, '') IN ('internal_error','timeout','reboot_lost','installed_after_reboot'))`,
+          AND (d.status <> 'failed' OR COALESCE(d.error, '') IN ('internal_error','timeout','reboot_lost','installed_after_reboot'))
+          AND d.job_id = (SELECT max(d2.job_id) FROM ota_devices d2 JOIN ota_jobs j2 ON j2.id = d2.job_id
+                           WHERE d2.device_id = d.device_id AND j2.firmware_id = j.firmware_id)`,
     );
     const touched = new Set();
     for (const row of rows) {
@@ -368,7 +370,7 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
                 result = COALESCE(result, '{}'::jsonb) || '{"code":0,"msg":"installed_after_reboot"}'::jsonb,
                 updated_at = now()
           WHERE device_id = $1 AND action = 'ota.update' AND params->>'version' = $2
-            AND (params->>'ota_job_id' = $3 OR params->>'ota_job_id' IS NULL)
+            AND (ota_job_id = $3 OR (ota_job_id IS NULL AND (params->>'ota_job_id' = $3 OR params->>'ota_job_id' IS NULL)))
             AND status IN ('pending','sent','offline','failed')`,
         [row.device_id, row.version, String(row.job_id)],
       );

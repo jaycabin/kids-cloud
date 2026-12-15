@@ -22,6 +22,7 @@ const SCHEMA_FILES = [
   path.join(REPO_ROOT, 'admin-api/sql/005_ota_appver.sql'),
   path.join(REPO_ROOT, 'admin-api/sql/006_telemetry_categories.sql'),
   path.join(REPO_ROOT, 'admin-api/sql/007_parents_nickname.sql'),
+  path.join(REPO_ROOT, 'admin-api/sql/008_command_jobs_ota_job.sql'),
 ];
 
 /** 按驱动创建 DB（pglite 时自动执行 002→001→002_v15→003，均幂等）。 */
