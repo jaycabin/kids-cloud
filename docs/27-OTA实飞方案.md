@@ -362,3 +362,10 @@ node scripts/ota-batch2-readiness.mjs --device-id KIDS-CLOUD01 \
 - N31：生成独立生产 OTA 密钥（`.keys/kids-ota-prod-20261215.key`，0600，不入仓库/QQ），构建 `out-final9` 使用该公钥并 `--sign --sign-key-id kids-ota-prod-20261215`；镜像 `.sig` 存在；manifest 用生产密钥签名；线上 firmware id=1 更新为 sha256 `c6c2b520add1a81c92f32a00efad47a76a7ea6c99c8eb9facc27a6530a008e0b`，size 15,619,828。
 - N30：生成独立 Android release keystore（`.keys/kidscloud-android-release.p12`，0600，密码文件 `.keys/…pass`，不入仓库/QQ；keytool 生成 RSA3072/10000 天/alias kidscloud-release）；`app/build.gradle.kts` 支持 `KIDS_RELEASE_STORE_FILE` 等环境变量；APK 用 `CN=KidsCloud Release` 签名（apksigner 验证）；`lintVital` 未跑。
 - 100 Bug：**98 已修 / 2 未修**（N23、N25）。
+
+## 23. 批次 10：N23 SUBACK 真实流修复（2026-12-15 08:40）
+
+- 远端 docker `eclipse-mosquitto:2` 真实 `mosquitto_sub -d` 连接生产 8883：调试行 603B 在 **stdout**，stderr 仅 10B 超时；确认旧 readiness 读 stderr 永远看不到 SUBACK。
+- `mqtt.sh`：新增 stdout 过滤器（`${errfile}.raw` → 仅 `topic payload` 入 agent FIFO；`*SUBACK*` 写 `${errfile}.ready`）；删除“SUBACK 未观测但进程存活就继续”的兜底，超时返回 2 由 agent 退避重试；默认等待 20s。
+- 固件测试 **149/149**；final10 用生产 OTA 密钥签名：sha256 `bd92d3498a2a6aca400fc32db5f39f899d5136eeb65f39cf48c7851f96e79775`，size 15,621,317；线上 firmware id=1 已更新。
+- 100 Bug：**99 已修 / 1 未修**（N25）。

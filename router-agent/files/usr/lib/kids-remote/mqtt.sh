@@ -95,25 +95,21 @@ mqtt_pid_ready() { # pid errfile
 }
 
 # 等待订阅连接完成 CONNECT + SUBSCRIBE（收到 SUBACK）后才允许发 retained online。
-# 返回 0=已确认；1=进程已退出（调用方 wait 取 rc 并分类）；2=超时未确认。
+# 返回 0=已确认；1=进程已退出（调用方 wait 取 rc 并分类）；2=超时未确认（调用方不得当作在线）。
 mqtt_wait_sub_ready() { # pid errfile [timeout_s]
 	_pid=$1
 	_errf=$2
-	_to=${3:-${MQTT_SUB_READY_TIMEOUT:-10}}
+	_to=${3:-${MQTT_SUB_READY_TIMEOUT:-20}}
 	_n=0
 	while :; do
 		mqtt_pid_ready "$_pid" "$_errf"
 		_prc=$?
 		[ "$_prc" -eq 0 ] && return 0
 		[ "$_prc" -eq 1 ] && return 1
-		# 兼容慢设备（QEMU/低端路由）或 mosquitto debug 输出流差异：
-		# 超时但订阅进程仍存活，说明 CONNECT 未被拒绝，继续（LWT 已随 CONNECT 注册）；
-		# 进程已退出才按失败处理（认证拒绝/网络失败）。旧逻辑会永久卡在“订阅未确认”。
+		# N23：不再以“进程存活”代替 SUBACK 确认；真实 mosquitto_sub 的 -d 调试行走 stdout，
+		# 由 mqtt_start_sub 的 stdout 过滤器写 ready 标记。超时按失败返回，由 agent 退避重试。
 		if [ "$_n" -ge "$_to" ]; then
-			if mqtt_sub_running; then
-				log_warn "SUBACK not observed in ${_to}s but subscriber is alive; continuing"
-				return 0
-			fi
+			log_warn "SUBACK not observed in ${_to}s; failing this attempt"
 			return 2
 		fi
 		sleep 1 2>/dev/null || true
@@ -131,12 +127,25 @@ mqtt_start_sub() { # fifo errfile
 	_will_topic=$(kids_topic_status)
 	_will_payload=$(lwt_payload)
 	_errpipe="${_errfile}.pipe"
-	rm -f "$_errpipe" "${_errfile}.ready" 2>/dev/null || true
+	_rawfifo="${_errfile}.raw"
+	rm -f "$_errpipe" "$_rawfifo" "${_errfile}.ready" 2>/dev/null || true
 	: >"$_errfile" 2>/dev/null || true
-	if ! mkfifo "$_errpipe" 2>/dev/null; then
-		log_err 'mqtt: cannot create stderr fifo'
+	if ! mkfifo "$_errpipe" 2>/dev/null || ! mkfifo "$_rawfifo" 2>/dev/null; then
+		log_err 'mqtt: cannot create subscriber fifo'
 		return 1
 	fi
+	# N23：mosquitto_sub -d 的调试行走 stdout。过滤器把非消息行截住、遇 SUBACK 写 ready，
+	# 只把 "topic payload" 行送入 agent FIFO；不再让调试行污染 FIFO，也不再用 liveness 兜底。
+	(
+		while IFS= read -r _line; do
+			case "$_line" in
+				*SUBACK*) : >"${_errfile}.ready" 2>/dev/null || true; continue ;;
+				Client\ *|Subscribed\ *|Unsubscribed\ *) continue ;;
+			esac
+			printf '%s\n' "$_line"
+		done <"$_rawfifo"
+	) >"$_fifo" &
+	MQTT_FILTER_PID=$!
 	# 说明：-k keepalive；-q 1 订阅 QoS；-v 输出 "topic payload"；-d 调试用于 SUBACK 确认；
 	#       -i/-u 均按契约用 dev:{device_id}；-P 即一次性 secret。
 	mosquitto_sub \
@@ -148,7 +157,7 @@ mqtt_start_sub() { # fifo errfile
 		--will-topic "$_will_topic" \
 		--will-payload "$_will_payload" \
 		--will-qos 1 --will-retain \
-		>"$_fifo" 2>"$_errpipe" &
+		>"$_rawfifo" 2>"$_errpipe" &
 	MQTT_SUB_PID=$!
 	MQTT_ERR_FILE=$_errfile
 	MQTT_SUB_READY_FILE="${_errfile}.ready"
@@ -179,7 +188,7 @@ mqtt_wait_err_gate() {
 		MQTT_ERR_GATE_PID=''
 	fi
 	if [ -n "${MQTT_ERR_FILE:-}" ]; then
-		rm -f "${MQTT_ERR_FILE}.pipe" 2>/dev/null || true
+		rm -f "${MQTT_ERR_FILE}.pipe" "${MQTT_ERR_FILE}.raw" 2>/dev/null || true
 	fi
 	return 0
 }
