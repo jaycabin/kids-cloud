@@ -49,6 +49,8 @@ object DemoV2Data {
     var realDevices: List<RealDevice> = emptyList()
     /** 产品化 C：管控页当前选中的设备 id（多设备时切换）。 */
     var controlDeviceId: String? = null
+    /** 批次11：设备临时放行截止（deviceId → epochMs；UNTIL_MANUAL 表示直到手动恢复）。 */
+    val tempReleaseUntilMs: MutableMap<String, Long> = mutableMapOf()
     var realLoading: Boolean = false
     var realError: String? = null
     var realMqttLabel: String = "未连接"

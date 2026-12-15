@@ -126,7 +126,7 @@ config agent 'main'
 	option migrate_v18 '0'
 	# --- v1.8 T49b：遥测/事件/阻断/OTA（新镜像默认开遥测/事件） ---
 	option telemetry_enabled '1'
-	option telemetry_interval '300'
+	option telemetry_interval '120'
 	option telemetry_domains '0'
 	option telemetry_hash_domains '1'
 	option event_enabled '1'

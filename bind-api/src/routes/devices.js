@@ -12,9 +12,12 @@ export function registerDeviceRoutes(app, deps) {
       `SELECT d.device_id,
               d.display_name,
               d.bound_at,
-              CASE WHEN d.owner_user = $1 THEN 'owner' ELSE 'member' END AS role
+              CASE WHEN d.owner_user = $1 THEN 'owner' ELSE 'member' END AS role,
+              (COALESCE(meta.online, false) AND meta.last_seen_at > now() - interval '5 minutes') AS online,
+              meta.last_seen_at
          FROM devices d
          LEFT JOIN device_members m ON m.device_id = d.device_id AND m.user_id = $1
+         LEFT JOIN devices_admin_meta meta ON meta.device_id = d.device_id
         WHERE d.owner_user = $1 OR m.user_id IS NOT NULL
         ORDER BY d.bound_at DESC NULLS LAST, d.device_id ASC`,
       [userId],
@@ -25,6 +28,8 @@ export function registerDeviceRoutes(app, deps) {
         display_name: row.display_name,
         bound_at: row.bound_at ? row.bound_at.toISOString() : null,
         role: row.role,
+        online: row.online === true,
+        last_seen_at: row.last_seen_at ? row.last_seen_at.toISOString() : null,
       })),
       request_id: request.id,
     });

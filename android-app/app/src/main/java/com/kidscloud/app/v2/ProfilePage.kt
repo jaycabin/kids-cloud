@@ -41,6 +41,10 @@ object ProfilePage {
             card.addView(entryRow(ctx, "修改密码", "更换登录密码") { showChangePassword(ctx, host) })
             card.addView(V2.divider(ctx))
         }
+        card.addView(entryRow(ctx, "家庭与成员", "家人共同管理说明") { showFamily(ctx) })
+        card.addView(V2.divider(ctx))
+        card.addView(entryRow(ctx, "隐私与日志保留", "我们统计什么、保留多久") { showPrivacy(ctx) })
+        card.addView(V2.divider(ctx))
         card.addView(entryRow(ctx, "帮助", "添加设备、断网、答题使用说明") { showHelp(ctx) })
         card.addView(V2.divider(ctx))
         card.addView(
@@ -212,6 +216,28 @@ object ProfilePage {
         val lp = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT)
         lp.bottomMargin = V2.dp(ctx, 12f)
         layoutParams = lp
+    }
+
+    private fun showFamily(ctx: Activity) {
+        AlertDialog.Builder(ctx)
+            .setTitle("家庭与成员")
+            .setMessage(
+                "一个账号可以管理家里已绑定的设备；需要家人一起管理时，请使用同一账号登录。\n\n" +
+                    "成员邀请与角色设置正在准备中。",
+            )
+            .setPositiveButton("知道了", null)
+            .show()
+    }
+
+    private fun showPrivacy(ctx: Activity) {
+        AlertDialog.Builder(ctx)
+            .setTitle("隐私与日志保留")
+            .setMessage(
+                "我们只统计上网时长、应用类别和事件记录，不采集聊天内容或浏览内容。\n\n" +
+                    "操作记录与事件记录会按服务条款约定的期限自动清理；具体期限以购买时提供的服务说明为准。",
+            )
+            .setPositiveButton("知道了", null)
+            .show()
     }
 
     private fun showHelp(ctx: Activity) {

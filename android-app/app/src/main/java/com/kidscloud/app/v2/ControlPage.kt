@@ -55,6 +55,7 @@ object ControlPage {
         root.addView(netCard(ctx, host, selected))
         root.addView(quizCard(ctx, host, selected))
         root.addView(appsCard(ctx, host, selected))
+        root.addView(quizConfigCard(ctx))
         return page
     }
 
@@ -150,6 +151,29 @@ object ControlPage {
     }
 
     /** 简单时长选择（15/30/60/120 分钟），不出现复杂时间控件。 */
+    /** 答题放行配置入口（说明每次放行时长选择；不保存长期规则，不伪造配置）。 */
+    private fun quizConfigCard(ctx: Activity): View {
+        val card = V2.card(ctx)
+        card.isClickable = true
+        card.setOnClickListener {
+            AlertDialog.Builder(ctx)
+                .setTitle("答题放行配置")
+                .setMessage("临时放行时长在每次「临时放行」时选择：15 分钟、30 分钟、1 小时或 2 小时。\n\n当前不保存长期自动放行规则。")
+                .setPositiveButton("知道了", null)
+                .show()
+        }
+        val row = V2.row(ctx)
+        row.addView(V2.logo(ctx, "答", R.color.v2_cat_study, 40f))
+        val col = V2.column(ctx)
+        col.setPadding(V2.dp(ctx, 12f), 0, 0, 0)
+        col.addView(V2.text(ctx, "答题放行配置", 16f, V2.color(ctx, R.color.v2_text_1), bold = true))
+        col.addView(V2.caption(ctx, "查看临时放行时长说明"))
+        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        row.addView(V2.text(ctx, "›", 22f, V2.color(ctx, R.color.v2_text_3)))
+        card.addView(row)
+        return card
+    }
+
     private fun chooseMinutes(ctx: Activity, title: String, onPick: (Int) -> Unit) {
         val options = arrayOf("15 分钟", "30 分钟", "1 小时", "2 小时")
         val minutes = intArrayOf(15, 30, 60, 120)

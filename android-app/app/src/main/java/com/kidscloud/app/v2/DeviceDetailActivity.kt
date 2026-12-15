@@ -466,6 +466,17 @@ class DeviceDetailActivity : DemoBaseActivity() {
                     routed.firmwareUnsupported -> "设备版本较旧，暂不支持此操作，请升级设备后再试"
                     else -> "操作失败，请稍后重试"
                 }
+                if (routed.succeeded && (action == "net.block" || action == "net.allow")) {
+                    val now = System.currentTimeMillis()
+                    if (action == "net.allow") {
+                        DemoV2Data.tempReleaseUntilMs[deviceId] = ReleaseRules.untilMs(now, 30)
+                    } else {
+                        DemoV2Data.tempReleaseUntilMs.remove(deviceId)
+                    }
+                    DemoV2Data.realDevices = DemoV2Data.realDevices.map { device ->
+                        if (device.id == deviceId) device.copy(restricted = action == "net.block") else device
+                    }
+                }
                 DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, routed.succeeded))
                 V2.toast(this@DeviceDetailActivity, text)
                 render()

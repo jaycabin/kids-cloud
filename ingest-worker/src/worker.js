@@ -330,7 +330,12 @@ export function createIngestWorker({ db, publisher, logger = console, now = () =
       return { status: 'invalid_json' };
     }
     try {
-      if (kind === 'telemetry') return await insertTelemetry(deviceId, payload);
+      if (kind === 'telemetry') {
+        const result = await insertTelemetry(deviceId, payload);
+        // 空闲设备在线保活：telemetry 是设备存活证据，刷新 last_seen_at（不改 online；LWT/status 决定 online）。
+        await db.query('UPDATE devices_admin_meta SET last_seen_at = now() WHERE device_id = $1', [deviceId]).catch(() => null);
+        return result;
+      }
       if (kind === 'event') return await insertEvent(deviceId, payload);
       return await recordCommandResult(deviceId, payload);
     } catch (error) {

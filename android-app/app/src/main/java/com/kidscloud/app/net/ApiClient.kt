@@ -46,6 +46,9 @@ data class DeviceInfo(
     val displayName: String?,
     val boundAtIso: String?,
     val role: String,
+    /** 后端按 meta.online + last_seen 5 分钟窗口计算的在线兜底（APP MQTT 未连上时使用）。 */
+    val online: Boolean = false,
+    val lastSeenAtIso: String? = null,
 )
 
 /** 绑定结果（契约 §6.2 P5：200 {ok:true, device_id, bound_at}）。 */
@@ -192,6 +195,8 @@ class ApiClient(
                     displayName = item.optString("display_name").ifBlank { null },
                     boundAtIso = item.optString("bound_at").ifBlank { null },
                     role = item.optString("role").ifBlank { "owner" },
+                    online = item.optBoolean("online", false),
+                    lastSeenAtIso = item.optString("last_seen_at").ifBlank { null },
                 ),
             )
         }

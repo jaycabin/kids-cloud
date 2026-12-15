@@ -63,10 +63,10 @@ class MainActivity : AppCompatActivity() {
         )
     }
 
-    /** 告警变化时刷新首页红点（仅当前在首页时重建，避免打断其他 Tab 操作）。 */
+    /** 告警变化时刷新首页/动态页（仅当前在这两个 Tab 时重建，避免打断其他 Tab 操作）。 */
     private val alertListener: () -> Unit = {
         runOnUiThread {
-            if (::content.isInitialized && tabIndex == 0) switchTab(0)
+            if (::content.isInitialized && (tabIndex == 0 || tabIndex == 3)) switchTab(tabIndex)
         }
     }
 
@@ -104,6 +104,7 @@ class MainActivity : AppCompatActivity() {
             if (lanOnly) initLanOnly() else initReal()
         }
         switchTab(0)
+        startReleaseTicker()
         if (!DemoV2Data.isDemoMode) UpgradeManager.maybeCheck(this)
     }
 
@@ -181,14 +182,15 @@ class MainActivity : AppCompatActivity() {
         DemoV2Data.realDevices = DemoV2Data.realDevices.map { device ->
             val status = statuses[device.id] ?: return@map device
             val connection = status.toConnection(now)
-            device.copy(
-                online = connection == DeviceConnection.ONLINE,
-                statusLabel = when (connection) {
-                    DeviceConnection.ONLINE -> "在线"
-                    DeviceConnection.OFFLINE -> "离线"
-                    DeviceConnection.UNKNOWN -> "暂时无法确认"
-                },
-            )
+            if (connection == DeviceConnection.UNKNOWN) {
+                // 过期 status 不覆盖后端 online 兜底。
+                device.copy(statusLabel = if (device.online) "在线" else "暂时无法确认")
+            } else {
+                device.copy(
+                    online = connection == DeviceConnection.ONLINE,
+                    statusLabel = if (connection == DeviceConnection.ONLINE) "在线" else "离线",
+                )
+            }
         }
     }
 
@@ -321,16 +323,22 @@ class MainActivity : AppCompatActivity() {
                 DemoV2Data.realDevices = devices.map { info ->
                     val status = statuses[info.deviceId]
                     val connection = status?.toConnection(now)
+                    // 在线兜底：MQTT 明确在线/离线优先；没有 MQTT 状态或状态过期时用后端 REST online。
+                    val online = when (connection) {
+                        DeviceConnection.ONLINE -> true
+                        DeviceConnection.OFFLINE -> false
+                        else -> info.online
+                    }
                     DemoV2Data.RealDevice(
                         id = info.deviceId,
                         name = info.displayName ?: info.deviceId,
                         model = "已绑定 · " + (if (info.role == "owner") "所有者" else "成员"),
-                        online = connection == DeviceConnection.ONLINE,
-                        statusLabel = when (connection) {
-                            null -> "暂时无法确认"
-                            DeviceConnection.ONLINE -> "在线"
-                            DeviceConnection.OFFLINE -> "离线"
-                            DeviceConnection.UNKNOWN -> "暂时无法确认"
+                        online = online,
+                        statusLabel = when {
+                            connection == DeviceConnection.ONLINE -> "在线"
+                            connection == DeviceConnection.OFFLINE -> "离线"
+                            online -> "在线"
+                            else -> "暂时无法确认"
                         },
                         restricted = previousRestricted[info.deviceId] ?: false,
                     )
@@ -454,6 +462,7 @@ class MainActivity : AppCompatActivity() {
         AlertStore.clear()
         AlertPrefs.resetEventCursor(this)
         AckQueue.clear(this)
+        DemoV2Data.tempReleaseUntilMs.clear()
     }
 
     /** 正式版中「查看示例」：切到本地示例数据（明确标注），不伪装成真实数据。 */
@@ -465,6 +474,7 @@ class MainActivity : AppCompatActivity() {
     fun exitDemoToReal() {
         DemoV2Data.exitDemo()
         DemoV2Data.demoSession = false
+        DemoV2Data.tempReleaseUntilMs.clear()
         refreshRealDevices()
         switchTab(tabIndex)
     }
@@ -473,13 +483,15 @@ class MainActivity : AppCompatActivity() {
     // Tab / 导航
     // ------------------------------------------------------------------
     private fun switchTab(index: Int) {
-        // 产品化 C：主流程仅 3 个 Tab（首页 / 管控 / 我的）；统计/计划代码保留但不在导航。
-        val safeIndex = index.coerceIn(0, 2)
+        // 批次11：5 Tab = 首页(0) / 设备(1) / 管控(2) / 动态(3) / 我的(4)。
+        val safeIndex = index.coerceIn(0, 4)
         tabIndex = safeIndex
         content.removeAllViews()
         val page = when (safeIndex) {
             0 -> HomePage.build(this)
-            1 -> ControlPage.build(this)
+            1 -> DevicePage.build(this)
+            2 -> ControlPage.build(this)
+            3 -> ActivityPage.build(this)
             else -> ProfilePage.build(this)
         }
         content.addView(page, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -488,8 +500,148 @@ class MainActivity : AppCompatActivity() {
 
     fun refreshCurrentTab() = switchTab(tabIndex)
 
-    /** 供页面内入口切换 Tab（如管控中心 → 计划）。 */
-    fun selectTab(index: Int) = switchTab(index.coerceIn(0, 2))
+    /** 供页面内入口切换 Tab（首页最近动态 → 动态等）。 */
+    fun selectTab(index: Int) = switchTab(index.coerceIn(0, 4))
+
+    // ------------------------------------------------------------------
+    // 批次11：5 Tab 家庭/设备动作（临时放行倒计时、恢复/封锁）、动态与事件已读
+    // ------------------------------------------------------------------
+
+    /** 当前列表里的设备 id（真实/本地演示数据）。 */
+    private fun currentDeviceIds(): List<String> =
+        if (DemoV2Data.isDemoMode) DemoV2Data.devices.map { it.id } else DemoV2Data.realDevices.map { it.id }
+
+    /** 临时全放行：对全部在线/已绑定设备执行 net.allow（minutes=null 表示直到手动恢复）。 */
+    fun tempAllowAllDevices(minutes: Int?) {
+        runBatchDevices(currentDeviceIds(), "net.allow", minutes, releaseMinutes = minutes)
+    }
+
+    /** 单台/多台临时放行（首页/设备页快捷）；minutes=null 表示直到手动恢复。 */
+    fun tempAllowDevices(deviceIds: List<String>, minutes: Int?) {
+        runBatchDevices(deviceIds, "net.allow", minutes, releaseMinutes = minutes)
+    }
+
+    /** 恢复全部限制：对全部设备执行 net.block 并确认（首页主按钮）。 */
+    fun blockAllDevices() {
+        runBatchDevices(currentDeviceIds(), "net.block", null, releaseMinutes = null)
+    }
+
+    /** 单台/多台单独封锁。 */
+    fun blockDevices(deviceIds: List<String>) {
+        runBatchDevices(deviceIds, "net.block", null, releaseMinutes = null)
+    }
+
+    /**
+     * 串行下发（LAN 优先，云端动作仍走统一动作接口）；成功后才更新本地倒计时/受限状态。
+     * 显示“正在处理…”与最终结果；失败不伪造成功。
+     */
+    private fun runBatchDevices(
+        deviceIds: List<String>,
+        action: String,
+        minutes: Int?,
+        releaseMinutes: Int?,
+    ) {
+        val ids = deviceIds.distinct()
+        if (ids.isEmpty()) {
+            Toast.makeText(this, "还没有可操作的设备", Toast.LENGTH_SHORT).show()
+            return
+        }
+        lifecycleScope.launch {
+            Toast.makeText(this@MainActivity, "正在处理…", Toast.LENGTH_SHORT).show()
+            val success = ArrayList<String>()
+            var unsupported = 0
+            var failed = 0
+            if (DemoV2Data.isDemoMode) {
+                ids.forEach { id ->
+                    when (action) {
+                        "net.block" -> DemoV2Data.blockDevice(id)
+                        "net.allow" -> DemoV2Data.allowDevice30(id)
+                    }
+                    success.add(id)
+                }
+            } else {
+                val params = if (minutes != null) JSONObject().put("minutes", minutes) else null
+                for (id in ids) {
+                    val routed = TransportRouter.execute(this@MainActivity, id, action, params)
+                    when {
+                        routed.succeeded -> success.add(id)
+                        routed.firmwareUnsupported -> unsupported++
+                        else -> failed++
+                    }
+                }
+            }
+            val now = System.currentTimeMillis()
+            if (success.isNotEmpty()) {
+                if (action == "net.allow") {
+                    val until = ReleaseRules.untilMs(now, releaseMinutes)
+                    success.forEach { id -> DemoV2Data.tempReleaseUntilMs[id] = until }
+                    DemoV2Data.realDevices = DemoV2Data.realDevices.map { device ->
+                        if (device.id in success) device.copy(restricted = false) else device
+                    }
+                } else {
+                    success.forEach { id -> DemoV2Data.tempReleaseUntilMs.remove(id) }
+                    DemoV2Data.realDevices = DemoV2Data.realDevices.map { device ->
+                        if (device.id in success) device.copy(restricted = true) else device
+                    }
+                }
+            }
+            val summary = ReleaseRules.releaseSummary(
+                DemoV2Data.tempReleaseUntilMs.filterKeys { it in success }.values,
+                now,
+            )
+            val text = when {
+                success.isEmpty() && unsupported > 0 -> "设备版本较旧，暂不支持此操作，请升级设备后再试"
+                success.isEmpty() -> "操作失败，请稍后重试"
+                failed > 0 || unsupported > 0 -> "已处理 " + success.size + " 台，另有 " + (failed + unsupported) + " 台未成功"
+                action == "net.allow" -> "已临时放行 " + success.size + " 台设备" + (summary?.let { "（" + it + "）" } ?: "")
+                else -> "已限制 " + success.size + " 台设备"
+            }
+            DemoV2Data.realRecords.add(0, DemoV2Data.Record("刚刚", text, success.isNotEmpty()))
+            Toast.makeText(this@MainActivity, text, Toast.LENGTH_LONG).show()
+            if (V2RealRepository.hasSession(this@MainActivity)) refreshRealDevices()
+            if (::content.isInitialized) switchTab(tabIndex)
+        }
+    }
+
+    /** 动态页：复用现有事件补齐（EventSyncClient，401 上交会话层）。 */
+    fun refreshEventsFromCloud() {
+        if (DemoV2Data.isDemoMode || DemoV2Data.demoSession) return
+        if (!V2RealRepository.hasSession(this)) return
+        lastEventSyncMs = 0L
+        syncEventsFromCloud()
+    }
+
+    /** 动态页点击事件：本地已读 + 入 ack 队列并尽力同步（失败由队列重试，不丢）。 */
+    fun markEventRead(eventId: String) {
+        AlertStore.markRead(eventId)
+        if (DemoV2Data.isDemoMode || DemoV2Data.demoSession) return
+        if (!V2RealRepository.hasSession(this)) return
+        AckQueue.enqueue(this, listOf(eventId))
+        lifecycleScope.launch {
+            val ok = runCatching { V2RealRepository.ackEvent(eventId) }.isSuccess
+            if (ok) AckQueue.remove(this@MainActivity, eventId)
+        }
+    }
+
+    /** 临时放行倒计时 ticker：到期自动从本地状态移除；首页/设备页每 15s 刷新剩余时间。 */
+    private fun startReleaseTicker() {
+        lifecycleScope.launch {
+            while (isActive) {
+                delay(15_000L)
+                val now = System.currentTimeMillis()
+                val expired = DemoV2Data.tempReleaseUntilMs
+                    .filterValues { it != ReleaseRules.UNTIL_MANUAL && it <= now }
+                    .keys.toList()
+                if (expired.isNotEmpty()) {
+                    expired.forEach { DemoV2Data.tempReleaseUntilMs.remove(it) }
+                }
+                val hasActive = DemoV2Data.tempReleaseUntilMs.values.any { ReleaseRules.isActive(it, now) }
+                if (::content.isInitialized && (tabIndex == 0 || tabIndex == 1) && (expired.isNotEmpty() || hasActive)) {
+                    switchTab(tabIndex)
+                }
+            }
+        }
+    }
 
     /** 产品化：添加设备（登录后走 6 位绑定码；主流程不出现局域网/演示入口）。 */
     fun openAddDevice() {
@@ -579,7 +731,7 @@ class MainActivity : AppCompatActivity() {
                     Toast.makeText(this@MainActivity, it, Toast.LENGTH_SHORT).show()
                 }
             }
-            if (::content.isInitialized && tabIndex == 0) switchTab(0)
+            if (::content.isInitialized && (tabIndex == 0 || tabIndex == 3)) switchTab(tabIndex)
         }
     }
 

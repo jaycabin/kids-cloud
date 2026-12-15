@@ -12,12 +12,12 @@ import com.kidscloud.app.R
 import androidx.core.content.ContextCompat
 
 /**
- * 自绘底部导航（产品化 C：3 Tab 首页/管控/我的，高 58dp）。
+ * 自绘底部导航（批次11：5 Tab 首页/设备/管控/动态/我的，高 58dp）。
  * 不依赖 Material BottomNavigationView，避免额外样式依赖。
  */
 class BottomNavView(context: Context) : View(context) {
 
-    private val labels = listOf("首页", "管控", "我的")
+    private val labels = listOf("首页", "设备", "管控", "动态", "我的")
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val iconPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         strokeWidth = dp(2f)
@@ -78,11 +78,41 @@ class BottomNavView(context: Context) : View(context) {
     }
 
     private fun drawIcon(canvas: Canvas, index: Int, cx: Float, cy: Float, selected: Boolean) {
-        // 产品化 C：主流程 3 Tab（首页/管控/我的）
+        // 批次11：5 Tab（首页/设备/管控/动态/我的）
         when (index) {
             0 -> drawHome(canvas, cx, cy, selected)
-            1 -> drawControl(canvas, cx, cy, selected)
+            1 -> drawDevice(canvas, cx, cy, selected)
+            2 -> drawControl(canvas, cx, cy, selected)
+            3 -> drawActivity(canvas, cx, cy, selected)
             else -> drawProfile(canvas, cx, cy, selected)
+        }
+    }
+
+    /** 设备图标：圆角机身 + 底部圆点。 */
+    private fun drawDevice(canvas: Canvas, cx: Float, cy: Float, selected: Boolean) {
+        val paintObj = if (selected) fillPaint else iconPaint
+        val left = cx - dp(6f)
+        val right = cx + dp(6f)
+        val top = cy - dp(9f)
+        val bottom = cy + dp(9f)
+        if (selected) {
+            canvas.drawRoundRect(left, top, right, bottom, dp(3f), dp(3f), fillPaint)
+            fillPaint.color = Color.WHITE
+            canvas.drawCircle(cx, cy + dp(5.5f), dp(1.2f), fillPaint)
+        } else {
+            canvas.drawRoundRect(left, top, right, bottom, dp(3f), dp(3f), iconPaint)
+            canvas.drawLine(cx - dp(3f), cy - dp(5f), cx + dp(3f), cy - dp(5f), iconPaint)
+            canvas.drawCircle(cx, cy + dp(5.5f), dp(1.2f), iconPaint)
+        }
+    }
+
+    /** 动态图标：三条事件流（圆点 + 横线）。 */
+    private fun drawActivity(canvas: Canvas, cx: Float, cy: Float, selected: Boolean) {
+        val paintObj = if (selected) fillPaint else iconPaint
+        val ys = floatArrayOf(cy - dp(5f), cy, cy + dp(5f))
+        ys.forEach { y ->
+            canvas.drawCircle(cx - dp(7f), y, dp(1.4f), paintObj)
+            canvas.drawRoundRect(cx - dp(3.5f), y - dp(0.8f), cx + dp(8f), y + dp(0.8f), dp(0.8f), dp(0.8f), paintObj)
         }
     }
 

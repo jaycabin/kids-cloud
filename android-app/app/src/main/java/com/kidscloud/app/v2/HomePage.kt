@@ -1,97 +1,67 @@
 package com.kidscloud.app.v2
 
 import android.app.Activity
-import android.view.Gravity
 import android.view.View
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import androidx.appcompat.app.AlertDialog
 import com.kidscloud.app.R
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 /**
- * 产品化 C：首页（家长主流程）——干净、直接：
- * - 无设备：一张「添加设备」大卡片；
- * - 有设备：每台显示名称 + 在线/离线 + 主按钮「断网 / 恢复上网」+ 进入详情；
- * - 顶部只有问候与提醒入口，不显示连接方式、在线率、统计或技术说明。
+ * 批次11：首页只放「态势 + 最紧急按钮」，不堆开关：
+ *  - 家庭状态卡：在线/受限设备数、当前模式（正常/临时放行/全封锁/部分受限）、临时放行倒计时与「立即恢复」；
+ *  - 快捷操作：临时全放行（确认→15/30/60 分钟或直到手动恢复）、恢复全部限制（确认）、一键全封锁（弱化+二次确认）；
+ *  - 设备卡片：名称、在线、当前策略/剩余时间、临时放行/单独封锁/查看详情；
+ *  - 今日摘要（真实数据，没有就显示“暂无数据”）与最近 5 条动态（点击切到动态 Tab）。
+ * 不出现技术术语；不伪造实时网址/应用请求。
  */
 object HomePage {
 
     fun build(host: MainActivity): View {
         val ctx = host
+        val now = System.currentTimeMillis()
+        val devices = displayDevices(now)
         val page = V2.scrollPage(ctx)
         val root = V2.pageContent(ctx)
         page.addView(root)
 
-        root.addView(header(ctx, host))
+        root.addView(header(ctx))
+        if (devices.isEmpty()) {
+            root.addView(addDeviceCard(ctx, host))
+        } else {
+            root.addView(familyCard(ctx, host, devices, now))
+            root.addView(urgentCard(ctx, host, devices))
+            devices.forEach { device -> root.addView(deviceCard(ctx, host, device, now)) }
+        }
+        root.addView(todayCard(ctx, devices))
+        root.addView(recentCard(ctx, host))
+        return page
+    }
 
+    /** 真实设备或本地体验设备；临时放行生效时 restricted=false（不伪造在线/受限）。 */
+    /** 供设备/动态页复用：当前真实或本地体验设备（含临时放行生效后的受限状态）。 */
+    fun displayDevices(now: Long): List<DemoV2Data.RealDevice> {
+        val releases = DemoV2Data.tempReleaseUntilMs
         if (DemoV2Data.isDemoMode) {
-            val devices = DemoV2Data.devices.map { device ->
+            return DemoV2Data.devices.map { device ->
+                val until = releases[device.id]
+                val baseRestricted = device.mode == DemoV2Data.DeviceMode.ONLINE_BLOCKED
                 DemoV2Data.RealDevice(
                     id = device.id,
                     name = device.name,
                     model = "",
                     online = device.online,
                     statusLabel = if (device.online) "在线" else "离线",
-                    restricted = device.mode == DemoV2Data.DeviceMode.ONLINE_BLOCKED,
+                    restricted = ReleaseRules.effectiveRestricted(baseRestricted, until, now),
                 )
             }
-            if (devices.isEmpty()) root.addView(addDeviceCard(ctx, host))
-            else devices.forEach { root.addView(realDeviceCard(ctx, host, it)) }
-        } else {
-            when {
-                DemoV2Data.realLoading -> root.addView(V2.body(ctx, "正在加载…"))
-                DemoV2Data.realError != null -> root.addView(realErrorCard(ctx, host))
-                DemoV2Data.realDevices.isEmpty() -> root.addView(addDeviceCard(ctx, host))
-                else -> DemoV2Data.realDevices.forEach { device ->
-                    root.addView(realDeviceCard(ctx, host, device))
-                }
-            }
         }
-        return page
-    }
-
-    private fun header(ctx: Activity, host: MainActivity): View {
-        val row = V2.row(ctx)
-        val titleCol = V2.column(ctx)
-        titleCol.addView(V2.h1(ctx, "你好"))
-        titleCol.addView(V2.caption(ctx, "今天也放心让孩子上网"))
-        row.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(alertEntry(ctx, host))
-        row.setPadding(0, V2.dp(ctx, 8f), 0, V2.dp(ctx, 12f))
-        return row
-    }
-
-    private fun alertEntry(ctx: Activity, host: MainActivity): View {
-        val wrap = FrameLayout(ctx)
-        val unread = AlertStore.unreadCount()
-        val label = if (unread > 0) "提醒 " + unread else "提醒"
-        val chip = V2.text(
-            ctx,
-            label,
-            13f,
-            V2.color(ctx, if (unread > 0) R.color.v2_danger else R.color.v2_text_2),
-            bold = unread > 0,
-        )
-        chip.setBackground(
-            V2.rounded(
-                ctx,
-                R.color.v2_surface,
-                999f,
-                strokeColorRes = if (unread > 0) R.color.v2_danger_soft else R.color.v2_border,
-            ),
-        )
-        chip.setPadding(V2.dp(ctx, 12f), V2.dp(ctx, 6f), V2.dp(ctx, 6f), V2.dp(ctx, 6f))
-        chip.isClickable = true
-        chip.setOnClickListener { host.openAlertCenter() }
-        wrap.addView(chip)
-        if (unread > 0) {
-            val dot = View(ctx).apply { setBackgroundColor(V2.color(ctx, R.color.v2_danger)) }
-            val size = V2.dp(ctx, 8f)
-            val lp = FrameLayout.LayoutParams(size, size)
-            lp.gravity = Gravity.TOP or Gravity.END
-            wrap.addView(dot, lp)
+        return DemoV2Data.realDevices.map { device ->
+            device.copy(restricted = ReleaseRules.effectiveRestricted(device.restricted, releases[device.id], now))
         }
-        return wrap
     }
 
     private fun addDeviceCard(ctx: Activity, host: MainActivity): View {
@@ -109,20 +79,124 @@ object HomePage {
         return card
     }
 
-    private fun realErrorCard(ctx: Activity, host: MainActivity): View {
+    private fun header(ctx: Activity): View {
+        val col = V2.column(ctx)
+        col.addView(V2.h1(ctx, "你好"))
+        col.addView(V2.caption(ctx, "家里的上网状态，一眼看清"))
+        col.setPadding(0, V2.dp(ctx, 8f), 0, V2.dp(ctx, 12f))
+        return col
+    }
+
+    private fun familyCard(
+        ctx: Activity,
+        host: MainActivity,
+        devices: List<DemoV2Data.RealDevice>,
+        now: Long,
+    ): View {
         val card = V2.card(ctx)
-        card.addView(V2.h2(ctx, "设备列表没能加载出来"))
-        card.addView(V2.body(ctx, "请检查网络后重试。"))
+        card.addView(V2.h2(ctx, "家庭状态"))
+        val online = devices.count { it.online }
+        val restricted = devices.count { it.restricted }
+        val activeReleases = ReleaseRules.activeReleaseIds(DemoV2Data.tempReleaseUntilMs, now)
+            .filter { id -> devices.any { it.id == id } }
+            .toSet()
+        val mode = ReleaseRules.familyMode(
+            devices.map { DeviceState(it.online, it.restricted) },
+            activeReleases.isNotEmpty(),
+        )
         val row = V2.row(ctx)
-        val retry = V2.btn(ctx, "重试", V2.BtnStyle.BRAND)
-        retry.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 44f), 1f)
-        retry.setOnClickListener { host.refreshDevicesForCurrentMode() }
-        row.addView(retry)
+        row.setPadding(0, V2.dp(ctx, 10f), 0, V2.dp(ctx, 6f))
+        row.addView(statCol(ctx, "在线设备", online.toString() + " 台"), weight())
+        row.addView(statCol(ctx, "受限设备", restricted.toString() + " 台"), weight())
+        row.addView(statCol(ctx, "当前模式", mode.label), weight())
         card.addView(row)
+
+        if (activeReleases.isNotEmpty()) {
+            val values = activeReleases.mapNotNull { DemoV2Data.tempReleaseUntilMs[it] }
+            val summary = ReleaseRules.releaseSummary(values, now)
+            val text = V2.body(ctx, "临时放行中" + (summary?.let { "：" + it } ?: ""))
+            text.setPadding(0, V2.dp(ctx, 8f), 0, 0)
+            card.addView(text)
+            val restore = V2.btn(ctx, "立即恢复", V2.BtnStyle.DANGER)
+            restore.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(ctx, 44f))
+            restore.setOnClickListener {
+                confirm(ctx, "立即恢复", "将立即恢复对全部设备的限制，确定吗？", "立即恢复") {
+                    host.blockAllDevices()
+                }
+            }
+            card.addView(restore)
+        }
         return card
     }
 
-    private fun realDeviceCard(ctx: Activity, host: MainActivity, device: DemoV2Data.RealDevice): View {
+    private fun statCol(ctx: Activity, label: String, value: String): View {
+        val col = V2.column(ctx)
+        col.addView(V2.caption(ctx, label))
+        col.addView(V2.text(ctx, value, 17f, V2.color(ctx, R.color.v2_text_1), bold = true))
+        return col
+    }
+
+    private fun urgentCard(ctx: Activity, host: MainActivity, devices: List<DemoV2Data.RealDevice>): View {
+        val card = V2.card(ctx)
+        card.addView(V2.h2(ctx, "快捷操作"))
+        val countText = if (devices.isEmpty()) "还没有设备" else "共 " + devices.size + " 台设备"
+        card.addView(V2.caption(ctx, countText))
+        val releaseAll = V2.btn(ctx, "临时全放行", V2.BtnStyle.BRAND)
+        releaseAll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(ctx, 48f)).apply {
+            topMargin = V2.dp(ctx, 10f)
+        }
+        releaseAll.setOnClickListener {
+            if (devices.isEmpty()) {
+                V2.toast(ctx, "还没有可操作的设备")
+                return@setOnClickListener
+            }
+            chooseReleaseMinutes(ctx, "临时全放行多久？") { minutes ->
+                val scope = "全部 " + devices.size + " 台设备"
+                val detail = if (minutes == null) "临时放行（直到手动恢复）" else "临时放行 " + minutes + " 分钟"
+                confirm(ctx, "确认临时放行", "将对" + scope + detail + "，确定吗？", "确认放行") {
+                    host.tempAllowAllDevices(minutes)
+                }
+            }
+        }
+        card.addView(releaseAll)
+
+        val restoreAll = V2.btn(ctx, "恢复全部限制", V2.BtnStyle.OUTLINE)
+        restoreAll.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(ctx, 44f)).apply {
+            topMargin = V2.dp(ctx, 8f)
+        }
+        restoreAll.setOnClickListener {
+            if (devices.isEmpty()) {
+                V2.toast(ctx, "还没有可操作的设备")
+                return@setOnClickListener
+            }
+            confirm(ctx, "恢复全部限制", "将对全部设备恢复上网限制，确定吗？", "恢复限制") {
+                host.blockAllDevices()
+            }
+        }
+        card.addView(restoreAll)
+
+        // 弱化的“一键全封锁”：二次确认，避免误触
+        val blockAll = V2.text(ctx, "一键全封锁", 13f, V2.color(ctx, R.color.v2_text_3))
+        blockAll.setPadding(0, V2.dp(ctx, 12f), 0, V2.dp(ctx, 4f))
+        blockAll.isClickable = true
+        blockAll.setOnClickListener {
+            if (devices.isEmpty()) {
+                V2.toast(ctx, "还没有可操作的设备")
+                return@setOnClickListener
+            }
+            confirm(ctx, "一键全封锁", "将立即限制全部设备上网，确定吗？", "继续") {
+                confirm(ctx, "再次确认", "一键全封锁会立即断开所有设备的上网，确定继续吗？", "确认全封锁") {
+                    host.blockAllDevices()
+                }
+            }
+        }
+        card.addView(blockAll)
+        return card
+    }
+
+    private fun deviceCard(ctx: Activity, host: MainActivity, device: DemoV2Data.RealDevice, now: Long): View {
+        val until = DemoV2Data.tempReleaseUntilMs[device.id]
+        val remaining = ReleaseRules.remainingLabel(until, now)
         val card = V2.card(ctx)
         card.isClickable = true
         card.setOnClickListener { host.openDeviceDetail(device.id) }
@@ -144,30 +218,131 @@ object HomePage {
             ),
         )
         card.addView(top)
-        if (device.restricted) {
-            val restricted = V2.caption(ctx, "当前已限制上网")
-            restricted.setPadding(0, V2.dp(ctx, 8f), 0, 0)
-            card.addView(restricted)
-        }
+        val policy = ReleaseRules.policyLabel(device.restricted, until, now)
+        val caption = "当前策略：" + policy + (remaining?.let { " · 剩余：" + it } ?: "")
+        val policyText = V2.caption(ctx, caption)
+        policyText.setPadding(0, V2.dp(ctx, 8f), 0, 0)
+        card.addView(policyText)
+
         val actions = V2.row(ctx)
-        actions.setPadding(0, V2.dp(ctx, 12f), 0, 0)
-        val primary = V2.btn(
-            ctx,
-            if (device.restricted) "恢复上网" else "断网",
-            if (device.restricted) V2.BtnStyle.BRAND else V2.BtnStyle.DANGER,
-        )
-        primary.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 44f), 1f)
-        primary.setOnClickListener {
-            if (device.restricted) host.quickAction(device.id, "net.allow", 30)
-            else host.quickAction(device.id, "net.block")
+        actions.setPadding(0, V2.dp(ctx, 10f), 0, 0)
+        val release = V2.btn(ctx, "临时放行", V2.BtnStyle.SOFT)
+        release.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 40f), 1f)
+        release.setOnClickListener {
+            chooseReleaseMinutes(ctx, "临时放行多久？") { minutes ->
+                val detail = if (minutes == null) "临时放行（直到手动恢复）" else "临时放行 " + minutes + " 分钟"
+                confirm(ctx, "确认临时放行", "将对「" + device.name + "」" + detail + "，确定吗？", "确认放行") {
+                    host.tempAllowDevices(listOf(device.id), minutes)
+                }
+            }
         }
-        actions.addView(primary)
-        actions.addView(V2.space(ctx, 8f))
+        actions.addView(release)
+        actions.addView(V2.space(ctx, 6f))
+        val block = V2.btn(ctx, "单独封锁", V2.BtnStyle.DANGER)
+        block.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 40f), 1f)
+        block.setOnClickListener {
+            confirm(ctx, "单独封锁", "将限制「" + device.name + "」上网，确定吗？", "确认封锁") {
+                host.blockDevices(listOf(device.id))
+            }
+        }
+        actions.addView(block)
+        actions.addView(V2.space(ctx, 6f))
         val detail = V2.btn(ctx, "查看详情", V2.BtnStyle.OUTLINE)
-        detail.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 44f), 1f)
+        detail.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 40f), 1f)
         detail.setOnClickListener { host.openDeviceDetail(device.id) }
         actions.addView(detail)
         card.addView(actions)
         return card
     }
+
+    private fun todayCard(ctx: Activity, devices: List<DemoV2Data.RealDevice>): View {
+        val card = V2.card(ctx)
+        card.addView(V2.h2(ctx, "今日摘要"))
+        val online = devices.count { it.online }
+        val summary = DemoV2Data.realSummary
+        val todayMinutes = if (summary != null) {
+            DemoV2Data.realDevices.sumOf { TelemetryRules.todayMinutes(summary, it.id) }
+        } else {
+            0
+        }
+        val durationText = if (summary != null && todayMinutes > 0) TelemetryRules.formatMinutes(todayMinutes) else "暂无数据"
+        val allEvents = AlertStore.list(AlertRules.FILTER_ALL)
+        val todayEvents = allEvents.count { it.tsSeconds * 1000L >= startOfTodayMs() }
+        val eventText = if (allEvents.isEmpty()) "暂无数据" else todayEvents.toString() + " 条"
+        card.addView(V2.labelledRow(ctx, "在线设备", online.toString() + " 台"))
+        card.addView(V2.labelledRow(ctx, "今日上网时长", durationText))
+        card.addView(V2.labelledRow(ctx, "今日事件", eventText))
+        return card
+    }
+
+    private fun recentCard(ctx: Activity, host: MainActivity): View {
+        val card = V2.card(ctx)
+        card.addView(V2.h2(ctx, "最近动态"))
+        val events = AlertStore.list(AlertRules.FILTER_ALL).sortedByDescending { it.tsSeconds }.take(5)
+        if (events.isEmpty()) {
+            card.addView(V2.caption(ctx, "暂无动态"))
+        } else {
+            events.forEach { event ->
+                val row = V2.row(ctx)
+                row.setPadding(0, V2.dp(ctx, 8f), 0, V2.dp(ctx, 8f))
+                row.addView(V2.caption(ctx, formatEventTime(event.tsSeconds)))
+                val text = V2.body(ctx, event.title + " · " + deviceName(event.deviceId))
+                text.setPadding(V2.dp(ctx, 10f), 0, 0, 0)
+                row.addView(text, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+                row.isClickable = true
+                row.setOnClickListener { host.selectTab(3) }
+                card.addView(row)
+            }
+        }
+        val all = V2.text(ctx, "查看全部动态 ›", 13f, V2.color(ctx, R.color.v2_brand), bold = true)
+        all.setPadding(0, V2.dp(ctx, 10f), 0, 0)
+        all.isClickable = true
+        all.setOnClickListener { host.selectTab(3) }
+        card.addView(all)
+        return card
+    }
+
+    fun formatEventTime(tsSeconds: Long): String {
+        if (tsSeconds <= 0L) return "刚刚"
+        return SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(tsSeconds * 1000L))
+    }
+
+    fun deviceName(deviceId: String): String {
+        if (DemoV2Data.isDemoMode) {
+            DemoV2Data.devices.firstOrNull { it.id == deviceId }?.let { return it.name }
+        }
+        DemoV2Data.realDevices.firstOrNull { it.id == deviceId }?.let { return it.name }
+        return deviceId
+    }
+
+    private fun startOfTodayMs(): Long {
+        val cal = Calendar.getInstance()
+        cal.set(Calendar.HOUR_OF_DAY, 0)
+        cal.set(Calendar.MINUTE, 0)
+        cal.set(Calendar.SECOND, 0)
+        cal.set(Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
+    private fun chooseReleaseMinutes(ctx: Activity, title: String, onPick: (Int?) -> Unit) {
+        val labels = arrayOf("15 分钟", "30 分钟", "1 小时", "直到手动恢复")
+        val values = listOf<Int?>(15, 30, 60, null)
+        AlertDialog.Builder(ctx)
+            .setTitle(title)
+            .setItems(labels) { _, which -> onPick(values[which]) }
+            .setNegativeButton("取消", null)
+            .show()
+    }
+
+    private fun confirm(ctx: Activity, title: String, message: String, positive: String, onConfirm: () -> Unit) {
+        AlertDialog.Builder(ctx)
+            .setTitle(title)
+            .setMessage(message)
+            .setNegativeButton("取消", null)
+            .setPositiveButton(positive) { _, _ -> onConfirm() }
+            .show()
+    }
+
+    private fun weight(): LinearLayout.LayoutParams =
+        LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
 }

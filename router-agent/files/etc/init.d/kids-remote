@@ -49,6 +49,15 @@ start_service() {
 	procd_set_param env KIDS_LOG_TAG=kids-remote
 	procd_close_instance
 
+	# 在线状态保活：每 60s 重发 retained online（APP 端 status TTL=150s）。
+	procd_open_instance status
+	procd_set_param command /usr/lib/kids-remote/status-heartbeat.sh
+	procd_set_param respawn 3600 5 5
+	procd_set_param stdout 1
+	procd_set_param stderr 1
+	procd_set_param file /etc/config/kids-remote
+	procd_close_instance
+
 	# F15：OTA 守护独立于遥测；只要 ota_enabled=1 就运行（关闭遥测也能 OTA/健康检查）。
 	local ota_enabled
 	config_get_bool ota_enabled main ota_enabled 0

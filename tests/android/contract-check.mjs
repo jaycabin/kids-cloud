@@ -1142,7 +1142,7 @@ try {
 
   // 5 Tab（自绘底部导航）
   const navView = v2Read('widgets/BottomNavView.kt');
-  must('底部导航 3 Tab：首页/管控/我的', navView, /listOf\("首页", "管控", "我的"\)/);
+  must('底部导航 5 Tab：首页/设备/管控/动态/我的', navView, /listOf\("首页", "设备", "管控", "动态", "我的"\)/);
   must('底部导航 Canvas 自绘（onDraw）', navView, /class BottomNavView[\s\S]{0,3000}override fun onDraw\(/);
   must('管控 Tab 有自绘图标（盾牌）', navView, /drawControl\(/);
 
@@ -1170,7 +1170,7 @@ try {
 
   // 首页设备卡 4 个快捷动作 + 排版
   const homePage = v2Read('HomePage.kt');
-  must('首页设备卡：主按钮断网/恢复上网 + 查看详情', homePage, /"恢复上网"[\s\S]{0,600}"断网"[\s\S]{0,1500}"查看详情"/);
+  must('首页：家庭状态 + 临时全放行/恢复全部限制/一键全封锁 + 设备卡临时放行/单独封锁/查看详情', homePage, /"临时全放行"[\s\S]{0,1500}"恢复全部限制"[\s\S]{0,1200}"一键全封锁"[\s\S]{0,2000}"临时放行"[\s\S]{0,800}"单独封锁"[\s\S]{0,600}"查看详情"/);
   must('首页设备动作 >=48dp 点击区', homePage, /V2\.dp\(ctx, 48f\)/);
   must('首页真实设备卡（RealDevice）与示例设备卡共用', homePage, /realDeviceCard|RealDevice/);
 
@@ -1317,7 +1317,7 @@ try {
   must('通知渠道：告警 HIGH + 服务 LOW', v2Read('AlertNotifications.kt'), /CHANNEL_ALERTS[\s\S]{0,400}IMPORTANCE_HIGH[\s\S]{0,600}CHANNEL_SERVICE[\s\S]{0,400}IMPORTANCE_LOW/);
   must('免打扰跨零点规则 + 类型订阅（纯逻辑）', v2Read('AlertEvent.kt'), /fun withinDnd\([\s\S]{0,600}fun shouldNotify\(/);
   must('告警去重（eventId / 10 分钟窗口）', v2Read('AlertStore.kt'), /it\.eventId == event\.eventId/);
-  must('首页红点入口（告警未读）', v2Read('HomePage.kt'), /alertEntry\([\s\S]{0,600}unreadCount\(\)/);
+  must('首页最近动态来自事件记录（AlertStore）', v2Read('HomePage.kt'), /最近动态[\s\S]{0,800}AlertStore\.list/);
   must('我的：添加设备/切换设备/帮助/关于', v2Read('ProfilePage.kt'), /添加设备[\s\S]{0,800}切换设备[\s\S]{0,800}帮助[\s\S]{0,800}关于小树守护/);
   must('我的：账号卡片', v2Read('ProfilePage.kt'), /家长账号/);
   must('通知设置可打开系统通知设置', v2Read('NotificationSettingsActivity.kt'), /ACTION_APP_NOTIFICATION_SETTINGS/);
@@ -1374,8 +1374,8 @@ try {
   mustNot('统计页真实模式不再使用「查看示例」占位', statsPage, /查看示例（示例数据）/);
 
   const homePage = v2Read('HomePage.kt');
-  must('首页设备卡只显示名称/在线状态/主操作/详情', homePage, /realDeviceCard[\s\S]{0,1500}断网[\s\S]{0,1000}查看详情/);
-  must('首页刷新按模式刷新（云端设备+遥测 / LAN-only 仅本地 status）', homePage, /refreshDevicesForCurrentMode\(\)/);
+  must('首页设备卡：名称/在线/当前策略/剩余时间/临时放行/单独封锁/查看详情', homePage, /deviceCard[\s\S]{0,1800}当前策略[\s\S]{0,1200}临时放行[\s\S]{0,800}单独封锁[\s\S]{0,600}查看详情/);
+  must('设备页刷新按模式刷新（云端设备+遥测 / LAN-only 仅本地 status）', v2Read('DevicePage.kt'), /refreshDevicesForCurrentMode\(\)/);
   const mainActivity = read('app/src/main/java/com/kidscloud/app/v2/MainActivity.kt');
   must('MainActivity 拉取 30 天遥测并缓存', mainActivity, /fun refreshTelemetry\(\)[\s\S]{0,900}telemetrySummary\(30\)[\s\S]{0,600}realSummary = summary/);
 
@@ -1566,7 +1566,7 @@ try {
   must('S02 refreshRealDevices 无会话时不请求云端', mainActivity, /fun refreshRealDevices\(\)[\s\S]{0,500}if \(!V2RealRepository\.hasSession\(this\)\)[\s\S]{0,600}return/);
   must('S02 refreshTelemetry 无会话时不请求云端', mainActivity, /fun refreshTelemetry\(\)[\s\S]{0,500}if \(!V2RealRepository\.hasSession\(this\)\)[\s\S]{0,600}return/);
   must('S02 LAN-only 只刷新本地 status（refreshLanStatus）', mainActivity, /fun initLanOnly\(\)[\s\S]{0,600}refreshLanStatus\(\)/);
-  must('S02 首页按模式刷新', v2Read('HomePage.kt'), /refreshDevicesForCurrentMode\(\)/);
+  must('S02 设备页按模式刷新', v2Read('DevicePage.kt'), /refreshDevicesForCurrentMode\(\)/);
   must('S02 DeviceDetail 仅云端会话时启动 MQTT 服务（LAN-only 不启动）', v2Read('DeviceDetailActivity.kt'), /if \(V2RealRepository\.hasSession\(this\)\) MqttForegroundService\.start\(this\)/);
 
   // S03：401 清 token/MQTT 后强制登录；LoginActivity 不自动 goMain
@@ -1808,11 +1808,11 @@ try {
   check('B 引导流程无技术词（MQTT/服务器/节点/回执/端侧）', !/mqtt|MQTT|服务器|节点|回执|端侧/.test(onboarding));
 
   // C. 主界面干净：3 Tab、首页、管控、我的、主流程文案扫描
-  check('C 底部导航仅 3 Tab（首页/管控/我的）', /listOf\("首页", "管控", "我的"\)/.test(nav) && /drawIcon\([\s\S]{0,300}else -> drawProfile/.test(nav));
-  check('C MainActivity 仅 3 个页面映射，统计/计划不在导航', /0 -> HomePage\.build[\s\S]{0,200}1 -> ControlPage\.build[\s\S]{0,200}else -> ProfilePage\.build/.test(main) && !/StatsPage\.build|PlanPage\.build/.test(main));
-  check('C 首页：无设备显示添加设备大卡片', /addDeviceCard/.test(home) && /添加设备/.test(home) && /realDevices\.isEmpty\(\)[\s\S]{0,200}addDeviceCard/.test(home));
-  check('C 首页：设备卡=名称+在线/离线+断网/恢复上网+查看详情', /realDeviceCard/.test(home) && /断网/.test(home) && /恢复上网/.test(home) && /查看详情/.test(home) && /在线/.test(home) && /离线/.test(home));
-  check('C 首页无统计/在线率/连接方式/刷新等技术信息', !/今日概览|已绑定|在线率|transportLabel|realMqttLabel|刷新/.test(homeCopy));
+  check('C 底部导航 5 Tab（首页/设备/管控/动态/我的）', /listOf\("首页", "设备", "管控", "动态", "我的"\)/.test(nav) && /drawIcon\([\s\S]{0,500}drawDevice[\s\S]{0,300}drawActivity[\s\S]{0,300}drawProfile/.test(nav));
+  check('C MainActivity 5 个页面映射（首页/设备/管控/动态/我的），统计/计划不在导航', /0 -> HomePage\.build[\s\S]{0,200}1 -> DevicePage\.build[\s\S]{0,200}2 -> ControlPage\.build[\s\S]{0,200}3 -> ActivityPage\.build[\s\S]{0,200}else -> ProfilePage\.build/.test(main) && !/StatsPage\.build|PlanPage\.build/.test(main));
+  check('C 首页：无设备显示添加设备大卡片', /addDeviceCard/.test(home) && /添加设备/.test(home) && /devices\.isEmpty\(\)[\s\S]{0,200}addDeviceCard/.test(home));
+  check('C 首页：设备卡=名称+在线/离线+策略/剩余+临时放行/单独封锁/查看详情', /deviceCard/.test(home) && /临时放行/.test(home) && /单独封锁/.test(home) && /查看详情/.test(home) && /在线/.test(home) && /离线/.test(home) && /当前策略/.test(home));
+  check('C 首页无旧版统计/在线率/连接方式等技术信息', !/今日概览|已绑定|在线率|transportLabel|realMqttLabel|刷新/.test(homeCopy));
   check('C 管控页仅骨干：断网/限时放行/答题开启关闭/应用与分类', /限时放行/.test(control) && /开启答题/.test(control) && /关闭答题/.test(control) && /应用与分类/.test(control) && /chooseMinutes/.test(control));
   check('C 管控页去掉长技术说明/旧入口/示例提示', !/时段计划|网络与访客|答题设置|示例|演示|MQTT|服务器|command_jobs/.test(control));
   check('C 管控/首页/我的不显示内部动作名（net.block 等仅作内部参数）', !/V2\.(?:btn|text|h2|body|caption|chip)\([^\n]*"(?:net|quiz|app|category)\./.test(control + home + profile));
@@ -1821,7 +1821,7 @@ try {
 
   // 主流程文案扫描（开发者设置页除外）：字符串字面量不得出现 mqtt/服务器/演示/示例/局域网直连
   const mainFlowFiles = [
-    'LoginActivity.kt', 'OnboardingActivity.kt', 'HomePage.kt', 'ControlPage.kt', 'ProfilePage.kt',
+    'LoginActivity.kt', 'OnboardingActivity.kt', 'HomePage.kt', 'DevicePage.kt', 'ControlPage.kt', 'ActivityPage.kt', 'ProfilePage.kt',
     'MainActivity.kt', 'DeviceDetailActivity.kt', 'AlertCenterActivity.kt', 'widgets/BottomNavView.kt',
   ];
   const copyOffenders = [];
@@ -1923,12 +1923,91 @@ try {
     /onlyExpiredTokenRequiresReauth/.test(fs.readFileSync(testSrc, 'utf8')));
 
   // 5) 不破坏现有 3 Tab / 引导 / 演示退出
-  check('N27 现有 3 Tab、引导、演示退出逻辑未被破坏',
-    /0 -> HomePage\.build[\s\S]{0,200}1 -> ControlPage\.build[\s\S]{0,200}else -> ProfilePage\.build/.test(main) &&
+  check('N27 现有 5 Tab、引导、演示退出逻辑未被破坏',
+    /0 -> HomePage\.build[\s\S]{0,200}1 -> DevicePage\.build[\s\S]{0,200}2 -> ControlPage\.build[\s\S]{0,200}3 -> ActivityPage\.build[\s\S]{0,200}else -> ProfilePage\.build/.test(main) &&
     /OnboardingPrefs\.isDone\(this\)[\s\S]{0,300}OnboardingActivity/.test(v2Read('LoginActivity.kt')) &&
     /进入演示模式/.test(v2Read('DeveloperSettingsActivity.kt')) && /退出演示模式/.test(v2Read('DeveloperSettingsActivity.kt')));
 } catch (e) {
   bad('Y. 批次6（N27 修改密码）检查', String(e.message || e));
+}
+
+
+// ---------------------------------------------------------------------------
+// Z. 批次11：5 Tab 信息架构（首页/设备/管控/动态/我的）
+// ---------------------------------------------------------------------------
+try {
+  const v2Dir = A('app/src/main/java/com/kidscloud/app/v2');
+  const v2Read = (rel) => {
+    const file = path.join(v2Dir, rel);
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '';
+  };
+  const nav = v2Read('widgets/BottomNavView.kt');
+  const main = v2Read('MainActivity.kt');
+  const home = v2Read('HomePage.kt');
+  const device = v2Read('DevicePage.kt');
+  const control = v2Read('ControlPage.kt');
+  const activity = v2Read('ActivityPage.kt');
+  const profile = v2Read('ProfilePage.kt');
+  const rules = v2Read('ReleaseRules.kt');
+
+  // 1) 导航 5 Tab
+  check('Z 底部导航 5 Tab = 首页/设备/管控/动态/我的', /listOf\("首页", "设备", "管控", "动态", "我的"\)/.test(nav) && /1 -> drawDevice[\s\S]{0,300}3 -> drawActivity/.test(nav));
+  must('Z MainActivity 5 Tab 映射 + 越界 0..4', main, /val safeIndex = index\.coerceIn\(0, 4\)[\s\S]{0,400}0 -> HomePage\.build[\s\S]{0,200}1 -> DevicePage\.build[\s\S]{0,200}2 -> ControlPage\.build[\s\S]{0,200}3 -> ActivityPage\.build[\s\S]{0,200}else -> ProfilePage\.build/);
+  must('Z selectTab 越界改 0..4', main, /fun selectTab\(index: Int\) = switchTab\(index\.coerceIn\(0, 4\)\)/);
+  check('Z DevicePage / ActivityPage 文件存在', fs.existsSync(path.join(v2Dir, 'DevicePage.kt')) && fs.existsSync(path.join(v2Dir, 'ActivityPage.kt')));
+
+  // 2) 首页：家庭状态 + 最紧急按钮 + 设备卡（不堆旧式开关）
+  must('Z 首页家庭状态卡：在线/受限/当前模式/倒计时/立即恢复', home, /"家庭状态"[\s\S]{0,900}ReleaseRules\.familyMode[\s\S]{0,900}"在线设备"[\s\S]{0,600}"受限设备"[\s\S]{0,600}"当前模式"[\s\S]{0,1600}ReleaseRules\.releaseSummary[\s\S]{0,1600}"立即恢复"/);
+  must('Z 首页快捷操作：临时全放行（确认→分钟选择）/恢复全部限制（确认）/一键全封锁（弱化+二次确认）', home, /"临时全放行"[\s\S]{0,900}chooseReleaseMinutes[\s\S]{0,1200}confirm\([\s\S]{0,800}host\.tempAllowAllDevices[\s\S]{0,1600}"恢复全部限制"[\s\S]{0,700}confirm\([\s\S]{0,500}host\.blockAllDevices[\s\S]{0,1600}"一键全封锁"[\s\S]{0,900}confirm\([\s\S]{0,700}confirm\([\s\S]{0,500}host\.blockAllDevices/);
+  check('Z 临时放行时长选项：15/30/60 分钟或直到手动恢复', /"15 分钟"/.test(home) && /"30 分钟"/.test(home) && /"1 小时"/.test(home) && /"直到手动恢复"/.test(home) && /listOf<Int\?>\(15, 30, 60, null\)/.test(home));
+  check('Z 首页所有解除限制都有确认（临时全放行/单台放行/立即恢复）', (home.match(/confirm\(/g) || []).length >= 6 && /立即恢复[\s\S]{0,500}confirm\(/.test(home) && /"临时全放行"[\s\S]{0,900}confirm\(/.test(home) && /"临时放行"[\s\S]{0,900}confirm\(/.test(home));
+  must('Z 首页设备卡：名称/在线/当前策略/剩余/临时放行/单独封锁/查看详情', home, /private fun deviceCard[\s\S]{0,4500}"当前策略："[\s\S]{0,800}remaining[\s\S]{0,900}"临时放行"[\s\S]{0,600}host\.tempAllowDevices[\s\S]{0,900}"单独封锁"[\s\S]{0,500}host\.blockDevices[\s\S]{0,600}"查看详情"[\s\S]{0,200}openDeviceDetail/);
+  must('Z 首页今日摘要用真实数据，无数据=暂无数据', home, /"今日摘要"[\s\S]{0,1200}realSummary[\s\S]{0,900}暂无数据[\s\S]{0,800}AlertStore\.list/);
+  must('Z 首页最近 5 条动态来自 AlertStore 并点击切动态 Tab', home, /take\(5\)[\s\S]{0,1200}host\.selectTab\(3\)/);
+  mustNot('Z 首页不再堆旧式快捷开关（quickAction）', home, /quickAction\(/);
+
+  // 3) 设备 Tab
+  check('Z DevicePage 单设备列表：在线/策略/剩余/临时放行/单独封锁/查看详情', /object DevicePage/.test(device) && /在线状态：/.test(device) && /当前策略：/.test(device) && /剩余放行时间/.test(device) && /"临时放行"/.test(device) && /"单独封锁"/.test(device) && /"查看详情"/.test(device) && /host\.tempAllowDevices/.test(device) && /host\.blockDevices/.test(device));
+  check('Z DevicePage 空态：添加设备（不伪造设备）', /"还没有设备"/.test(device) && /host\.openAddDevice\(\)/.test(device) && /HomePage\.displayDevices/.test(device));
+  must('Z DevicePage 刷新按模式（云端/LAN-only 本地）', device, /refreshDevicesForCurrentMode\(\)/);
+
+  // 4) 动态 Tab
+  check('Z ActivityPage 展示事件流（AlertStore）并说明实时网址/应用请求未接入', /object ActivityPage/.test(activity) && /AlertStore\.list\(AlertRules\.FILTER_ALL\)/.test(activity) && /实时网址\/应用请求流暂未接入，当前展示设备事件记录。/.test(activity));
+  check('Z ActivityPage 按设备/类型筛选', /selectedDeviceId/.test(activity) && /selectedType/.test(activity) && /全部设备/.test(activity) && /全部类型/.test(activity) && /host\.refreshCurrentTab\(\)/.test(activity));
+  check('Z ActivityPage 复用事件已读/ACK/提醒中心（不重复造）', /host\.markEventRead\(event\.eventId\)/.test(activity) && /showDetail\(ctx, host, event\)/.test(activity) && /host\.openAlertCenter\(\)/.test(activity) && /host\.refreshEventsFromCloud\(\)/.test(activity));
+  check('Z ActivityPage 空态不伪造动态/网址', /"暂无动态"/.test(activity) && /"设备有事件时会显示在这里。"/.test(activity) && !/https?:\/\//.test(activity) && !/example\.com|网址列表|请求列表/.test(activity));
+  must('Z MainActivity markEventRead：本地已读 + AckQueue + 尽力同步', main, /fun markEventRead\(eventId: String\)[\s\S]{0,700}AckQueue\.enqueue\(this, listOf\(eventId\)\)[\s\S]{0,500}V2RealRepository\.ackEvent\(eventId\)/);
+  must('Z MainActivity refreshEventsFromCloud 复用 EventSync 补齐', main, /fun refreshEventsFromCloud\(\)[\s\S]{0,500}lastEventSyncMs = 0L[\s\S]{0,200}syncEventsFromCloud\(\)/);
+
+  // 5) 管控/我的保留与新增说明
+  check('Z 管控保留断网/限时放行/答题/应用分类 + 答题放行配置入口', /"断网"/.test(control) && /"限时放行"/.test(control) && /"开启答题"/.test(control) && /"关闭答题"/.test(control) && /"应用与分类"/.test(control) && /"答题放行配置"/.test(control));
+  check('Z 我的新增家庭与成员/隐私与日志保留（静态说明，不造假数据）', /"家庭与成员"/.test(profile) && /"隐私与日志保留"/.test(profile) && /成员邀请与角色设置正在准备中/.test(profile) && /具体期限以购买时提供的服务说明为准/.test(profile));
+  check('Z 我的保留修改密码/帮助/隐藏开发者入口', /"修改密码"/.test(profile) && /"帮助"/.test(profile) && /"忘记密码：目前请联系购买渠道或客服协助重置密码。"/.test(profile) && /versionTaps/.test(profile));
+
+  // 6) 紧急操作实现（MainActivity/ReleaseRules）
+  must('Z MainActivity 批量临时全放行/恢复/单台动作方法', main, /fun tempAllowAllDevices\(minutes: Int\?\)[\s\S]{0,800}fun tempAllowDevices\(deviceIds: List<String>, minutes: Int\?\)[\s\S]{0,700}fun blockAllDevices\(\)[\s\S]{0,600}fun blockDevices\(deviceIds: List<String>\)/);
+  must('Z runBatchDevices 走 TransportRouter 且仅成功后更新倒计时/受限状态', main, /private fun runBatchDevices\([\s\S]{0,1500}TransportRouter\.execute\(this@MainActivity, id, action, params\)[\s\S]{0,1400}if \(success\.isNotEmpty\(\)\)[\s\S]{0,900}ReleaseRules\.untilMs\(now, releaseMinutes\)/);
+  must('Z 临时放行到期/倒计时 ticker 自动清理并刷新首页/设备页', main, /private fun startReleaseTicker\(\)[\s\S]{0,700}filterValues \{ it != ReleaseRules\.UNTIL_MANUAL && it <= now \}[\s\S]{0,900}hasActive[\s\S]{0,400}tabIndex == 0 \|\| tabIndex == 1[\s\S]{0,200}switchTab\(tabIndex\)/);
+  must('Z ReleaseRules：倒计时/手动恢复/家庭模式/策略/严重级别/拦截放行映射', rules, /fun remainingLabel\([\s\S]{0,700}fun familyMode\([\s\S]{0,700}fun policyLabel\([\s\S]{0,900}fun severityLabel\([\s\S]{0,700}fun eventActionLabel\(/);
+  check('Z ReleaseRules JVM 单测覆盖（倒计时/手动/家庭模式/映射）', fs.existsSync(A('app/src/test/java/com/kidscloud/app/v2/ReleaseRulesTest.kt')) && /untilAndRemainingCountdown/.test(read('app/src/test/java/com/kidscloud/app/v2/ReleaseRulesTest.kt')) && /manualReleaseHasNoCountdown/.test(read('app/src/test/java/com/kidscloud/app/v2/ReleaseRulesTest.kt')) && /familyModeDerivation/.test(read('app/src/test/java/com/kidscloud/app/v2/ReleaseRulesTest.kt')) && /severityAndActionMapping/.test(read('app/src/test/java/com/kidscloud/app/v2/ReleaseRulesTest.kt')));
+  must('Z JVM runner 纳入 ReleaseRules 与单测', read('../tests/android/run-jvm-tests.sh'), /v2\/ReleaseRules\.kt[\s\S]{0,4000}v2\/ReleaseRulesTest\.kt[\s\S]{0,6000}ReleaseRulesTest/);
+  must('Z 登出/清理账号缓存时清空临时放行状态', main, /private fun clearAccountScopedCaches\(\)[\s\S]{0,1800}DemoV2Data\.tempReleaseUntilMs\.clear\(\)/);
+
+  // 7) 保留 REST online 兜底（不覆盖）
+  must('Z 设备在线兜底保留：MQTT 明确状态优先，缺失/过期用后端 REST online', main, /val connection = status\?\.toConnection\(now\)[\s\S]{0,700}DeviceConnection\.ONLINE -> true[\s\S]{0,300}DeviceConnection\.OFFLINE -> false[\s\S]{0,300}else -> info\.online/);
+
+  // 8) 主流程无技术术语（新增页面纳入扫描）
+  const files = ['HomePage.kt', 'DevicePage.kt', 'ControlPage.kt', 'ActivityPage.kt', 'ProfilePage.kt', 'MainActivity.kt', 'DeviceDetailActivity.kt'];
+  const offenders = [];
+  for (const rel of files) {
+    const literals = v2Read(rel).match(/"(?:[^"\\]|\\.)*"/g) || [];
+    for (const src of literals) {
+      if (/mqtt|服务器|演示|示例|局域网直连/i.test(src)) offenders.push(rel + ': ' + src.slice(0, 50));
+    }
+  }
+  check('Z 5 Tab 主流程文案无 MQTT/服务器/演示/示例/局域网直连', offenders.length === 0, offenders.join('; '));
+} catch (e) {
+  bad('Z. 批次11（5 Tab 信息架构）检查', String(e.message || e));
 }
 
 // ---------------------------------------------------------------------------

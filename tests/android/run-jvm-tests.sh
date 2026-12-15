@@ -190,6 +190,7 @@ MAIN_SOURCES=(
     "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/TelemetryModels.kt"
     "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/CloudActionCatalog.kt"
     "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/PasswordChangeRules.kt"
+    "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/ReleaseRules.kt"
     "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/CloudApiModels.kt"
     "$APP_DIR/app/src/main/java/com/kidscloud/app/v2/EventSyncRules.kt"
     "$APP_DIR/app/src/main/java/com/kidscloud/app/lan/LanModels.kt"
@@ -207,6 +208,7 @@ TEST_SOURCES=(
     "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/TelemetryModelsTest.kt"
     "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/CloudActionCatalogTest.kt"
     "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/PasswordChangeRulesTest.kt"
+    "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/ReleaseRulesTest.kt"
     "$APP_DIR/app/src/test/java/com/kidscloud/app/v2/EventSyncRulesTest.kt"
     "$APP_DIR/app/src/test/java/com/kidscloud/app/lan/LanModelsTest.kt"
     "$APP_DIR/app/src/test/java/com/kidscloud/app/lan/RawLanTransportTest.kt"
@@ -252,6 +254,7 @@ set +e
     com.kidscloud.app.v2.TelemetryModelsTest \
     com.kidscloud.app.v2.CloudActionCatalogTest \
     com.kidscloud.app.v2.PasswordChangeRulesTest \
+    com.kidscloud.app.v2.ReleaseRulesTest \
     com.kidscloud.app.v2.EventSyncRulesTest \
     com.kidscloud.app.lan.LanModelsTest \
     com.kidscloud.app.lan.RawLanTransportTest \
