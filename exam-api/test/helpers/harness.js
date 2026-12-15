@@ -20,8 +20,9 @@ const OTA_APPVER = fileURLToPath(new URL('../../../admin-api/sql/005_ota_appver.
 const TELEMETRY_CATEGORIES = fileURLToPath(new URL('../../../admin-api/sql/006_telemetry_categories.sql', import.meta.url));
 const PARENTS_NICKNAME = fileURLToPath(new URL('../../../admin-api/sql/007_parents_nickname.sql', import.meta.url));
 const COMMAND_JOBS_OTA = fileURLToPath(new URL('../../../admin-api/sql/008_command_jobs_ota_job.sql', import.meta.url));
+const REGISTER_RATE = fileURLToPath(new URL('../../../admin-api/sql/009_register_rate.sql', import.meta.url));
 
-export const SCHEMA_FILES = [CORE, ADMIN, V15, EXAM, TELEMETRY, OTA_APPVER, TELEMETRY_CATEGORIES, PARENTS_NICKNAME, COMMAND_JOBS_OTA];
+export const SCHEMA_FILES = [CORE, ADMIN, V15, EXAM, TELEMETRY, OTA_APPVER, TELEMETRY_CATEGORIES, PARENTS_NICKNAME, COMMAND_JOBS_OTA, REGISTER_RATE];
 export const EXAM_SQL_PATH = EXAM;
 export const TEST_ENV = Object.freeze({
   NODE_ENV: 'test',
