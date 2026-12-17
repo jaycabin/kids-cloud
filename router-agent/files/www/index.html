@@ -41,7 +41,7 @@
         <button class="nav-item" data-tab="cloud">云端</button>
         <button class="nav-item" data-tab="logs">日志</button>
         <button class="nav-item" data-tab="system">系统</button>
-        <a class="nav-item" href="/cgi-bin/luci" target="_blank" rel="noopener">高级设置 ↗</a>
+        <button class="nav-item" data-tab="advanced">高级设置</button>
       </nav>
       <button id="logout" class="logout" type="button">退出登录</button>
     </aside>
@@ -53,6 +53,11 @@
         <div class="panel">
           <div class="panel-head"><h3>答题状态</h3><span id="state-badge" class="badge">-</span></div>
           <p id="state-line" class="muted">-</p>
+        </div>
+        <div class="panel">
+          <div class="panel-head"><h3>上网识别</h3><span id="online-badge" class="badge">-</span></div>
+          <div id="online-cards" class="cards compact"></div>
+          <p id="online-line" class="muted small">-</p>
         </div>
       </section>
 
@@ -115,6 +120,36 @@
             <tbody id="bank-body"><tr><td colspan="3" class="muted">加载中…</td></tr></tbody>
           </table>
         </div>
+        <div class="panel">
+          <div class="panel-head"><h3>题库统计</h3><span id="bank-total" class="badge">-</span></div>
+          <div id="bank-summary" class="stat-grid"></div>
+          <p id="bank-note" class="muted small">-</p>
+        </div>
+        <form id="bank-form" class="panel">
+          <h3>导入题库</h3>
+          <div class="grid2">
+            <label>年级
+              <select id="bank-grade">
+                <option value="g1">小学一年级</option><option value="g2">小学二年级</option>
+                <option value="g3">小学三年级</option><option value="g4">小学四年级</option>
+                <option value="g5" selected>小学五年级</option><option value="g6">小学六年级</option>
+                <option value="g7">初一</option><option value="g8">初二</option><option value="g9">初三</option>
+                <option value="g10">高一</option><option value="g11">高二</option><option value="g12">高三</option>
+                <option value="guest">访客</option>
+              </select>
+            </label>
+            <label>从文件导入<input id="bank-file" type="file" accept=".json,.csv,application/json,text/csv"></label>
+          </div>
+          <label>题库 JSON（≤500 题 / 64KB）
+            <textarea id="bank-json" rows="8" placeholder='{"version":1,"questions":[{"id":"g5m1001","text":"...","options":["A项","B项","C项","D项"],"answer":"A"}]}'></textarea>
+          </label>
+          <div class="row spread">
+            <button class="btn primary" type="submit">校验并导入</button>
+            <button class="btn" type="button" id="bank-export">导出当前年级题库</button>
+            <button class="btn danger" type="button" id="bank-delete">清除该年级题库</button>
+          </div>
+          <p id="bank-result" class="muted small">支持 JSON（格式见 docs/bank-spec-v0.md）；导入后立即生效。</p>
+        </form>
       </section>
 
       <section id="tab-grades" class="tab">
@@ -172,6 +207,17 @@
 
       <section id="tab-system" class="tab">
         <h2>系统</h2>
+        <div class="panel" id="qr-panel">
+          <div class="panel-head"><h3>绑定二维码</h3><button class="btn ghost small" type="button" id="qr-refresh">刷新</button></div>
+          <div class="qr-wrap"><img id="qr-img" alt="绑定二维码" class="qr-img"></div>
+          <p id="qr-payload" class="mono small"></p>
+          <div class="row spread">
+            <button class="btn" type="button" id="qr-copy">复制内容</button>
+            <button class="btn" type="button" id="qr-download">下载 SVG</button>
+            <button class="btn danger" type="button" id="qr-rotate">换码（旧码作废）</button>
+          </div>
+          <p id="qr-bind" class="muted small"></p>
+        </div>
         <form id="root-form" class="panel">
           <h3>路由器 root 密码</h3>
           <p class="muted small">用于「高级设置（LuCI）」与 SSH 登录。设置后用 root + 该密码登录 LuCI。</p>
@@ -184,11 +230,78 @@
           <button id="reboot-btn" class="btn danger" type="button">重启</button>
         </div>
       </section>
+      <section id="tab-advanced" class="tab">
+        <h2>高级设置</h2>
+        <p class="muted small">防火墙、DHCP/DNS、接口路由、软件包、服务、系统信息和诊断已全部内置，不再需要 LuCI。</p>
+        <div id="adv-msg" class="adv-msg hidden"></div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>防火墙与端口转发</h3><button class="btn ghost small" data-adv="fw" type="button">刷新</button></div>
+          <div id="fw-summary" class="muted small">加载中…</div>
+          <div class="table-wrap"><table class="table"><thead><tr><th>名称</th><th>协议</th><th>外部端口</th><th>内部地址</th><th>内部端口</th><th></th></tr></thead><tbody id="fw-redirects"></tbody></table></div>
+          <div class="adv-form">
+            <input id="fw-name" placeholder="名称（如 NAS）">
+            <select id="fw-proto"><option value="tcp">TCP</option><option value="udp">UDP</option><option value="tcpudp">TCP+UDP</option></select>
+            <select id="fw-src"><option value="wan">wan</option></select>
+            <select id="fw-dest"><option value="lan">lan</option></select>
+            <input id="fw-sport" placeholder="外部端口，如 8443">
+            <input id="fw-ip" placeholder="内部 IP，如 192.168.1.10">
+            <input id="fw-dport" placeholder="内部端口（可空）">
+            <button class="btn primary small" type="button" id="fw-add">添加转发</button>
+          </div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>DHCP 与 DNS</h3><button class="btn ghost small" data-adv="dhcp" type="button">刷新</button></div>
+          <div class="adv-form">
+            <label>地址池起始<input id="dhcp-start" type="number" min="1" max="250"></label>
+            <label>数量<input id="dhcp-limit" type="number" min="1" max="250"></label>
+            <label>租期<input id="dhcp-lease" placeholder="12h"></label>
+            <label>本地域名<input id="dhcp-domain" placeholder="lan"></label>
+            <button class="btn primary small" id="dhcp-save" type="button">保存 DHCP</button>
+          </div>
+          <h4>静态地址租约</h4>
+          <div class="table-wrap"><table class="table"><thead><tr><th>名称</th><th>MAC</th><th>IP</th><th></th></tr></thead><tbody id="dhcp-hosts"></tbody></table></div>
+          <div class="adv-form"><input id="host-name" placeholder="主机名"><input id="host-mac" placeholder="MAC，如 aa:bb:cc:dd:ee:ff"><input id="host-ip" placeholder="IP，如 192.168.1.50"><button class="btn primary small" id="host-add" type="button">添加静态租约</button></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>接口与路由</h3><button class="btn ghost small" data-adv="net" type="button">刷新</button></div>
+          <div id="net-summary" class="muted small"></div>
+          <div class="adv-form"><label>LAN 地址<input id="lan-ip" placeholder="192.168.1.1"></label><label>子网掩码<input id="lan-mask" placeholder="255.255.255.0"></label><button class="btn primary small" id="lan-save" type="button">保存 LAN（会重载网络）</button></div>
+          <h4>路由表</h4><pre id="net-routes" class="log small-pre"></pre>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>软件包</h3><div><button class="btn ghost small" id="pkg-update" type="button">更新列表</button><button class="btn ghost small" data-adv="pkg" type="button">刷新</button></div></div>
+          <div class="adv-form"><input id="pkg-name" placeholder="包名，如 tcpdump-mini"><button class="btn primary small" id="pkg-install" type="button">安装</button></div>
+          <p class="muted small">安装需要路由器能访问 opkg 源；已安装：</p>
+          <div id="pkg-list" class="pkg-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>服务（开机启动）</h3><button class="btn ghost small" data-adv="svc" type="button">刷新</button></div>
+          <div id="svc-list" class="pkg-list"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>系统信息</h3><button class="btn ghost small" data-adv="system" type="button">刷新</button></div>
+          <div class="adv-form"><label>主机名<input id="sys-hostname" placeholder="OpenWrt"></label><label>时区<input id="sys-timezone" placeholder="CST-8"></label><label>时区名<input id="sys-zonename" placeholder="Asia/Shanghai"></label><label>NTP 服务器<input id="sys-ntp" placeholder="ntp.aliyun.com ntp.ntsc.ac.cn"></label><button class="btn primary small" id="sys-save" type="button">保存系统设置</button></div>
+          <p id="sys-info" class="muted small"></p>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><h3>网络诊断</h3></div>
+          <div class="adv-form"><input id="diag-host" placeholder="目标 IP 或域名，如 223.5.5.5"><select id="diag-count"><option value="3">3 次</option><option value="1">1 次</option><option value="5">5 次</option></select><button class="btn primary small" id="diag-run" type="button">Ping</button></div>
+          <pre id="diag-out" class="log small-pre"></pre>
+        </div>
+      </section>
     </main>
   </div>
 
   <div id="toast" class="toast hidden"></div>
 
   <script src="app.js" defer></script>
+  <script src="advanced.js" defer></script>
 </body>
 </html>

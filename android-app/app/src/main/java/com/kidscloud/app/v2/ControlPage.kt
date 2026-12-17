@@ -55,7 +55,6 @@ object ControlPage {
         root.addView(netCard(ctx, host, selected))
         root.addView(quizCard(ctx, host, selected))
         root.addView(appsCard(ctx, host, selected))
-        root.addView(quizConfigCard(ctx))
         return page
     }
 
@@ -131,6 +130,28 @@ object ControlPage {
         unlock.setOnClickListener { chooseMinutes(ctx, "临时放行多久？") { minutes -> host.quickAction(device.id, "quiz.unlock", minutes) } }
         unlockRow.addView(unlock)
         card.addView(unlockRow)
+        card.addView(V2.caption(ctx, "奖励规则 · 放行期间（点按钮选首次通过的基础时长）"))
+        val ruleRow = V2.row(ctx)
+        ruleRow.setPadding(0, V2.dp(ctx, 6f), 0, 0)
+        val strict = V2.btn(ctx, "放行中禁答", V2.BtnStyle.SOFT)
+        strict.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 42f), 1f)
+        strict.setOnClickListener {
+            chooseMinutes(ctx, "首次通过奖励时长（禁答模式）") { minutes ->
+                host.quickAction(device.id, "quiz.policy.set", minutes, "block")
+            }
+        }
+        ruleRow.addView(strict)
+        ruleRow.addView(V2.space(ctx, 8f))
+        val halveBtn = V2.btn(ctx, "可答 · 奖励减半", V2.BtnStyle.OUTLINE)
+        halveBtn.layoutParams = LinearLayout.LayoutParams(0, V2.dp(ctx, 42f), 1f)
+        halveBtn.setOnClickListener {
+            chooseMinutes(ctx, "首次通过奖励时长（减半模式）") { minutes ->
+                host.quickAction(device.id, "quiz.policy.set", minutes, "halve")
+            }
+        }
+        ruleRow.addView(halveBtn)
+        card.addView(ruleRow)
+        card.addView(V2.caption(ctx, "禁答：放行期间不能答题，到期后再答恢复完整时长；减半：放行中也可答，奖励 30→15→7.5…（最低 1 分钟，本轮封顶 2 倍基础时长），到期后再答恢复完整时长"))
         return card
     }
 
@@ -151,29 +172,6 @@ object ControlPage {
     }
 
     /** 简单时长选择（15/30/60/120 分钟），不出现复杂时间控件。 */
-    /** 答题放行配置入口（说明每次放行时长选择；不保存长期规则，不伪造配置）。 */
-    private fun quizConfigCard(ctx: Activity): View {
-        val card = V2.card(ctx)
-        card.isClickable = true
-        card.setOnClickListener {
-            AlertDialog.Builder(ctx)
-                .setTitle("答题放行配置")
-                .setMessage("临时放行时长在每次「临时放行」时选择：15 分钟、30 分钟、1 小时或 2 小时。\n\n当前不保存长期自动放行规则。")
-                .setPositiveButton("知道了", null)
-                .show()
-        }
-        val row = V2.row(ctx)
-        row.addView(V2.logo(ctx, "答", R.color.v2_cat_study, 40f))
-        val col = V2.column(ctx)
-        col.setPadding(V2.dp(ctx, 12f), 0, 0, 0)
-        col.addView(V2.text(ctx, "答题放行配置", 16f, V2.color(ctx, R.color.v2_text_1), bold = true))
-        col.addView(V2.caption(ctx, "查看临时放行时长说明"))
-        row.addView(col, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        row.addView(V2.text(ctx, "›", 22f, V2.color(ctx, R.color.v2_text_3)))
-        card.addView(row)
-        return card
-    }
-
     private fun chooseMinutes(ctx: Activity, title: String, onPick: (Int) -> Unit) {
         val options = arrayOf("15 分钟", "30 分钟", "1 小时", "2 小时")
         val minutes = intArrayOf(15, 30, 60, 120)

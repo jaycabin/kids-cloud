@@ -28,13 +28,31 @@ export KIDS_LIB_DIR
 . "$KIDS_LIB_DIR/lib.sh"
 . "$KIDS_LIB_DIR/validate.sh"
 . "$KIDS_LIB_DIR/state.sh"
+. "$KIDS_LIB_DIR/bank.sh"
+. "$KIDS_LIB_DIR/sysops.sh"
 
 config_load
 
 TOKEN_FILE=${KIDS_PAIR_TOKEN_FILE:-/etc/kids-remote/pair.token}
 
+http_reason() {
+	case "${1:-}" in
+		200) printf 'OK' ;;
+		400) printf 'Bad Request' ;;
+		401) printf 'Unauthorized' ;;
+		403) printf 'Forbidden' ;;
+		404) printf 'Not Found' ;;
+		405) printf 'Method Not Allowed' ;;
+		409) printf 'Conflict' ;;
+		413) printf 'Payload Too Large' ;;
+		429) printf 'Too Many Requests' ;;
+		503) printf 'Service Unavailable' ;;
+		*) printf 'Error' ;;
+	esac
+}
+
 reply() {
-	printf 'Status: %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1"
+	printf 'Status: %s %s\r\nContent-Type: application/json; charset=utf-8\r\n' "$1" "$(http_reason "$1")"
 	printf 'Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n%s\n' "$2"
 	exit 0
 }
@@ -75,7 +93,9 @@ body=''
 if [ "$method" = POST ]; then
 	len=${CONTENT_LENGTH:-0}
 	case "$len" in '' | *[!0-9]*) len=0 ;; esac
-	[ "$len" -le 8192 ] || err_json body_too_large 413
+	_max=8192
+	[ "$op" = 'bank.import' ] && _max=65536
+	[ "$len" -le "$_max" ] || err_json body_too_large 413
 	[ "$len" -gt 0 ] && body=$(head -c "$len" 2>/dev/null)
 fi
 
@@ -142,6 +162,45 @@ case "$_auth" in Bearer\ *) _auth=${_auth#Bearer } ;; esac
 
 # --- 读接口 ------------------------------------------------------------------
 case "$op" in
+	pair.qr)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_pairkey=$(uci -q get kids-remote.main.pair_key 2>/dev/null)
+		[ -n "$_pairkey" ] || _pairkey=$(cat /etc/kids-remote/pair_key 2>/dev/null)
+		[ -n "$_pairkey" ] || err_json pair_not_configured 409
+		_lan_ip=$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{print $2; exit}')
+		_lan_ip=${_lan_ip%/*}
+		_payload="kidscloud://pair?v=1&d=${DEVICE_ID}&k=${_pairkey}&i=${_lan_ip}"
+		ok_json ",\"payload\":\"$(esc "$_payload")\",\"device_id\":\"$(esc "${DEVICE_ID:-}")\",\"lan_ip\":\"$(esc "$_lan_ip")\",\"pair_key_sha256\":\"$(printf '%s' "$_pairkey" | sha256sum 2>/dev/null | cut -c1-64)\""
+		;;
+	pair.qr.png)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_pairkey=$(uci -q get kids-remote.main.pair_key 2>/dev/null)
+		[ -n "$_pairkey" ] || _pairkey=$(cat /etc/kids-remote/pair_key 2>/dev/null)
+		[ -n "$_pairkey" ] || err_json pair_not_configured 409
+		command -v qrencode >/dev/null 2>&1 || err_json qrencode_missing 503
+		_lan_ip=$(ip -4 addr show br-lan 2>/dev/null | awk '/inet /{print $2; exit}')
+		_lan_ip=${_lan_ip%/*}
+		_payload="kidscloud://pair?v=1&d=${DEVICE_ID}&k=${_pairkey}&i=${_lan_ip}"
+		printf 'Status: 200 OK\r\nContent-Type: image/svg+xml\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n\r\n'
+		qrencode -t SVG -o - -s 8 -m 2 "$_payload" 2>/dev/null
+		exit 0
+		;;
+	pair.rotate)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_newkey=$(openssl rand -hex 16 2>/dev/null)
+		[ -n "$_newkey" ] || _newkey=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+		[ -n "$_newkey" ] || err_json pair_unavailable 503
+		uci set "kids-remote.main.pair_key=$_newkey" 2>/dev/null
+		uci commit kids-remote 2>/dev/null || true
+		printf '%s\n' "$_newkey" >/etc/kids-remote/pair_key 2>/dev/null
+		chmod 600 /etc/kids-remote/pair_key 2>/dev/null || true
+		_newtok=$(openssl rand -hex 16 2>/dev/null)
+		[ -n "$_newtok" ] || _newtok=$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')
+		printf '%s\n' "$_newtok" >"$TOKEN_FILE" 2>/dev/null
+		chmod 600 "$TOKEN_FILE" 2>/dev/null || true
+		_payload="kidscloud://pair?v=1&d=${DEVICE_ID}&k=${_newkey}"
+		ok_json ",\"payload\":\"$(esc "$_payload")\",\"rotated\":true,\"token\":\"$(esc "$_newtok")\""
+		;;
 	status)
 		[ "$method" = GET ] || err_json invalid_method 405
 		state_init >/dev/null 2>&1
@@ -203,7 +262,19 @@ case "$op" in
 		state_init >/dev/null 2>&1
 		state_load 2>/dev/null
 		# F21：enabled 以运行态 state.json 为单一真相源（UCI 仅初始化/持久化参考）；与 state_summary_json 保持一致
-		ok_json ",\"state\":$(state_summary_json),\"enabled\":$S_QUIZ_ENABLED,\"unlock_minutes\":$(uci -q get kids-remote.main.quiz_unlock_minutes || echo 30),\"per_round\":$(uci -q get kids-remote.main.quiz_questions_per_round || echo 5),\"required\":$(uci -q get kids-remote.main.quiz_questions_required || echo 5),\"default_grade\":\"$(esc "$(uci -q get kids-remote.main.quiz_default_grade || echo g5)")\",\"portal_enabled\":$(uci -q get kids-remote.main.quiz_portal_enabled || echo 1)"
+		_rwm=$(uci -q get kids-remote.main.quiz_reward_mode 2>/dev/null || echo block)
+		case "$_rwm" in block | halve) : ;; *) _rwm=block ;; esac
+		_dym=$(uci -q get kids-remote.main.quiz_dynamic_mode 2>/dev/null || echo all)
+		case "$_dym" in all | off) : ;; *) _dym=all ;; esac
+		_dcount=0
+		_dday=$(date +%Y%m%d 2>/dev/null || echo 0)
+		if [ -r /etc/kids-remote/difficulty.state ]; then
+			_dd=$(sed -n 's/^day=//p' /etc/kids-remote/difficulty.state 2>/dev/null | head -n 1)
+			_dc=$(sed -n 's/^count=//p' /etc/kids-remote/difficulty.state 2>/dev/null | head -n 1)
+			if [ "$_dd" = "$_dday" ]; then case "$_dc" in '' | *[!0-9]*) : ;; *) _dcount=$_dc ;; esac; fi
+		fi
+		_rwm_base=$(uci -q get kids-remote.main.quiz_unlock_minutes 2>/dev/null || echo 30)
+		ok_json ",\"state\":$(state_summary_json),\"enabled\":$S_QUIZ_ENABLED,\"unlock_minutes\":$_rwm_base,\"reward_mode\":\"$_rwm\",\"dynamic_mode\":\"$_dym\",\"difficulty_escalation\":$(uci -q get kids-remote.main.difficulty_escalation 2>/dev/null || echo 1),\"difficulty_max_boost\":$(uci -q get kids-remote.main.difficulty_max_boost 2>/dev/null || echo 4),\"difficulty_round_today\":$_dcount,\"reward_base_seconds\":$((_rwm_base * 60)),\"max_unlock_minutes\":$(uci -q get kids-remote.main.max_unlock_minutes 2>/dev/null || echo 240),\"per_round\":$(uci -q get kids-remote.main.quiz_questions_per_round || echo 5),\"required\":$(uci -q get kids-remote.main.quiz_questions_required || echo 5),\"default_grade\":\"$(esc "$(uci -q get kids-remote.main.quiz_default_grade || echo g5)")\",\"portal_enabled\":$(uci -q get kids-remote.main.quiz_portal_enabled || echo 1)"
 		;;
 	grade.get)
 		[ "$method" = GET ] || err_json invalid_method 405
@@ -250,6 +321,79 @@ case "$op" in
 			done
 		fi
 		ok_json ",\"count\":$_cnt"
+		;;
+	bank.delete)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_grade=''
+		case "$query" in *grade=*) _grade=${query#*grade=}; _grade=${_grade%%&*} ;; esac
+		[ -n "$_grade" ] || err_json invalid_grade 400
+		bank_grade_ok "$_grade" || err_json invalid_grade 400
+		_f=$(bank_file "$_grade")
+		[ -f "$_f" ] || err_json bank_not_found 404
+		rm -f "$_f" 2>/dev/null || err_json write_failed 500
+		ok_json ",\"grade\":\"$_grade\",\"deleted\":true,$(bank_stats_json)"
+		;;
+	bind.qr)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_bcode=$(uci -q get kids-remote.main.bind_code 2>/dev/null)
+		[ -n "$_bcode" ] || _bcode=$(cat /etc/kids-remote/bind_code 2>/dev/null)
+		[ -n "$_bcode" ] || err_json bind_not_configured 409
+		_payload="kidscloud://bind?v=1&d=${DEVICE_ID}&c=${_bcode}"
+		ok_json ",\"payload\":\"$(esc "$_payload")\",\"device_id\":\"$(esc "${DEVICE_ID:-}")\""
+		;;
+	bank.stats)
+		[ "$method" = GET ] || err_json invalid_method 405
+		ok_json ",$(bank_stats_json)"
+		;;
+	bank.import)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_grade=''
+		case "$query" in *grade=*) _grade=${query#*grade=}; _grade=${_grade%%&*} ;; esac
+		[ -n "$_grade" ] || _grade=$(uci -q get kids-remote.main.quiz_default_grade 2>/dev/null || echo g5)
+		bank_grade_ok "$_grade" || err_json invalid_grade 400
+		_tmp=$(mktemp /tmp/kids-bank.XXXXXX 2>/dev/null) || _tmp=/tmp/kids-bank.$$
+		printf '%s' "$body" >"$_tmp"
+		_first=$(sed -n '1{s/^[[:space:]]*//;s/^\(.\).*/\1/p}' "$_tmp" 2>/dev/null)
+		if [ "$_first" != "{" ]; then
+			_tmp2="$_tmp.json"
+			if bank_csv_to_json "$_tmp" "$_tmp2" "$_grade"; then
+				rm -f "$_tmp"; _tmp="$_tmp2"
+			else
+				rm -f "$_tmp" "$_tmp2"
+				err_json invalid_csv 400
+			fi
+		fi
+		if bank_import_file "$_grade" "$_tmp"; then
+			rm -f "$_tmp"
+			_sz=$(wc -c <"$(bank_file "$_grade")" 2>/dev/null | tr -d ' ')
+			ok_json ",\"grade\":\"$_grade\",\"questions\":${BANK_N:-0},\"bytes\":${_sz:-0},$(bank_stats_json)"
+		else
+			_err=${BANK_ERR:-invalid_bank}
+			rm -f "$_tmp"
+			err_json "$_err" 400
+		fi
+		;;
+	bank.export)
+		[ "$method" = GET ] || err_json invalid_method 405
+		_grade=''
+		case "$query" in *grade=*) _grade=${query#*grade=}; _grade=${_grade%%&*} ;; esac
+		[ -n "$_grade" ] || _grade=$(uci -q get kids-remote.main.quiz_default_grade 2>/dev/null || echo g5)
+		bank_grade_ok "$_grade" || err_json invalid_grade 400
+		_f=$(bank_file "$_grade")
+		[ -f "$_f" ] || err_json bank_not_found 404
+		reply 200 "$(cat "$_f")"
+		;;
+	net.online)
+		[ "$method" = GET ] || err_json invalid_method 405
+		state_init >/dev/null 2>&1
+		state_load 2>/dev/null
+		_leases=$(awk 'NF' /tmp/dhcp.leases 2>/dev/null | wc -l | tr -d ' ')
+		_blocked=$(awk 'NF' "$KIDS_STATE_DIR/block-ips.list" 2>/dev/null | wc -l | tr -d ' ')
+		_wan_ip=$(ip -4 addr show eth1 2>/dev/null | awk '/inet /{print $2; exit}')
+		_wan_up=false
+		ip route 2>/dev/null | grep -q '^default' && _wan_up=true
+		_portal=$(uci -q get kids-remote.main.quiz_portal_enabled 2>/dev/null || echo 1)
+		ok_json ",\"state\":$(state_summary_json),\"portal_enabled\":${_portal:-1},\"online_clients\":${_leases:-0},\"blocked_ips\":${_blocked:-0},\"wan_up\":$_wan_up,\"wan_ip\":\"$(esc "$_wan_ip")\""
 		;;
 	quiz.banks)
 		[ "$method" = GET ] || err_json invalid_method 405
@@ -327,12 +471,19 @@ case "$op" in
 		[ "$method" = POST ] || err_json invalid_method 405
 		_en=$(jget '@.enabled'); _um=$(jget '@.unlock_minutes')
 		_pr=$(jget '@.per_round'); _rq=$(jget '@.required'); _dg=$(jget '@.default_grade')
+		_rwm=$(jget '@.reward_mode')
+		_dym=$(jget '@.dynamic_mode')
+		_de=$(jget '@.difficulty_escalation'); _db=$(jget '@.difficulty_max_boost')
 		# 先完整校验，再改运行态/UCI（避免半更新）
 		[ -z "$_en" ] || case "$_en" in 0 | 1) : ;; *) err_json invalid_enabled ;; esac
 		if [ -n "$_um" ]; then valid_uint_range "$_um" 1 240 || err_json invalid_minutes; fi
 		if [ -n "$_pr" ]; then valid_uint_range "$_pr" 1 20 || err_json invalid_round; fi
 		if [ -n "$_rq" ]; then valid_uint_range "$_rq" 1 20 || err_json invalid_required; fi
 		if [ -n "$_dg" ]; then valid_grade "$_dg" || err_json invalid_grade; fi
+		if [ -n "$_rwm" ]; then case "$_rwm" in block | halve) : ;; *) err_json invalid_reward_mode 400 ;; esac; fi
+		if [ -n "$_dym" ]; then case "$_dym" in all | off) : ;; *) err_json invalid_dynamic_mode 400 ;; esac; fi
+		if [ -n "$_de" ]; then case "$_de" in 0 | 1) : ;; *) err_json invalid_difficulty_escalation 400 ;; esac; fi
+		if [ -n "$_db" ]; then valid_uint_range "$_db" 0 6 || err_json invalid_difficulty_max_boost 400; fi
 		# F21：enabled 变更必须同步运行态 state/nft（走 quiz.enable/quiz.disable 动作，持 action.lock），
 		# 不能只写 UCI；否则 enabled=1 不生效、quiz.get 与 state 矛盾。
 		if [ -n "$_en" ]; then
@@ -356,6 +507,10 @@ case "$op" in
 		if [ -n "$_pr" ]; then uci set "kids-remote.main.quiz_questions_per_round=$_pr"; fi
 		if [ -n "$_rq" ]; then uci set "kids-remote.main.quiz_questions_required=$_rq"; fi
 		if [ -n "$_dg" ]; then uci set "kids-remote.main.quiz_default_grade=$_dg"; fi
+		if [ -n "$_rwm" ]; then uci set "kids-remote.main.quiz_reward_mode=$_rwm"; fi
+		if [ -n "$_dym" ]; then uci set "kids-remote.main.quiz_dynamic_mode=$_dym"; fi
+		if [ -n "$_de" ]; then uci set "kids-remote.main.difficulty_escalation=$_de"; fi
+		if [ -n "$_db" ]; then uci set "kids-remote.main.difficulty_max_boost=$_db"; fi
 		uci commit kids-remote || err_json write_failed 500
 		ok_json ',"applied":true'
 		;;
@@ -405,6 +560,96 @@ case "$op" in
 		uci commit kids-remote || err_json write_failed 500
 		( sleep 1; /etc/init.d/kids-remote restart ) >/dev/null 2>&1 &
 		ok_json ',"applied":true'
+		;;
+	fw.get)
+		[ "$method" = GET ] || err_json invalid_method 405
+		ok_json ",$(fw_get_json)"
+		;;
+	fw.redirect.add)
+		[ "$method" = POST ] || err_json invalid_method 405
+		fw_redirect_add || err_json "${SYS_ERR:-failed}" 400
+		ok_json ',"applied":true'
+		;;
+	fw.redirect.del)
+		[ "$method" = POST ] || err_json invalid_method 405
+		fw_redirect_del || err_json "${SYS_ERR:-failed}" 400
+		ok_json ',"deleted":true'
+		;;
+	dhcp.get)
+		[ "$method" = GET ] || err_json invalid_method 405
+		ok_json ",$(dhcp_get_json)"
+		;;
+	dhcp.set)
+		[ "$method" = POST ] || err_json invalid_method 405
+		dhcp_set || err_json "${SYS_ERR:-failed}" 400
+		ok_json ',"applied":true'
+		;;
+	dhcp.host.add)
+		[ "$method" = POST ] || err_json invalid_method 405
+		dhcp_host_add || err_json "${SYS_ERR:-failed}" 400
+		ok_json ',"applied":true'
+		;;
+	dhcp.host.del)
+		[ "$method" = POST ] || err_json invalid_method 405
+		dhcp_host_del || err_json "${SYS_ERR:-failed}" 400
+		ok_json ',"deleted":true'
+		;;
+	net.get)
+		[ "$method" = GET ] || err_json invalid_method 405
+		ok_json ",$(net_get_json)"
+		;;
+	net.lan.set)
+		[ "$method" = POST ] || err_json invalid_method 405
+		net_set_json || err_json "${SYS_ERR:-failed}" 400
+		ok_json ',"applied":true'
+		;;
+	pkg.list)
+		[ "$method" = GET ] || err_json invalid_method 405
+		ok_json ",$(pkg_list_json)"
+		;;
+	pkg.install)
+		[ "$method" = POST ] || err_json invalid_method 405
+		pkg_run install "$(jget '@.name')" || err_json "${SYS_ERR:-failed}" 400
+		ok_json ",\"output\":\"$(esc_nl "$SYS_OUT")\""
+		;;
+	pkg.remove)
+		[ "$method" = POST ] || err_json invalid_method 405
+		pkg_run remove "$(jget '@.name')" || err_json "${SYS_ERR:-failed}" 400
+		ok_json ",\"output\":\"$(esc_nl "$SYS_OUT")\""
+		;;
+	pkg.update)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_out=$(opkg update 2>&1); _rc=$?
+		SYS_OUT=$(printf '%s' "$_out" | tail -n 6 | tr '\n' '|')
+		[ "$_rc" = 0 ] || err_json opkg_update_failed 400
+		ok_json ",\"output\":\"$(esc_nl "$SYS_OUT")\""
+		;;
+	svc.list)
+		[ "$method" = GET ] || err_json invalid_method 405
+		ok_json ",$(svc_list_json)"
+		;;
+	svc.set)
+		[ "$method" = POST ] || err_json invalid_method 405
+		svc_set || err_json "${SYS_ERR:-failed}" 400
+		ok_json ',"applied":true'
+		;;
+	system.get)
+		[ "$method" = GET ] || err_json invalid_method 405
+		ok_json ",$(system_get_json)"
+		;;
+	system.set)
+		[ "$method" = POST ] || err_json invalid_method 405
+		system_set || err_json "${SYS_ERR:-failed}" 400
+		ok_json ',"applied":true'
+		;;
+	diag.ping)
+		[ "$method" = POST ] || err_json invalid_method 405
+		_host=$(jget '@.host'); _cnt=$(jget '@.count')
+		printf '%s' "$_host" | grep -Eq '^[A-Za-z0-9.:-]{1,64}$' || err_json invalid_host 400
+		[ -z "$_cnt" ] && _cnt=3
+		case "$_cnt" in '' | *[!0-9]*) err_json invalid_count 400 ;; esac
+		[ "$_cnt" -ge 1 ] && [ "$_cnt" -le 5 ] || err_json invalid_count 400
+		ok_json ",$(diag_ping_json)"
 		;;
 esac
 

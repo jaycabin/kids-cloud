@@ -99,6 +99,10 @@
         method: 'GET', cache: 'no-store', headers: { Accept: 'application/json' }
       })
       const cfg = await readJson(response)
+      if (cfg && cfg.code === 'already_unlocked') {
+        showAlreadyUnlocked(cfg)
+        return
+      }
       if (cfg && cfg.ok && cfg.exam_mode === 'paper') {
         await loadPaper()
         return
@@ -159,6 +163,10 @@
         showError('invalid_request')
         return
       }
+      if (data.code === 'already_unlocked') {
+        showAlreadyUnlocked(data)
+        return
+      }
       if (data.ok && data.passed) {
         showOnly(els.result)
         els.resultIcon.textContent = '✓'
@@ -210,6 +218,10 @@
         headers: { Accept: 'application/json' }
       })
       const data = await readJson(response)
+      if (data && data.code === 'already_unlocked') {
+        showAlreadyUnlocked(data)
+        return
+      }
       if (!data || !data.ok) {
         showError(data && data.code)
         return
@@ -312,6 +324,10 @@
         showError('invalid_request')
         return
       }
+      if (data.code === 'already_unlocked') {
+        showAlreadyUnlocked(data)
+        return
+      }
       if (data.ok && data.correct !== undefined) {
         showSuccess(data)
         return
@@ -369,10 +385,50 @@
     els.resultIcon.classList.remove('bad')
     els.resultTitle.textContent = '通过，已为你放行'
     els.resultTitle.className = 'result-title ok'
+    var rewardText = ''
+    if (data.reward_seconds !== undefined && data.reward_seconds !== null && Number(data.reward_seconds) >= 0) {
+      var rs = Number(data.reward_seconds)
+      if (rs > 0) rewardText = '；本次奖励 ' + (rs >= 60 ? (Math.round(rs / 6) / 10) + ' 分钟' : rs + ' 秒')
+      if (data.capped) rewardText += '（本轮奖励已达上限）'
+    } else if (data.reward_kind === 'halve' && data.capped) {
+      rewardText = '；本轮奖励已达上限'
+    }
     els.resultDetail.textContent =
-      '答对 ' + data.correct + ' / ' + data.total + ' 题（要求 ' + data.required + ' 题）'
+      '答对 ' + data.correct + ' / ' + data.total + ' 题（要求 ' + data.required + ' 题）' + rewardText
     els.again.classList.add('hidden')
     showCountdown(data.expires_at)
+  }
+
+  // 已放行（block 策略）：显示放行剩余时间，到期自动回到答题
+  function showAlreadyUnlocked(data) {
+    clearTimer()
+    showOnly(els.result)
+    els.resultIcon.textContent = '✓'
+    els.resultIcon.classList.remove('bad')
+    els.resultTitle.textContent = '正在放行中'
+    els.resultTitle.className = 'result-title ok'
+    els.again.classList.add('hidden')
+    var exp = Number(data.expires_at) || 0
+    if (exp > 0) {
+      els.resultDetail.textContent = '放行结束后可以再来答题，届时可重新获得完整时长。'
+      var end = exp * 1000
+      var tick = function () {
+        var left = Math.max(0, Math.round((end - Date.now()) / 1000))
+        var m = Math.floor(left / 60)
+        var s = left % 60
+        els.countdown.textContent = '放行剩余 ' + m + ' 分 ' + String(s).padStart(2, '0') + ' 秒'
+        els.countdown.classList.remove('hidden')
+        if (left <= 0) {
+          clearTimer()
+          startFlow()
+        }
+      }
+      tick()
+      countdownTimer = setInterval(tick, 1000)
+    } else {
+      els.resultDetail.textContent = '家长已临时放行，无需答题。'
+      els.countdown.classList.add('hidden')
+    }
   }
 
   function showNotPassed(data) {

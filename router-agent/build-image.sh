@@ -31,6 +31,7 @@
 #   环境 ALLOW_FIXED_DEVICE_ID  固定 DEVICE_ID 时必须显式=1；manifest 会标记 test_only=true
 #   环境 EXAM_API_BASE          OTA/考试 API 基址（如 https://api.jaynb.com）；为空则 OTA 不检查
 #   环境 OTA_ENABLED            1 开启 ota.check/ota.update（需 --ota-pubkey）
+#   环境 DISABLE_DROPBEAR       1 移除 dropbear（无 SSH，生产硬化用）
 #
 # 依赖：bash、curl、tar、xz/zstd、python3、make、gcc、git、openssl（--sign 时）。
 # 安全：本脚本不写入任何云端密钥；签名私钥只用于本地签名且绝不复制/打印。
@@ -58,6 +59,7 @@ ROOT_PASSWORD="${ROOT_PASSWORD:-}"
 DEFAULT_GRADE="${DEFAULT_GRADE:-}"
 OTA_PUBKEY_SHA256="${OTA_PUBKEY_SHA256:-}"
 PAIR_KEY="${PAIR_KEY:-}"
+DISABLE_DROPBEAR="${DISABLE_DROPBEAR:-0}"
 ENABLE_PORTAL="${ENABLE_PORTAL:-0}"
 MODEL="${MODEL:-}"
 FW_VERSION="${FW_VERSION:-0.1.0}"
@@ -351,6 +353,7 @@ fi
 # ---- 包清单 ----
 PKGS="$(grep -vE '^[[:space:]]*(#|$)' "$HERE/packages-common.txt" | paste -sd' ' -)"
 [[ -n "$PKG_EXTRA" ]] && PKGS="$PKGS $PKG_EXTRA"
+if [[ "$DISABLE_DROPBEAR" = "1" ]]; then PKGS="$PKGS -dropbear"; log "dropbear 已禁用（-dropbear）"; fi
 IFS=' ' read -r -a PKG_ARRAY <<<"$PKGS"
 log "packages(${#PKG_ARRAY[@]}): $PKGS"
 

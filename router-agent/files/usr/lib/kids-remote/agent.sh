@@ -96,6 +96,13 @@ run_action() {
 		quiz.enable) "$KIDS_ACTION_DIR/quiz.enable.sh" ;;
 		quiz.disable) "$KIDS_ACTION_DIR/quiz.disable.sh" ;;
 		quiz.unlock) "$KIDS_ACTION_DIR/quiz.unlock.sh" --minutes "$V_MINUTES" ;;
+		quiz.policy.set)
+			if [ -n "$V_MINUTES" ] && [ "$V_MINUTES" != 0 ]; then
+				"$KIDS_ACTION_DIR/quiz.policy.set.sh" --mode "$V_MODE" --minutes "$V_MINUTES"
+			else
+				"$KIDS_ACTION_DIR/quiz.policy.set.sh" --mode "$V_MODE"
+			fi
+			;;
 		quiz.extend) "$KIDS_ACTION_DIR/quiz.extend.sh" --minutes "$V_MINUTES" ;;
 		quiz.grade.set)
 			if [ -n "$V_MAC" ]; then

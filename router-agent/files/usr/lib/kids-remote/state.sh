@@ -30,6 +30,8 @@ S_EXPIRES_AT=0
 S_EXPIRES_MONO=0
 S_EXPIRES_MONO_AT=0
 S_UPDATED_AT=0
+S_REWARD_SEC=0
+S_REWARD_EXTRA_SEC=0
 
 NFT_TABLE='kids_remote'
 
@@ -43,6 +45,8 @@ state_defaults() {
 	S_EXPIRES_MONO=0
 	S_EXPIRES_MONO_AT=0
 	S_UPDATED_AT=0
+	S_REWARD_SEC=0
+	S_REWARD_EXTRA_SEC=0
 }
 
 state_field_str() {
@@ -58,8 +62,8 @@ state_field_num() {
 state_write() {
 	ensure_state_dir
 	_tmp="$KIDS_STATE_FILE.tmp.$$"
-	printf '{"v":%s,"state":"%s","quiz_enabled":%s,"expires_at":%s,"expires_mono":%s,"expires_mono_at":%s,"updated_at":%s}\n' \
-		"$KIDS_PROTO_VERSION" "$S_STATE" "$S_QUIZ_ENABLED" "$S_EXPIRES_AT" "$S_EXPIRES_MONO" "$S_EXPIRES_MONO_AT" "$(now_epoch)" \
+	printf '{"v":%s,"state":"%s","quiz_enabled":%s,"expires_at":%s,"expires_mono":%s,"expires_mono_at":%s,"reward_sec":%s,"reward_extra_sec":%s,"updated_at":%s}\n' \
+		"$KIDS_PROTO_VERSION" "$S_STATE" "$S_QUIZ_ENABLED" "$S_EXPIRES_AT" "$S_EXPIRES_MONO" "$S_EXPIRES_MONO_AT" "$S_REWARD_SEC" "$S_REWARD_EXTRA_SEC" "$(now_epoch)" \
 		>"$_tmp" 2>/dev/null || {
 		rm -f "$_tmp" 2>/dev/null
 		log_err "state: cannot write $KIDS_STATE_FILE"
@@ -99,6 +103,10 @@ state_load() {
 	is_uint "$_emat" && S_EXPIRES_MONO_AT=$_emat
 	_ua=$(state_field_num updated_at)
 	is_uint "$_ua" && S_UPDATED_AT=$_ua
+	_rs=$(state_field_num reward_sec)
+	is_uint "$_rs" && [ "$_rs" -le 86400 ] && S_REWARD_SEC=$_rs
+	_re=$(state_field_num reward_extra_sec)
+	is_uint "$_re" && [ "$_re" -le 86400 ] && S_REWARD_EXTRA_SEC=$_re
 	return 0
 }
 
@@ -143,6 +151,8 @@ state_set_locked() { # [quiz_enabled]
 	S_EXPIRES_AT=0
 	S_EXPIRES_MONO=0
 	S_EXPIRES_MONO_AT=0
+	S_REWARD_SEC=0
+	S_REWARD_EXTRA_SEC=0
 	[ $# -ge 1 ] && S_QUIZ_ENABLED=$1
 	state_write || return 1
 	log_info "state -> locked (quiz_enabled=$S_QUIZ_ENABLED)"
@@ -155,6 +165,8 @@ state_set_answering() {
 	S_EXPIRES_AT=0
 	S_EXPIRES_MONO=0
 	S_EXPIRES_MONO_AT=0
+	S_REWARD_SEC=0
+	S_REWARD_EXTRA_SEC=0
 	state_write || return 1
 	log_info 'state -> answering (quiz_enabled=1)'
 	return 0
@@ -168,6 +180,8 @@ state_set_quiz_disabled() {
 	S_EXPIRES_AT=0
 	S_EXPIRES_MONO=0
 	S_EXPIRES_MONO_AT=0
+	S_REWARD_SEC=0
+	S_REWARD_EXTRA_SEC=0
 	state_write || return 1
 	log_info 'state -> unlocked (quiz_enabled=0, quiz disabled => internet allowed)'
 	return 0
@@ -180,6 +194,8 @@ SNAP_QUIZ_ENABLED=0
 SNAP_EXPIRES_AT=0
 SNAP_EXPIRES_MONO=0
 SNAP_EXPIRES_MONO_AT=0
+SNAP_REWARD_SEC=0
+SNAP_REWARD_EXTRA_SEC=0
 
 state_snapshot() {
 	SNAP_STATE=$S_STATE
@@ -187,6 +203,8 @@ state_snapshot() {
 	SNAP_EXPIRES_AT=$S_EXPIRES_AT
 	SNAP_EXPIRES_MONO=$S_EXPIRES_MONO
 	SNAP_EXPIRES_MONO_AT=$S_EXPIRES_MONO_AT
+	SNAP_REWARD_SEC=$S_REWARD_SEC
+	SNAP_REWARD_EXTRA_SEC=$S_REWARD_EXTRA_SEC
 	return 0
 }
 
@@ -197,6 +215,8 @@ state_restore_snapshot() {
 	S_EXPIRES_AT=$SNAP_EXPIRES_AT
 	S_EXPIRES_MONO=$SNAP_EXPIRES_MONO
 	S_EXPIRES_MONO_AT=$SNAP_EXPIRES_MONO_AT
+	S_REWARD_SEC=$SNAP_REWARD_SEC
+	S_REWARD_EXTRA_SEC=$SNAP_REWARD_EXTRA_SEC
 	state_write || return 1
 	log_warn "state rolled back to '$S_STATE' after nft policy failure (fail-closed)"
 	return 0
@@ -206,6 +226,8 @@ state_set_unlocked() { # seconds（0=不限时）
 	_secs=${1:-0}
 	is_uint "$_secs" || _secs=0
 	S_STATE='unlocked'
+	S_REWARD_SEC=0
+	S_REWARD_EXTRA_SEC=0
 	if [ "$_secs" -gt 0 ]; then
 		S_EXPIRES_AT=$(($(now_epoch) + _secs))
 		clock_check >/dev/null 2>&1 || true
@@ -246,8 +268,40 @@ state_extend() { # seconds（仅 unlocked 有效）
 }
 
 state_summary_json() {
-	printf '{"state":"%s","quiz_enabled":%s,"expires_at":%s,"updated_at":%s}' \
-		"$S_STATE" "$S_QUIZ_ENABLED" "$S_EXPIRES_AT" "$S_UPDATED_AT"
+	printf '{"state":"%s","quiz_enabled":%s,"expires_at":%s,"reward_sec":%s,"reward_extra_sec":%s,"updated_at":%s}' \
+		"$S_STATE" "$S_QUIZ_ENABLED" "$S_EXPIRES_AT" "$S_REWARD_SEC" "$S_REWARD_EXTRA_SEC" "$S_UPDATED_AT"
+}
+
+# 答题奖励策略（state 已 load 后调用）：
+#   REWARD_MODE=block|halve；REWARD_KIND=fresh|halve|blocked；REWARD_SECONDS=本次通过可获得的秒数
+#   block：放行期间不可再答题；到点后首次通过 = 完整 quiz_unlock_minutes
+#   halve：放行期间可再答，本次奖励 = 上次奖励/2（向下取整，最低 60s）；本轮奖励总额封顶 2×基础时长
+quiz_reward_decide() { # base_minutes mode
+	_qrd_base=$(( ${1:-15} * 60 ))
+	_qrd_mode=${2:-block}
+	case "$_qrd_mode" in halve) ;; *) _qrd_mode='block' ;; esac
+	REWARD_MODE=$_qrd_mode
+	REWARD_KIND='fresh'
+	REWARD_SECONDS=$_qrd_base
+	if [ "${S_STATE:-locked}" = 'unlocked' ]; then
+		if [ "$_qrd_mode" = 'block' ] || { [ "${S_EXPIRES_AT:-0}" -le 0 ] && [ "${S_EXPIRES_MONO:-0}" -le 0 ]; }; then
+			REWARD_KIND='blocked'
+			REWARD_SECONDS=0
+			return 0
+		fi
+		_qrd_prev=${S_REWARD_SEC:-0}
+		[ "$_qrd_prev" -gt 0 ] || _qrd_prev=$_qrd_base
+		[ "$_qrd_prev" -le 86400 ] || _qrd_prev=86400
+		_qrd_bonus=$((_qrd_prev / 2))
+		[ "$_qrd_bonus" -ge 60 ] || _qrd_bonus=60
+		_qrd_remain=$((_qrd_base - ${S_REWARD_EXTRA_SEC:-0}))
+		[ "$_qrd_remain" -gt 0 ] || _qrd_remain=0
+		[ "$_qrd_bonus" -gt "$_qrd_remain" ] && _qrd_bonus=$_qrd_remain
+		REWARD_KIND='halve'
+		REWARD_SECONDS=$_qrd_bonus
+		return 0
+	fi
+	return 0
 }
 
 # ---------------------------------------------------------------------------

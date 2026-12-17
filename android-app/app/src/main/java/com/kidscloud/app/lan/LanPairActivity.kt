@@ -27,12 +27,18 @@ import kotlinx.coroutines.withContext
 class LanPairActivity : AppCompatActivity() {
 
     private lateinit var gatewayInput: EditText
+    private var pendingHost: String? = null
+    private var pendingKey: String? = null
+    private var pendingAuto = false
     private lateinit var pairKeyInput: EditText
     private var rendering = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         LanController.init(this)
+        pendingHost = intent.getStringExtra(EXTRA_HOST)
+        pendingKey = intent.getStringExtra(EXTRA_KEY)
+        pendingAuto = intent.getBooleanExtra(EXTRA_AUTO, false)
         window.statusBarColor = V2.color(this, R.color.v2_bg)
         render()
     }
@@ -85,6 +91,10 @@ class LanPairActivity : AppCompatActivity() {
         // 新增/重新配对
         val pairCard = V2.card(this)
         pairCard.addView(V2.h2(this, if (pairings.isEmpty()) "连接设置" else "添加 / 重新配对设备"))
+        val scanBtn = V2.btn(this, "扫码配对（机身二维码）", V2.BtnStyle.SOFT)
+        scanBtn.layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, V2.dp(this, 44f))
+        scanBtn.setOnClickListener { startActivity(LanScanActivity.intent(this)) }
+        pairCard.addView(scanBtn)
         val detected = LanNetwork.gatewayIp(this)
         pairCard.addView(
             V2.caption(
@@ -97,9 +107,9 @@ class LanPairActivity : AppCompatActivity() {
             ),
         )
         val activePairing = LanController.currentPairing(this)
-        gatewayInput = input("路由器地址（如 192.168.1.1）", activePairing?.baseHost ?: detected ?: "")
+        gatewayInput = input("路由器地址（如 192.168.1.1）", pendingHost ?: (activePairing?.baseHost ?: detected ?: ""))
         pairCard.addView(gatewayInput)
-        pairKeyInput = input("配对密钥 pair_key（机身贴码，不保存）", "").apply {
+        pairKeyInput = input("配对密钥 pair_key（机身贴码，不保存）", pendingKey.orEmpty()).apply {
             inputType = InputType.TYPE_CLASS_TEXT
         }
         pairCard.addView(pairKeyInput)
@@ -121,6 +131,10 @@ class LanPairActivity : AppCompatActivity() {
         )
         root.addView(note)
         setContentView(page)
+        if (pendingAuto && !pendingHost.isNullOrBlank() && !pendingKey.isNullOrBlank()) {
+            pendingAuto = false
+            doPair()
+        }
     }
 
     private fun pairingBlock(pairing: LanPairing, isActive: Boolean, total: Int): View {
@@ -278,6 +292,18 @@ class LanPairActivity : AppCompatActivity() {
     }
 
     companion object {
+        const val EXTRA_HOST = "lan_host"
+        const val EXTRA_KEY = "lan_pair_key"
+        const val EXTRA_AUTO = "lan_auto_pair"
+
         fun intent(context: Context): Intent = Intent(context, LanPairActivity::class.java)
+
+        fun intent(context: Context, host: String?, key: String, deviceId: String?): Intent =
+            intent(context).apply {
+                if (!host.isNullOrBlank()) putExtra(EXTRA_HOST, host)
+                putExtra(EXTRA_KEY, key)
+                putExtra(EXTRA_AUTO, true)
+                if (!deviceId.isNullOrBlank()) putExtra("lan_device_id", deviceId)
+            }
     }
 }

@@ -67,8 +67,8 @@ android {
         applicationId = "com.kidscloud.app"
         minSdk = 24
         targetSdk = 34
-        versionCode = 3
-        versionName = "1.4.0"
+        versionCode = 4
+        versionName = "1.1.2"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
         // BuildConfig：源码统一从这里取主机名，禁止在 Kotlin/Manifest 写死域名（静态检查会校验）。
@@ -198,6 +198,8 @@ dependencies {
 
     // HTTP（HTTPS + Bearer JWT，契约 §6）
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+    // 机身二维码扫码（LAN 首次配对）
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
 
     // MQTT 3.1.1（契约 §2.1）。使用 mqttv3 的 MqttAsyncClient + 自建前台服务，
     // 不引入已停止维护的 org.eclipse.paho.android.service（理由见 README「与 docs/06 §4.2 的差异」）。

@@ -47,6 +47,13 @@ config agent 'main'
 	# 这里只是开机初值（0=未开启答题模式，1=开机即进入答题受限态）。
 	option quiz_enabled '0'
 	option quiz_unlock_minutes '15'
+# 放行期间奖励策略：block=放行中不可再答题（到期后完整奖励）；halve=放行中可再答，奖励依次减半
+option quiz_reward_mode 'block'
+# 出题模式：all=每题现场生成（数学/应用/思维，数字与问法随机）；off=使用导入的静态题库
+option quiz_dynamic_mode 'all'
+# 难度递增：当天通过次数越多题目越难（每轮 +1 级，封顶 max_boost，次日重置）
+option difficulty_escalation '1'
+option difficulty_max_boost '4'
 	option max_unlock_minutes '240'
 	# 锁定态仍放行的目的地（答题/学习站点 IP/CIDR；nftables 只能匹配 IP，
 	# 不能匹配域名。IPv4 与 IPv6 用空格分隔）。示例使用文档保留网段。
@@ -126,7 +133,7 @@ config agent 'main'
 	option migrate_v18 '0'
 	# --- v1.8 T49b：遥测/事件/阻断/OTA（新镜像默认开遥测/事件） ---
 	option telemetry_enabled '1'
-	option telemetry_interval '120'
+	option telemetry_interval '300'
 	option telemetry_domains '0'
 	option telemetry_hash_domains '1'
 	option event_enabled '1'
@@ -148,7 +155,7 @@ config agent 'main'
 
 	# --- 动作白名单（本地二次授权，云端只透传 action 字符串） ---
 	# 语法 ^[a-z][a-z0-9._-]*$，<=32；不在列表的动作回 result code 1006。
-	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update device.reboot config.resend ota.check'
+	option cmd_whitelist 'quiz.enable quiz.disable quiz.unlock quiz.extend quiz.policy.set quiz.grade.set net.block net.allow net.whitelist.set app.block app.allow category.block category.allow net.domain.block net.domain.allow exam.begin ota.update device.reboot config.resend ota.check'
 
 	# --- MQTT 发布参数 ---
 	option result_qos '1'

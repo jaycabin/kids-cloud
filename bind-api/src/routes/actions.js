@@ -11,7 +11,7 @@ import { z } from 'zod';
 import { AppError } from '../errors.js';
 
 const PARENT_ACTIONS = new Set([
-  'net.block', 'net.allow', 'quiz.enable', 'quiz.disable', 'quiz.unlock', 'quiz.extend', 'net.whitelist.set',
+  'net.block', 'net.allow', 'quiz.enable', 'quiz.disable', 'quiz.unlock', 'quiz.extend', 'quiz.policy.set', 'net.whitelist.set',
   'app.block', 'app.allow', 'category.block', 'category.allow', 'apps.set',
 ]);
 
@@ -24,6 +24,10 @@ const bodySchema = z.object({
 
 function validateParams(action, params = {}) {
   const minutes = params.minutes;
+  if (action === 'quiz.policy.set') {
+    if (!['block', 'halve'].includes(params.mode)) return 'mode_block_or_halve_required';
+    if (minutes !== undefined && (!Number.isInteger(minutes) || minutes < 1 || minutes > 240)) return 'invalid_minutes';
+  }
   if (['quiz.unlock', 'quiz.extend'].includes(action)) {
     if (!Number.isInteger(minutes) || minutes < 1 || minutes > 240) return 'minutes_required_1_240';
   }

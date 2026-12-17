@@ -148,9 +148,11 @@ object TransportRouter {
         if (action in CloudActionCatalog.PARENT_CLOUD_ACTIONS) {
             val minutes = cloudRequest?.minutes
                 ?: params?.optInt("minutes", Int.MIN_VALUE)?.takeIf { it != Int.MIN_VALUE }
+            val mode = cloudRequest?.mode
+                ?: params?.optString("mode", "")?.takeIf { it.isNotBlank() }
             val request = cloudRequest?.takeIf { it.action == action }
-                ?: CloudActionCatalog.fromAction(action, minutes)
-                ?: CloudActionRequest(action, minutes = minutes)
+                ?: CloudActionCatalog.fromAction(action, minutes, mode = mode)
+                ?: CloudActionRequest(action, minutes = minutes, mode = mode)
             CloudActionCatalog.validate(request)?.let { error ->
                 return RoutedCommandResult(
                     via = LanTransport.CLOUD,
@@ -219,6 +221,7 @@ object TransportRouter {
         if (request.apps.isNotEmpty()) params.put("apps", JSONArray(request.apps))
         if (request.categories.isNotEmpty()) params.put("categories", JSONArray(request.categories))
         request.minutes?.let { params.put("minutes", it) }
+        request.mode?.let { params.put("mode", it) }
         return params
     }
 

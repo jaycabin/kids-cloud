@@ -497,11 +497,27 @@ exam_config_json() {
 }
 
 exam_handle_config() {
+	state_init >/dev/null 2>&1 || true
+	state_reconcile >/dev/null 2>&1 || true
+	state_load 2>/dev/null
+	_ep_mode=$(uci -q get kids-remote.main.quiz_reward_mode 2>/dev/null || echo block)
+	quiz_reward_decide "$EXAM_UNLOCK_MINUTES" "$_ep_mode"
+	if [ "$REWARD_KIND" = blocked ]; then
+		exam_reply 409 "{\"ok\":false,\"code\":\"already_unlocked\",\"expires_at\":$S_EXPIRES_AT,\"unlock_minutes\":$EXAM_UNLOCK_MINUTES,\"reward_mode\":\"$REWARD_MODE\"}"
+	fi
 	[ -r "$KIDS_LIB_DIR/event.sh" ] && event_emit portal.enter low "{\"ip\":\"$(json_escape "$QUIZ_IP")\"}" "portal.$QUIZ_IP" >/dev/null 2>&1 || true
 	exam_reply 200 "$(exam_config_json)"
 }
 
 exam_handle_paper() {
+	state_init >/dev/null 2>&1 || true
+	state_reconcile >/dev/null 2>&1 || true
+	state_load 2>/dev/null
+	_ep_mode=$(uci -q get kids-remote.main.quiz_reward_mode 2>/dev/null || echo block)
+	quiz_reward_decide "$EXAM_UNLOCK_MINUTES" "$_ep_mode"
+	if [ "$REWARD_KIND" = blocked ]; then
+		exam_reply 409 "{\"ok\":false,\"code\":\"already_unlocked\",\"expires_at\":$S_EXPIRES_AT,\"unlock_minutes\":$EXAM_UNLOCK_MINUTES,\"reward_mode\":\"$REWARD_MODE\"}"
+	fi
 	_now=$(exam_now)
 	_cd=$(exam_cooldown_until)
 	if [ "$_cd" -gt "$_now" ]; then
@@ -641,8 +657,24 @@ exam_handle_submit() {
 	# 解锁失败（net.block 导致 quiz_enabled=0、动作锁 busy、nft 失败等）保留 attempt 与答案快照，
 	# 请求方可用同一 paper_token 重试（不会出现“已通过但未放行且不可重试”）。
 	# 本地权威判分通过：动作内原子校验 quiz_enabled=1 && state∈{locked,answering}
-	sh "$KIDS_ACTION_DIR/quiz.unlock.sh" --from-portal --minutes "$EXAM_UNLOCK_MINUTES" >/dev/null 2>&1
-	_arc=$?
+	state_init >/dev/null 2>&1 || exam_reply 500 '{"ok":false,"code":"unlock_failed","retryable":true}'
+	state_reconcile >/dev/null 2>&1 || true
+	state_load 2>/dev/null
+	_ep_mode=$(uci -q get kids-remote.main.quiz_reward_mode 2>/dev/null || echo block)
+	quiz_reward_decide "$EXAM_UNLOCK_MINUTES" "$_ep_mode"
+	if [ "$REWARD_KIND" = blocked ]; then
+		exam_reply 409 "{\"ok\":false,\"code\":\"already_unlocked\",\"expires_at\":$S_EXPIRES_AT,\"unlock_minutes\":$EXAM_UNLOCK_MINUTES,\"reward_mode\":\"$REWARD_MODE\",\"score\":$_score,\"required\":$EXAM_PASS_SCORE,\"retryable\":true}"
+	fi
+	_arc=0
+	if [ "$REWARD_KIND" = halve ] && [ "$REWARD_SECONDS" -le 0 ]; then
+		_arc=0
+	elif [ "$REWARD_KIND" = halve ]; then
+		sh "$KIDS_ACTION_DIR/quiz.unlock.sh" --from-portal --extend --seconds "$REWARD_SECONDS" >/dev/null 2>&1
+		_arc=$?
+	else
+		sh "$KIDS_ACTION_DIR/quiz.unlock.sh" --from-portal --seconds "$REWARD_SECONDS" >/dev/null 2>&1
+		_arc=$?
+	fi
 	if [ "$_arc" -eq 236 ] || [ "$_arc" -eq 238 ]; then
 		exam_reply 409 "{\"ok\":false,\"code\":\"unlock_denied\",\"score\":$_score,\"required\":$EXAM_PASS_SCORE,\"retryable\":true}"
 	fi
