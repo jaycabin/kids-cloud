@@ -13,6 +13,7 @@ data class CloudActionRequest(
     val apps: List<String> = emptyList(),
     val categories: List<String> = emptyList(),
     val minutes: Int? = null,
+    val mode: String? = null,
 )
 
 object CloudActionCatalog {
@@ -23,6 +24,7 @@ object CloudActionCatalog {
     const val QUIZ_DISABLE = "quiz.disable"
     const val QUIZ_UNLOCK = "quiz.unlock"
     const val QUIZ_EXTEND = "quiz.extend"
+    const val QUIZ_POLICY_SET = "quiz.policy.set"
     const val APP_BLOCK = "app.block"
     const val APP_ALLOW = "app.allow"
     const val CATEGORY_BLOCK = "category.block"
@@ -40,6 +42,7 @@ object CloudActionCatalog {
         QUIZ_DISABLE,
         QUIZ_UNLOCK,
         QUIZ_EXTEND,
+        QUIZ_POLICY_SET,
         APP_BLOCK,
         APP_ALLOW,
         CATEGORY_BLOCK,
@@ -79,6 +82,9 @@ object CloudActionCatalog {
     fun quizExtend(minutes: Int? = 30): CloudActionRequest =
         CloudActionRequest(QUIZ_EXTEND, minutes = normalizeMinutes(minutes ?: 30))
 
+    fun quizPolicy(mode: String, minutes: Int? = 30): CloudActionRequest =
+        CloudActionRequest(QUIZ_POLICY_SET, minutes = normalizeMinutes(minutes ?: 30), mode = mode)
+
     /**
      * D：从旧指令 action/minutes 构造云端动作请求（net/quiz 全部走 REST）。
      * 应用/类别需传 apps/categories；未知动作为 null（保持非家长动作走原通道）。
@@ -88,6 +94,7 @@ object CloudActionCatalog {
         minutes: Int? = null,
         apps: List<String> = emptyList(),
         categories: List<String> = emptyList(),
+        mode: String? = null,
     ): CloudActionRequest? = when (action) {
         NET_BLOCK -> netBlock(minutes)
         NET_ALLOW -> netAllow(minutes)
@@ -95,6 +102,7 @@ object CloudActionCatalog {
         QUIZ_DISABLE -> quizDisable()
         QUIZ_UNLOCK -> quizUnlock(minutes)
         QUIZ_EXTEND -> quizExtend(minutes)
+        QUIZ_POLICY_SET -> CloudActionRequest(QUIZ_POLICY_SET, minutes = normalizeMinutes(minutes), mode = mode)
         APP_BLOCK -> CloudActionRequest(APP_BLOCK, apps = normalize(apps), minutes = normalizeMinutes(minutes))
         APP_ALLOW -> CloudActionRequest(APP_ALLOW, apps = normalize(apps), minutes = normalizeMinutes(minutes))
         CATEGORY_BLOCK -> CloudActionRequest(CATEGORY_BLOCK, categories = normalize(categories), minutes = normalizeMinutes(minutes))
@@ -116,6 +124,10 @@ object CloudActionCatalog {
         if (request.apps.any { it.isBlank() || it.length > MAX_ITEM_LENGTH }) return "应用 key 非法"
         if (request.categories.any { it !in CATEGORIES }) return "未知类别：" + request.categories.first { it !in CATEGORIES }
         if (request.action in setOf(QUIZ_UNLOCK, QUIZ_EXTEND) && request.minutes == null) return "请选择时长（1–240 分钟）"
+        if (request.action == QUIZ_POLICY_SET) {
+            if (request.mode !in setOf("block", "halve")) return "请选择奖励规则（禁答/减半）"
+            if (request.minutes != null && request.minutes !in 1..240) return "基础时长需在 1–240 分钟"
+        }
         if (request.minutes != null && request.minutes !in 1..240) return "时长需为 1–240 分钟"
         return null
     }
@@ -130,6 +142,7 @@ object CloudActionCatalog {
             QUIZ_DISABLE -> "关闭答题"
             QUIZ_UNLOCK -> "答题解锁" + duration
             QUIZ_EXTEND -> "延长答题" + duration
+            QUIZ_POLICY_SET -> (if (request.mode == "halve") "放行中可答·奖励减半" else "放行中禁答·到期完整") + duration
             else -> {
                 val target = when {
                     request.apps.isNotEmpty() -> request.apps.joinToString("、")

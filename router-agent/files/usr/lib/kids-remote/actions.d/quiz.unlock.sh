@@ -19,10 +19,21 @@ export KIDS_LIB_DIR
 
 KIDS_DRY_RUN=${KIDS_DRY_RUN:-0}
 MINUTES=''
+SECONDS_ARG=''
 FROM_PORTAL=0
+EXTEND=0
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--from-portal) FROM_PORTAL=1 ;;
+		--extend) EXTEND=1 ;;
+		--seconds)
+			shift
+			SECONDS_ARG=${1:-}
+			[ -n "$SECONDS_ARG" ] || {
+				log_err 'quiz.unlock: --seconds requires a value'
+				exit 1001
+			}
+			;;
 		--minutes)
 			shift
 			MINUTES=${1:-}
@@ -42,11 +53,20 @@ done
 export KIDS_DRY_RUN
 
 config_load
-[ -n "$MINUTES" ] || MINUTES=$QUIZ_UNLOCK_MINUTES
-valid_uint_range "$MINUTES" 1 "$MAX_UNLOCK_MINUTES" || {
-	log_err 'quiz.unlock: minutes out of range'
-	exit 1001
-}
+if [ -n "$SECONDS_ARG" ]; then
+	valid_uint_range "$SECONDS_ARG" 1 86400 || {
+		log_err 'quiz.unlock: seconds out of range'
+		exit 1001
+	}
+	_secs=$SECONDS_ARG
+else
+	[ -n "$MINUTES" ] || MINUTES=$QUIZ_UNLOCK_MINUTES
+	valid_uint_range "$MINUTES" 1 "$MAX_UNLOCK_MINUTES" || {
+		log_err 'quiz.unlock: minutes out of range'
+		exit 1001
+	}
+	_secs=$((MINUTES * 60))
+fi
 
 # P1-3：portal 调用时动作内「加锁 + 校验 + 写入」原子完成（防与 agent/其它动作并发）；
 # APP 远程调用时 agent 已持有同一把锁，这里不重复加锁。
@@ -61,6 +81,26 @@ fi
 state_init || exit 1005
 state_snapshot
 if [ "$FROM_PORTAL" = 1 ]; then
+	[ "$S_QUIZ_ENABLED" = 1 ] || {
+		log_err 'quiz.unlock: --from-portal denied (quiz mode disabled by parent net.block)'
+		exit 1006
+	}
+	if [ "$EXTEND" = 1 ]; then
+		[ "$S_STATE" = 'unlocked' ] || {
+			log_err 'quiz.unlock: --extend requires state unlocked'
+			exit 1006
+		}
+		if [ "$S_EXPIRES_AT" -le 0 ] && [ "$S_EXPIRES_MONO" -le 0 ]; then
+			log_err 'quiz.unlock: --extend denied on unlimited unlock'
+			exit 1006
+		fi
+		S_REWARD_SEC=$_secs
+		S_REWARD_EXTRA_SEC=$(( ${S_REWARD_EXTRA_SEC:-0} + _secs ))
+		[ "$S_REWARD_EXTRA_SEC" -le 86400 ] || { log_err 'quiz.unlock: reward cap exceeded'; exit 1005; }
+		state_extend "$_secs" || exit 1005
+		log_info "quiz.unlock extended by portal (+${_secs}s)"
+		exit 0
+	fi
 	# 只允许「答题模式开启且仍处于受限态」时由本地答题页放行；
 	# 家长 net.block 已把 quiz_enabled 置 0（权威断网），portal 不得撤销。
 	case "$S_STATE" in
@@ -70,13 +110,19 @@ if [ "$FROM_PORTAL" = 1 ]; then
 			exit 1006
 			;;
 	esac
-	[ "$S_QUIZ_ENABLED" = 1 ] || {
-		log_err 'quiz.unlock: --from-portal denied (quiz mode disabled by parent net.block)'
-		exit 1006
-	}
+	state_set_unlocked "$_secs" || exit 1005
+	S_REWARD_SEC=$_secs
+	S_REWARD_EXTRA_SEC=0
+	state_write || exit 1005
+	state_policy_commit unlocked || exit $?
+	log_info "quiz.unlock done (${_secs}s)"
+	exit 0
 fi
-_secs=$((MINUTES * 60))
 state_set_unlocked "$_secs" || exit 1005
+# 家长/APP 放行：把本次放行时长记为“上一次奖励”，halve 模式下首次提前再答 = 一半
+S_REWARD_SEC=$_secs
+S_REWARD_EXTRA_SEC=0
+state_write || exit 1005
 state_policy_commit unlocked || exit $?
-log_info "quiz.unlock done (${MINUTES}m)"
+log_info "quiz.unlock done (${_secs}s)"
 exit 0

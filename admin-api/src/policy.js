@@ -20,6 +20,7 @@ export const MQTT_DEVICE_ACTIONS = Object.freeze([
   'quiz.disable',
   'quiz.unlock',
   'quiz.extend',
+  'quiz.policy.set',
   'net.whitelist.set',
   'device.reboot',
   'config.resend',

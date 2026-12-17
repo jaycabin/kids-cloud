@@ -24,6 +24,7 @@ const listQuerySchema = z.object({
 
 const paramsSchema = z.object({
   minutes: z.number().int().min(1).max(240).optional(),
+  mode: z.enum(['block', 'halve']).optional(),
   cidr: z.string().max(32).optional(),
   manifest_id: z.string().min(1).max(64).optional(),
   version: z.string().min(1).max(32).optional(),
@@ -255,6 +256,9 @@ export function registerDeviceRoutes(app, deps) {
     if (MINUTES_ACTIONS.has(body.action) && params.minutes === undefined) {
       throw new AppError(400, 'invalid_params', { message: 'minutes_required_1_240' });
     }
+    if (body.action === 'quiz.policy.set' && !['block', 'halve'].includes(params.mode)) {
+      throw new AppError(400, 'invalid_params', { message: 'mode_block_or_halve_required' });
+    }
     if (body.action === 'net.whitelist.set') {
       const cidr = parseIpv4Cidr(params.cidr);
       if (!cidr) throw new AppError(400, 'invalid_params', { message: 'cidr_required_ipv4_cidr' });
@@ -347,6 +351,9 @@ export function registerDeviceRoutes(app, deps) {
       const params = body.params ?? {};
       if (MINUTES_ACTIONS.has(body.action) && params.minutes === undefined) {
         throw new AppError(400, 'invalid_params', { message: 'minutes_required_1_240' });
+      }
+      if (body.action === 'quiz.policy.set' && !['block', 'halve'].includes(params.mode)) {
+        throw new AppError(400, 'invalid_params', { message: 'mode_block_or_halve_required' });
       }
       if (body.action === 'net.whitelist.set') {
         const cidr = parseIpv4Cidr(params.cidr);

@@ -11,6 +11,7 @@
     <!-- 网络：MQTT over TLS(8883) 与 HTTPS(443) -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.CAMERA" />
 
     <!-- 前台服务承载 MQTT 长连接（Android 14 targetSdk 34 必须声明类型+对应权限） -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
@@ -45,6 +46,11 @@
 
         <!-- 局域网直连配对/设置（内部页）：仅家庭 Wi-Fi + 私网地址；token 存 EncryptedSharedPreferences。 -->
         <activity
+            android:name=".lan.LanScanActivity"
+            android:exported="false"
+            android:theme="@style/Theme.KidsCloud.V2" />
+
+        <activity
             android:name=".lan.LanPairActivity"
             android:exported="false"
             android:theme="@style/Theme.KidsCloud.V2"
@@ -64,21 +70,7 @@
             android:theme="@style/Theme.KidsCloud.V2"
             android:windowSoftInputMode="adjustResize" />
 
-        <!-- 批次12：邮箱注册（内部页，不导出）。 -->
-        <activity
-            android:name=".v2.RegisterActivity"
-            android:exported="false"
-            android:theme="@style/Theme.KidsCloud.V2"
-            android:windowSoftInputMode="adjustResize" />
-
-        <!-- 批次12：忘记密码（邮箱验证码重置；内部页，不导出）。 -->
-        <activity
-            android:name=".v2.ForgotPasswordActivity"
-            android:exported="false"
-            android:theme="@style/Theme.KidsCloud.V2"
-            android:windowSoftInputMode="adjustResize" />
-
-        <!-- 新 UI 登录页（内部页，不导出）：邮箱/密码/登录 + 创建账号/忘记密码 + 隐藏开发者入口。 -->
+        <!-- 新 UI 登录页（内部页，不导出）：品牌/账号/密码/登录/注册 + 隐藏开发者入口。 -->
         <activity
             android:name=".v2.LoginActivity"
             android:exported="false"

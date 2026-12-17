@@ -36,6 +36,7 @@ V_DOMAIN=''
 V_MANIFEST_ID=''
 V_PAPER_ID=''
 V_DURATION=''
+V_MODE=''
 V_PAPER_TOKEN=''
 V_TTL=30
 V_TS=0
@@ -394,6 +395,30 @@ validate_payload() { # payload
 				return 1
 			}
 			V_CIDR=$_cidr
+			;;
+		quiz.policy.set)
+			# params: {"mode":"block"|"halve", "minutes":1..240(可选)}
+			params_schema_ok 'mode minutes' "$_params" || {
+				_invalid 1001 'params schema violation (mode, minutes?)'
+				return 1
+			}
+			_mode=$(jf_get "$_payload" '@.params.mode')
+			case "$_mode" in block | halve) : ;; *)
+				_invalid 1001 'invalid mode (block|halve)'
+				return 1
+				;;
+			esac
+			_min=$(jf_get "$_payload" '@.params.minutes')
+			if [ -n "$_min" ]; then
+				valid_uint_range "$_min" 1 "${MAX_UNLOCK_MINUTES:-240}" || {
+					_invalid 1001 'minutes out of range'
+					return 1
+				}
+			else
+				_min=0
+			fi
+			V_MODE=$_mode
+			V_MINUTES=$_min
 			;;
 		quiz.grade.set)
 			# params: {"grade":"g1".."g12"|"guest", "mac":"aa:bb:cc:dd:ee:ff"(可选)}

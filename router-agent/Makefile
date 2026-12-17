@@ -98,6 +98,9 @@ define Package/kids-remote/install
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/quiz.disable.sh $(1)/usr/lib/kids-remote/actions.d/quiz.disable.sh
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/quiz.unlock.sh $(1)/usr/lib/kids-remote/actions.d/quiz.unlock.sh
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/quiz.extend.sh $(1)/usr/lib/kids-remote/actions.d/quiz.extend.sh
+$(INSTALL_BIN) ./files/usr/lib/kids-remote/genquiz.sh $(1)/usr/lib/kids-remote/genquiz.sh
+$(INSTALL_DATA) ./files/usr/lib/kids-remote/genquiz.awk $(1)/usr/lib/kids-remote/genquiz.awk
+$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/quiz.policy.set.sh $(1)/usr/lib/kids-remote/actions.d/quiz.policy.set.sh
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/net.block.sh $(1)/usr/lib/kids-remote/actions.d/net.block.sh
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/net.allow.sh $(1)/usr/lib/kids-remote/actions.d/net.allow.sh
 	$(INSTALL_BIN) ./files/usr/lib/kids-remote/actions.d/net.whitelist.set.sh $(1)/usr/lib/kids-remote/actions.d/net.whitelist.set.sh

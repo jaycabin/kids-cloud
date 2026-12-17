@@ -27,6 +27,7 @@ export KIDS_LIB_DIR
 if [ "${KIDS_LIB_LOADED:-0}" != 1 ]; then
 	. "$KIDS_LIB_DIR/lib.sh"
 fi
+[ "${KIDS_STATE_LOADED:-0}" = 1 ] || . "$KIDS_LIB_DIR/state.sh"
 KIDS_QUIZ_LOADED=1
 
 # --- 默认值与上限（可在 UCI 覆盖；全部经范围校验） -----------------------------
@@ -49,6 +50,10 @@ QUIZ_ALLOW_DEFAULT_BANK=0
 QUIZ_DEFAULT_BANK_FILE=/usr/share/kids-remote/questions.default.json
 QUIZ_UNLOCK_MINUTES=15
 QUIZ_MAX_UNLOCK_MINUTES=240
+QUIZ_REWARD_MODE='block'
+QUIZ_DYNAMIC_MODE='all'
+QUIZ_DIFF_ESCALATION='1'
+QUIZ_DIFF_MAX_BOOST=4
 QUIZ_PER_ROUND=5
 # 默认 5：8 题题库随机抽 5 题、需全对才放行（降低猜中率，可 UCI 配置）
 QUIZ_REQUIRED=5
@@ -225,6 +230,15 @@ quiz_config() {
 			QUIZ_UNLOCK_MINUTES=15
 		fi
 	fi
+
+	QUIZ_REWARD_MODE=$(quiz_uci_get quiz_reward_mode 'block')
+	case "$QUIZ_REWARD_MODE" in block | halve) : ;; *) QUIZ_REWARD_MODE='block' ;; esac
+	QUIZ_DYNAMIC_MODE=$(quiz_uci_get quiz_dynamic_mode 'all')
+	case "$QUIZ_DYNAMIC_MODE" in all | off) : ;; *) QUIZ_DYNAMIC_MODE='all' ;; esac
+	QUIZ_DIFF_ESCALATION=$(quiz_uci_get difficulty_escalation '1')
+	case "$QUIZ_DIFF_ESCALATION" in 1 | 0) : ;; *) QUIZ_DIFF_ESCALATION='1' ;; esac
+	QUIZ_DIFF_MAX_BOOST=$(quiz_uci_get difficulty_max_boost '4')
+	valid_uint_range "$QUIZ_DIFF_MAX_BOOST" 0 6 || QUIZ_DIFF_MAX_BOOST=4
 
 	QUIZ_PER_ROUND=$(quiz_uci_get quiz_questions_per_round '5')
 	valid_uint_range "$QUIZ_PER_ROUND" 1 "$QUIZ_MAX_QUESTIONS_PER_ROUND" || QUIZ_PER_ROUND=5
@@ -891,6 +905,88 @@ quiz_parse_post() {
 # ---------------------------------------------------------------------------
 # 业务：GET / POST
 # ---------------------------------------------------------------------------
+# 难度递增：当天成功通过的轮数 → 下一轮难度加成（默认每轮 +1 级，最多 +4，次日重置）
+quiz_difficulty_state_file() { printf '%s' "${KIDS_STATE_DIR:-/etc/kids-remote}/difficulty.state"; }
+
+quiz_difficulty_load() { # sets DIFF_DAY DIFF_COUNT DIFF_BOOST
+	DIFF_DAY=$(date +%Y%m%d 2>/dev/null || echo 0)
+	DIFF_COUNT=0
+	DIFF_BOOST=0
+	[ "$QUIZ_DIFF_ESCALATION" = 1 ] || return 0
+	_f=$(quiz_difficulty_state_file)
+	if [ -r "$_f" ]; then
+		_d=$(sed -n 's/^day=//p' "$_f" 2>/dev/null | head -n 1)
+		_c=$(sed -n 's/^count=//p' "$_f" 2>/dev/null | head -n 1)
+		if [ "$_d" = "$DIFF_DAY" ] && is_uint "$_c"; then DIFF_COUNT=$_c; fi
+	fi
+	[ "$DIFF_COUNT" -le 10000 ] || DIFF_COUNT=10000
+	DIFF_BOOST=$DIFF_COUNT
+	[ "$DIFF_BOOST" -le "$QUIZ_DIFF_MAX_BOOST" ] || DIFF_BOOST=$QUIZ_DIFF_MAX_BOOST
+	return 0
+}
+
+quiz_difficulty_inc() { # 成功通过一轮后 +1（仅动态出题且开启递增）
+	[ "$QUIZ_DYNAMIC_MODE" = 'all' ] || return 0
+	[ "$QUIZ_DIFF_ESCALATION" = 1 ] || return 0
+	_f=$(quiz_difficulty_state_file)
+	_day=$(date +%Y%m%d 2>/dev/null || echo 0)
+	_cnt=0
+	if [ -r "$_f" ]; then
+		_d=$(sed -n 's/^day=//p' "$_f" 2>/dev/null | head -n 1)
+		_c=$(sed -n 's/^count=//p' "$_f" 2>/dev/null | head -n 1)
+		if [ "$_d" = "$_day" ] && is_uint "$_c"; then _cnt=$_c; fi
+	fi
+	[ "$_cnt" -lt 10000 ] || return 0
+	_cnt=$((_cnt + 1))
+	_tmp="$_f.tmp.$$"
+	printf 'day=%s\ncount=%s\n' "$_day" "$_cnt" >"$_tmp" 2>/dev/null || { rm -f "$_tmp" 2>/dev/null; return 1; }
+	chmod 600 "$_tmp" 2>/dev/null || true
+	mv -f "$_tmp" "$_f" 2>/dev/null || { rm -f "$_tmp" 2>/dev/null; return 1; }
+	return 0
+}
+
+# 动态出题：生成一轮新题到 /run/kids-remote/rounds/round.<rid>.json（0600，仅本轮使用）
+quiz_dynamic_generate() { # round
+	_round=$1
+	_gen="${QUIZ_GEN_SH:-${QUIZ_ACTION_DIR%/actions.d}/genquiz.sh}"
+	[ -r "$_gen" ] || return 1
+	quiz_ensure_run_dirs || return 1
+	_rdir="$QUIZ_RUN_DIR/rounds"
+	mkdir -p "$_rdir" 2>/dev/null && chmod 700 "$_rdir" 2>/dev/null || return 1
+	# 只保留最近 200 个轮次文件（token TTL 5 分钟，轮次文件用完即弃）
+	ls -t "$_rdir" 2>/dev/null | awk 'NR>200{print}' | while IFS= read -r _old; do rm -f "$_rdir/$_old" 2>/dev/null || true; done
+	_rid=$(od -An -N4 -tx1 /dev/urandom 2>/dev/null | tr -d ' \n')
+	printf '%s' "$_rid" | grep -Eq '^[0-9a-f]{8}$' || return 1
+	_qf="$_rdir/round.$_rid.json"
+	if ! sh "$_gen" --grade "$QUIZ_GRADE" --count "$_round" --out "$_qf" --prefix "d$_rid" --boost "${DIFF_BOOST:-0}"; then
+		rm -f "$_qf" 2>/dev/null
+		return 1
+	fi
+	chmod 600 "$_qf" 2>/dev/null || true
+	GEN_ROUND_ID=$_rid
+	GEN_BANK_FILE=$_qf
+	return 0
+}
+
+quiz_dynamic_round_from_qids() { # qids -> rc0 + QUIZ_DYNAMIC_ROUND
+	_first=${1%%-*}
+	case "$_first" in d*q*) : ;; *) return 1 ;; esac
+	_rid=${_first#d}
+	_rid=${_rid%%q*}
+	printf '%s' "$_rid" | grep -Eq '^[0-9a-f]{8}$' || return 1
+	for _q in $(printf '%s' "$1" | tr '-' ' '); do
+		case "$_q" in
+			"d${_rid}q"*)
+				_s=${_q#d${_rid}q}
+				case "$_s" in '' | *[!0-9]*) return 1 ;; esac
+				;;
+			*) return 1 ;;
+		esac
+	done
+	QUIZ_DYNAMIC_ROUND=$_rid
+	return 0
+}
+
 quiz_get() {
 	# 1) 失败锁定期间不出题（429 + Retry-After；锁定期绝不因换题/重试而放行）
 	if quiz_lock_remaining; then
@@ -901,7 +997,56 @@ quiz_get() {
 		quiz_reply_error 429 rate_limited "Retry-After: $QUIZ_GET_WINDOW"
 	fi
 	quiz_get_rate_record
+	# 奖励策略：放行期间按策略阻止或减半；state_reconcile 顺带处理已过期放行
+	state_init >/dev/null 2>&1 || true
+	state_reconcile >/dev/null 2>&1 || true
+	state_load 2>/dev/null
+	quiz_reward_decide "$QUIZ_UNLOCK_MINUTES" "$QUIZ_REWARD_MODE"
+	if [ "$REWARD_KIND" = blocked ]; then
+		quiz_reply 409 "{\"ok\":false,\"code\":\"already_unlocked\",\"expires_at\":$S_EXPIRES_AT,\"unlock_minutes\":$QUIZ_UNLOCK_MINUTES,\"reward_mode\":\"$QUIZ_REWARD_MODE\"}"
+	fi
 	# P1-1：默认题库必须替换（否则 503 bank_not_customized，绝不出题/放行）
+	if [ "$QUIZ_DYNAMIC_MODE" = 'all' ]; then
+		quiz_difficulty_load
+		_round=$QUIZ_PER_ROUND
+		[ "$_round" -ge 1 ] && [ "$_round" -le "$QUIZ_MAX_QUESTIONS_PER_ROUND" ] || _round=5
+		[ "$_round" -ge "$QUIZ_REQUIRED" ] || _round=$QUIZ_REQUIRED
+		if ! quiz_dynamic_generate "$_round"; then
+			logger -t kids-remote 'quiz portal: dynamic generator failed' 2>/dev/null || true
+			quiz_reply_error 503 random_unavailable
+		fi
+		_saved_bank="$QUIZ_BANK_FILE"
+		QUIZ_BANK_FILE="$GEN_BANK_FILE"
+		if ! quiz_bank_load || [ "$QUIZ_TOTAL" -lt "$QUIZ_REQUIRED" ]; then
+			rm -f "$GEN_BANK_FILE" 2>/dev/null
+			QUIZ_BANK_FILE="$_saved_bank"
+			quiz_reply_error 503 random_unavailable
+		fi
+		_qjson=''
+		_qids=''
+		_i=0
+		while [ "$_i" -lt "$QUIZ_TOTAL" ]; do
+			_q=$(quiz_question_json "$_i") || {
+				rm -f "$GEN_BANK_FILE" 2>/dev/null
+				QUIZ_BANK_FILE="$_saved_bank"
+				quiz_reply_error 503 random_unavailable
+			}
+			_qjson="${_qjson}${_qjson:+,}$_q"
+			_id=$(quiz_bank_field "$_i" id) || {
+				rm -f "$GEN_BANK_FILE" 2>/dev/null
+				QUIZ_BANK_FILE="$_saved_bank"
+				quiz_reply_error 503 random_unavailable
+			}
+			_qids="${_qids}${_qids:+-}$_id"
+			_i=$((_i + 1))
+		done
+		QUIZ_BANK_FILE="$_saved_bank"
+		quiz_key_load || quiz_reply_error 503 crypto_unavailable
+		_token=$(quiz_issue_token "$_qids") || quiz_reply_error 500 crypto_unavailable
+		_emin=$(( (REWARD_SECONDS + 59) / 60 ))
+		quiz_reply 200 "{\"ok\":true,\"token\":\"$_token\",\"expires_in\":$QUIZ_TOKEN_TTL,\"required\":$QUIZ_REQUIRED,\"question_count\":$QUIZ_TOTAL,\"unlock_minutes\":$_emin,\"reward_mode\":\"$QUIZ_REWARD_MODE\",\"reward_kind\":\"$REWARD_KIND\",\"reward_seconds\":$REWARD_SECONDS,\"generated\":true,\"difficulty_boost\":$DIFF_BOOST,\"difficulty_count\":$DIFF_COUNT,\"questions\":[${_qjson}]}"
+		return 0
+	fi
 	if ! quiz_bank_gate; then
 		quiz_reply_error 503 "${QUIZ_BANK_ERR:-bank_not_customized}"
 	fi
@@ -925,7 +1070,8 @@ quiz_get() {
 	done
 	quiz_key_load || quiz_reply_error 503 crypto_unavailable
 	_token=$(quiz_issue_token "$_qids") || quiz_reply_error 500 crypto_unavailable
-	quiz_reply 200 "{\"ok\":true,\"token\":\"$_token\",\"expires_in\":$QUIZ_TOKEN_TTL,\"required\":$QUIZ_REQUIRED,\"question_count\":$_round,\"unlock_minutes\":$QUIZ_UNLOCK_MINUTES,\"questions\":[${_qjson}]}"
+	_emin=$(( (REWARD_SECONDS + 59) / 60 ))
+	quiz_reply 200 "{\"ok\":true,\"token\":\"$_token\",\"expires_in\":$QUIZ_TOKEN_TTL,\"required\":$QUIZ_REQUIRED,\"question_count\":$_round,\"unlock_minutes\":$_emin,\"reward_mode\":\"$QUIZ_REWARD_MODE\",\"reward_kind\":\"$REWARD_KIND\",\"reward_seconds\":$REWARD_SECONDS,\"questions\":[${_qjson}]}"
 }
 
 quiz_post() {
@@ -942,8 +1088,10 @@ quiz_post() {
 		quiz_reply_error 429 rate_limited "Retry-After: $QUIZ_RATE_WINDOW"
 	fi
 	# P1-1：默认题库必须替换；未替换时连判题都不做（绝不放行）
-	if ! quiz_bank_gate; then
-		quiz_reply_error 503 "${QUIZ_BANK_ERR:-bank_not_customized}"
+	if [ "$QUIZ_DYNAMIC_MODE" != 'all' ]; then
+		if ! quiz_bank_gate; then
+			quiz_reply_error 503 "${QUIZ_BANK_ERR:-bank_not_customized}"
+		fi
 	fi
 	case "${CONTENT_TYPE:-}" in
 		application/json*) : ;;
@@ -972,6 +1120,13 @@ quiz_post() {
 	fi
 	quiz_nonce_prune
 
+	if [ "$QUIZ_DYNAMIC_MODE" = 'all' ]; then
+		if ! quiz_dynamic_round_from_qids "$TOKEN_QIDS"; then
+			quiz_fail 401 invalid_token
+		fi
+		QUIZ_BANK_FILE="$QUIZ_RUN_DIR/rounds/round.$QUIZ_DYNAMIC_ROUND.json"
+		[ -f "$QUIZ_BANK_FILE" ] && [ -r "$QUIZ_BANK_FILE" ] || quiz_reply_error 503 random_unavailable
+	fi
 	if ! quiz_bank_load; then
 		quiz_reply_error 503 "${QUIZ_BANK_ERR:-bank_unavailable}"
 	fi
@@ -1017,19 +1172,36 @@ quiz_post() {
 		quiz_reply_error 429 locked_out "Retry-After: $QUIZ_LOCK_REMAIN"
 	fi
 
-	# 通过：调用受控动作（复用状态机/原子 nft/失败回滚；不直接写 state.json）
-	# 动作脚本固定路径/固定参数；用 sh 调用（不依赖可执行位，避免 /tmp noexec 等环境差异）
+	# 奖励策略：动作锁内重新计算（GET 与 POST 之间状态可能变化）
+	state_init >/dev/null 2>&1 || quiz_reply_error 500 unlock_failed
+	state_reconcile >/dev/null 2>&1 || true
+	state_load 2>/dev/null
+	quiz_reward_decide "$QUIZ_UNLOCK_MINUTES" "$QUIZ_REWARD_MODE"
 	_action="$QUIZ_ACTION_DIR/quiz.unlock.sh"
 	if [ ! -f "$_action" ] || [ ! -r "$_action" ]; then
 		logger -t kids-remote 'quiz portal: unlock action missing; refusing to unlock' 2>/dev/null || true
 		quiz_reply_error 500 unlock_failed
 	fi
-	# P1-3：--from-portal 让动作在状态锁内原子校验 quiz_enabled=1 且 state∈{locked,answering}；
-	# 家长 net.block（quiz_enabled=0）后本地答题不得撤销。
-	sh "$_action" --from-portal --minutes "$QUIZ_UNLOCK_MINUTES" >/dev/null 2>&1
+	if [ "$REWARD_KIND" = blocked ]; then
+		quiz_reply 409 "{\"ok\":false,\"code\":\"already_unlocked\",\"expires_at\":$S_EXPIRES_AT,\"unlock_minutes\":$QUIZ_UNLOCK_MINUTES,\"reward_mode\":\"$QUIZ_REWARD_MODE\"}"
+	fi
+	_reward_sec=$REWARD_SECONDS
+	if [ "$REWARD_KIND" = halve ] && [ "$_reward_sec" -le 0 ]; then
+		# 本轮奖励总额已达上限：不再延长，但本次通过仍生效
+		quiz_success_reset
+		quiz_difficulty_inc >/dev/null 2>&1 || true
+		_expires_at=$S_EXPIRES_AT
+		is_uint "$_expires_at" || _expires_at=0
+		quiz_reply 200 "{\"ok\":true,\"correct\":$_correct,\"required\":$QUIZ_REQUIRED,\"total\":$_totalq,\"unlock_minutes\":0,\"expires_at\":$_expires_at,\"reward_mode\":\"$QUIZ_REWARD_MODE\",\"reward_kind\":\"halve\",\"reward_seconds\":0,\"capped\":true}"
+	fi
+	if [ "$REWARD_KIND" = halve ]; then
+		sh "$_action" --from-portal --extend --seconds "$_reward_sec" >/dev/null 2>&1
+	else
+		sh "$_action" --from-portal --seconds "$_reward_sec" >/dev/null 2>&1
+	fi
 	_action_rc=$?
 	if [ "$_action_rc" -ne 0 ]; then
-		# 236=1004 忙（portal 并发）/ 238=1006 状态冲突（net.block 后或非受限态）
+		# 236=1004 忙；238=1006 状态冲突（net.block / 状态已变）
 		if [ "$_action_rc" -eq 236 ] || [ "$_action_rc" -eq 238 ]; then
 			quiz_reply_error 409 unlock_denied
 		fi
@@ -1037,10 +1209,12 @@ quiz_post() {
 		quiz_reply_error 500 unlock_failed
 	fi
 	quiz_success_reset
+	quiz_difficulty_inc >/dev/null 2>&1 || true
 	_expires_at=$(sed -n 's/^.*"expires_at":\([0-9][0-9]*\).*$/\1/p' \
 		"${KIDS_STATE_FILE:-/etc/kids-remote/state.json}" 2>/dev/null | head -n 1)
 	is_uint "$_expires_at" || _expires_at=0
-	quiz_reply 200 "{\"ok\":true,\"correct\":$_correct,\"required\":$QUIZ_REQUIRED,\"total\":$_totalq,\"unlock_minutes\":$QUIZ_UNLOCK_MINUTES,\"expires_at\":$_expires_at}"
+	_emin=$(( (_reward_sec + 59) / 60 ))
+	quiz_reply 200 "{\"ok\":true,\"correct\":$_correct,\"required\":$QUIZ_REQUIRED,\"total\":$_totalq,\"unlock_minutes\":$_emin,\"expires_at\":$_expires_at,\"reward_mode\":\"$QUIZ_REWARD_MODE\",\"reward_kind\":\"$REWARD_KIND\",\"reward_seconds\":$_reward_sec,\"capped\":false}"
 }
 
 # ---------------------------------------------------------------------------

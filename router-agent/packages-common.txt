@@ -20,13 +20,6 @@ uclient-fetch
 -dnsmasq
 dnsmasq-full
 
-# 魔改管理台「高级设置」：LuCI 全量页面（/cgi-bin/luci，Material 主题、中文）
-luci
-luci-app-firewall
-luci-theme-material
-luci-i18n-base-zh-cn
-luci-i18n-firewall-zh-cn
-luci-i18n-package-manager-zh-cn
-luci-i18n-commands-zh-cn
-luci-i18n-dashboard-zh-cn
-luci-i18n-uhttpd-zh-cn
+
+# 绑定二维码（机身贴码/管理台显示）
+qrencode

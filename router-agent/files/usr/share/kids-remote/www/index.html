@@ -3,58 +3,92 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#2f6df6">
+  <meta name="theme-color" content="#2563eb">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'">
   <title>答题上网</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div class="bg-glow bg-glow-1" aria-hidden="true"></div>
+  <div class="bg-glow bg-glow-2" aria-hidden="true"></div>
+
   <main class="app">
     <header class="brand">
-      <div class="logo" aria-hidden="true">✓</div>
-      <h1>答题上网</h1>
-      <p class="tagline">答对全部题目，获得上网时间</p>
+      <div class="logo" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M12 2 3 6v6c0 5 3.8 8.6 9 10 5.2-1.4 9-5 9-10V6l-9-4Z"/><path d="m8.5 12 2.3 2.3 4.7-5"/>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <h1>答题上网</h1>
+        <p class="tagline">答对全部题目，解锁今日上网时间</p>
+      </div>
+      <span class="chip">家庭网络</span>
     </header>
 
     <section id="screen-start" class="screen">
-      <p class="lead">联网前先热热身。本轮共 <strong id="start-total">5</strong> 题，全部答对放行
-        <strong id="start-minutes">30</strong> 分钟；答错可以重来。</p>
-      <button id="btn-start" class="btn primary" type="button">开始答题</button>
-      <p class="fineprint">题目与判题都在家里的路由器上完成，答案不会上传。</p>
+      <div class="card hero-card">
+        <span class="eyebrow">上网认证</span>
+        <h2 class="hero-title">先答几道题，<br>再开始上网</h2>
+        <p class="lead">
+          本轮共 <strong id="start-total">5</strong> 题，全部答对可放行
+          <strong id="start-minutes">30</strong> 分钟；答错可以重来。
+        </p>
+        <div class="facts">
+          <div class="fact"><span class="fact-num">①</span><div><b>逐题作答</b><small>选好答案点下一题</small></div></div>
+          <div class="fact"><span class="fact-num">②</span><div><b>全部答对</b><small>自动放行指定时长</small></div></div>
+          <div class="fact"><span class="fact-num">③</span><div><b>本地判题</b><small>答案不会上传</small></div></div>
+        </div>
+        <button id="btn-start" class="btn primary big" type="button">开始答题</button>
+        <p class="fineprint">题目与判题都在家里的路由器上完成。</p>
+      </div>
     </section>
 
     <section id="screen-loading" class="screen hidden">
-      <p class="muted">正在出题…</p>
+      <div class="card center-card">
+        <div class="spinner" aria-hidden="true"></div>
+        <p class="muted">正在出题…</p>
+      </div>
     </section>
 
     <section id="screen-error" class="screen hidden">
-      <p id="error-text" class="error" role="alert"></p>
-      <button id="btn-reload" class="btn ghost" type="button">重新加载</button>
+      <div class="card center-card">
+        <div class="result-icon bad" aria-hidden="true">!</div>
+        <p id="error-text" class="error" role="alert"></p>
+        <button id="btn-reload" class="btn ghost" type="button">重新加载</button>
+      </div>
     </section>
 
     <section id="screen-quiz" class="screen hidden" aria-live="polite">
-      <div class="progress">
-        <div class="bar"><span id="bar-fill"></span></div>
-        <span id="progress-text" class="progress-text">1 / 5</span>
-      </div>
+      <div class="card quiz-card">
+        <div class="quiz-top">
+          <div class="progress">
+            <div class="bar"><span id="bar-fill"></span></div>
+            <span id="progress-text" class="progress-text">1 / 5</span>
+          </div>
+          <span class="pill">全部答对后放行</span>
+        </div>
 
-      <p id="q-text" class="q-text"></p>
-      <div id="q-options" class="options" role="radiogroup" aria-label="选项"></div>
+        <p id="q-text" class="q-text"></p>
+        <div id="q-options" class="options" role="radiogroup" aria-label="选项"></div>
 
-      <div class="actions">
-        <button id="btn-back" class="btn ghost" type="button">上一题</button>
-        <button id="btn-next" class="btn primary" type="button" disabled>下一题</button>
+        <div class="actions">
+          <button id="btn-back" class="btn ghost" type="button">上一题</button>
+          <button id="btn-next" class="btn primary" type="button" disabled>下一题</button>
+        </div>
+        <p class="fineprint">选好后点“下一题”，最后一题提交。</p>
       </div>
-      <p class="fineprint">选好后点“下一题”，最后一题提交。</p>
     </section>
 
     <section id="screen-result" class="screen hidden" aria-live="polite">
-      <div id="result-icon" class="result-icon" aria-hidden="true">✓</div>
-      <h2 id="result-title" class="result-title"></h2>
-      <p id="result-detail" class="muted"></p>
-      <p id="countdown" class="countdown hidden"></p>
-      <button id="btn-again" class="btn primary hidden" type="button">再答一轮</button>
+      <div class="card center-card">
+        <div id="result-icon" class="result-icon" aria-hidden="true">✓</div>
+        <h2 id="result-title" class="result-title"></h2>
+        <p id="result-detail" class="muted"></p>
+        <p id="countdown" class="countdown hidden"></p>
+        <button id="btn-again" class="btn primary hidden" type="button">再答一轮</button>
+      </div>
     </section>
   </main>
 

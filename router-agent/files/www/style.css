@@ -243,3 +243,40 @@ form label.row input[type="checkbox"] { width: 20px; height: 20px; margin: 0; ac
   .grid2 { grid-template-columns: 1fr; }
   .cards { grid-template-columns: repeat(2, 1fr); }
 }
+
+/* 题库统计 / 导入 / 上网识别 */
+.cards.compact { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat-grid { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 0 6px; }
+.stat-chip { display: flex; flex-direction: column; gap: 2px; min-width: 118px;
+  background: rgba(15, 23, 42, .04); border: 1px solid var(--border, #e5e7eb);
+  border-radius: 12px; padding: 10px 12px; }
+.stat-chip b { font-size: 14px; }
+.stat-chip span { font-size: 12px; color: var(--muted, #6b7280); }
+.stat-chip em { font-style: normal; font-size: 11px; color: var(--muted, #9ca3af); }
+textarea { width: 100%; min-height: 120px; resize: vertical; border-radius: 12px;
+  border: 1px solid var(--border, #e5e7eb); padding: 12px; font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+  background: #fff; color: inherit; }
+textarea:focus { outline: 2px solid rgba(37, 99, 235, .25); border-color: #2563eb; }
+.row.spread { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+input[type=file] { padding: 8px 0; }
+
+/* 绑定二维码 */
+.qr-wrap { display: flex; justify-content: center; margin: 8px 0 12px; }
+.qr-img { width: 190px; height: 190px; background: #fff; border: 1px solid var(--border, #e5e7eb); border-radius: 14px; padding: 10px; display: none; }
+#qr-payload { word-break: break-all; }
+
+/* 原生高级设置 */
+.adv-form { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; margin: 10px 0 4px; }
+.adv-form input, .adv-form select { padding: 8px 10px; border: 1px solid var(--line, #e2e8f0); border-radius: 10px; font-size: 13px; background: #fff; color: inherit; min-width: 120px; }
+.adv-form input[type="number"] { width: 90px; min-width: 0; }
+.adv-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: #64748b; }
+.adv-msg { padding: 10px 12px; border-radius: 10px; font-size: 13px; margin: 10px 0; background: #e0f2fe; color: #075985; }
+.adv-msg.bad { background: #fee2e2; color: #991b1b; }
+.table-wrap { overflow-x: auto; }
+.table td button { padding: 4px 10px; font-size: 12px; border-radius: 8px; border: 1px solid #fecaca; background: #fef2f2; color: #b91c1c; cursor: pointer; }
+.small-pre { min-height: 40px; max-height: 220px; overflow: auto; font-size: 12px; margin: 8px 0 0; white-space: pre-wrap; }
+.pkg-list { display: flex; flex-wrap: wrap; gap: 6px; max-height: 220px; overflow: auto; padding: 4px 0; }
+.pkg-item { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 1px solid var(--line, #e2e8f0); border-radius: 9px; font-size: 12px; background: #f8fafc; }
+.pkg-item button { padding: 2px 7px; font-size: 11px; border-radius: 7px; border: 1px solid #cbd5e1; background: #fff; cursor: pointer; }
+.pkg-item button.danger { border-color: #fecaca; color: #b91c1c; background: #fef2f2; }
+h4 { margin: 14px 0 4px; font-size: 13px; color: #475569; }

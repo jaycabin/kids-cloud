@@ -78,8 +78,8 @@
   }
 
   async function loadOverview() {
-    const [sys, st, net, disk, cloud] = await Promise.all([
-      api('sys.info'), api('status'), api('net.status'), api('sys.storage'), api('cloud.status')
+    const [sys, st, net, disk, cloud, online] = await Promise.all([
+      api('sys.info'), api('status'), api('net.status'), api('sys.storage'), api('cloud.status'), api('net.online')
     ])
     const memPct = sys.mem_total_mb ? Math.round((sys.mem_used_mb / sys.mem_total_mb) * 100) : 0
     const diskUsed = disk.total_kb ? Math.round((disk.used_kb / disk.total_kb) * 100) : 0
@@ -95,6 +95,19 @@
       card('云端', cloudText, cloud.host || '未配置中继')
     ].join('')
     $('side-device').textContent = st.device_id || '路由器'
+    const onlineOn = !!online.wan_up
+    $('online-badge').textContent = onlineOn ? '外网在线' : '外网断开'
+    $('online-badge').className = 'badge ' + (onlineOn ? 'ok' : 'gray')
+    $('online-cards').innerHTML = [
+      card('答题状态', online.state && online.state.state ? online.state.state : '-',
+        Number(online.state && online.state.quiz_enabled) === 1 ? '已启用' : '未启用'),
+      card('在线设备', String(online.online_clients || 0), 'DHCP 租约'),
+      card('阻断 IP', String(online.blocked_ips || 0), '当前名单'),
+      card('WAN', online.wan_ip || '未连接', onlineOn ? '默认路由正常' : '无默认路由')
+    ].join('')
+    $('online-line').textContent = '门户 ' + (Number(online.portal_enabled) === 1 ? '开启' : '关闭') +
+      ' · 答题 ' + (Number(online.state && online.state.quiz_enabled) === 1 ? '开启' : '关闭') +
+      ' · 外网 ' + (onlineOn ? '在线' : '断开')
     renderState(st.state)
   }
 
@@ -162,7 +175,7 @@
 
   /* ---------- 答题 ---------- */
   async function loadQuiz() {
-    const [q, banks] = await Promise.all([api('quiz.get'), api('quiz.banks')])
+    const [q, banks, stat] = await Promise.all([api('quiz.get'), api('quiz.banks'), api('bank.stats')])
     $('quiz-enabled').checked = Number(q.enabled) === 1
     $('quiz-minutes').value = q.unlock_minutes
     $('quiz-round').value = q.per_round
@@ -178,6 +191,15 @@
         '</td><td>' + Math.round(b.bytes / 1024) + ' KB</td></tr>'
       ).join('')
     }
+    $('bank-total').textContent = (stat.total || 0) + ' 题'
+    $('bank-summary').innerHTML = (stat.banks || []).map((b) =>
+      '<div class="stat-chip"><b>' + esc(GRADE[b.grade] || b.grade) + '</b>' +
+      '<span>' + b.questions + ' 题 · ' + Math.round(b.bytes / 1024) + ' KB</span>' +
+      '<em>' + Object.keys(b.types || {}).filter((k) => b.types[k]).map((k) => k + ':' + b.types[k]).join(' ') + '</em></div>'
+    ).join('') || '<p class="muted">暂无年级题库，回退全局题库</p>'
+    $('bank-note').textContent = '默认年级 ' + (stat.default_grade || '-') +
+      ' · 自定义题库 ' + (Number(stat.customized) === 1 ? '已启用' : '未启用') +
+      ' · 导入后门户立即使用该年级库'
   }
 
   /* ---------- 年级 ---------- */
@@ -217,10 +239,33 @@
     ))
   }
 
+  /* ---------- 绑定二维码 ---------- */
+  async function loadQr() {
+    const img = $('qr-img')
+    try {
+      const res = await fetch('cgi-bin/admin?op=pair.qr', { headers: { Authorization: 'Bearer ' + token } })
+      const data = await res.json()
+      if (data && data.ok) $('qr-payload').textContent = data.payload || ''
+      const png = await fetch('cgi-bin/admin?op=pair.qr.png', { headers: { Authorization: 'Bearer ' + token } })
+      if (png.ok) {
+        if (img.dataset.url) URL.revokeObjectURL(img.dataset.url)
+        const blob = await png.blob()
+        img.dataset.url = URL.createObjectURL(blob)
+        img.src = img.dataset.url
+        img.style.display = 'block'
+      }
+    } catch (e) { $('qr-payload').textContent = '二维码加载失败：' + e.message }
+    try {
+      const bres = await fetch('cgi-bin/admin?op=bind.qr', { headers: { Authorization: 'Bearer ' + token } })
+      const bdata = await bres.json()
+      $('qr-bind').textContent = bdata && bdata.ok ? ('云端绑定码二维码：' + bdata.payload) : '未配置云端绑定码（产线注入后显示）'
+    } catch { /* ignore */ }
+  }
+
   /* ---------- 导航 ---------- */
   const loaders = {
     overview: loadOverview, network: loadNetwork, wifi: loadWifi,
-    quiz: loadQuiz, grades: loadGrades, cloud: loadCloud, logs: loadLogs
+    quiz: loadQuiz, grades: loadGrades, cloud: loadCloud, logs: loadLogs, system: loadQr
   }
 
   function switchTab(name) {
@@ -413,6 +458,102 @@
       toast('root 密码已设置，可用它登录 LuCI / SSH')
       $('root-pass').value = ''
     } catch (err) { toast('设置失败：' + err.message, true) }
+  })
+
+  async function apiRaw(path, text) {
+    const res = await fetch('cgi-bin/admin?op=' + path, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: text
+    })
+    return res.json().catch(() => null)
+  }
+
+  $('bank-file').addEventListener('change', async (e) => {
+    const file = e.target.files && e.target.files[0]
+    if (!file) return
+    if (file.size > 65536) { $('bank-result').textContent = '文件超过 64KB'; return }
+    $('bank-json').value = await file.text()
+    $('bank-result').textContent = '已读取 ' + file.name + '（' + file.size + ' 字节），点“校验并导入”'
+  })
+
+  $('bank-form').addEventListener('submit', async (e) => {
+    e.preventDefault()
+    const text = $('bank-json').value.trim()
+    const grade = $('bank-grade').value
+    if (!text) { $('bank-result').textContent = '请先粘贴或选择题库 JSON'; return }
+    let parsed
+    try { parsed = JSON.parse(text) } catch { $('bank-result').textContent = 'JSON 解析失败，请检查格式'; return }
+    if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.questions)) {
+      $('bank-result').textContent = '格式不对：需要 {version:1, questions:[...]}'
+      return
+    }
+    $('bank-result').textContent = '导入中…'
+    try {
+      const data = await apiRaw('bank.import&grade=' + encodeURIComponent(grade), text)
+      if (!data || !data.ok) {
+        $('bank-result').textContent = '导入失败：' + ((data && data.code) || 'network')
+        return
+      }
+      $('bank-result').textContent = '导入成功：' + data.questions + ' 题，' + data.bytes + ' 字节'
+      toast('题库已导入并启用')
+      loadQuiz()
+    } catch (err) { $('bank-result').textContent = '导入失败：' + err.message }
+  })
+
+  $('bank-export').addEventListener('click', async () => {
+    const grade = $('bank-grade').value
+    try {
+      const res = await fetch('cgi-bin/admin?op=bank.export&grade=' + encodeURIComponent(grade), {
+        headers: { Authorization: 'Bearer ' + token }
+      })
+      if (!res.ok) { toast('导出失败：' + res.status, true); return }
+      const blob = await res.blob()
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob)
+      a.download = 'questions.' + grade + '.json'
+      a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000)
+    } catch (err) { toast('导出失败：' + err.message, true) }
+  })
+
+  $('qr-refresh').addEventListener('click', () => loadQr().catch((e) => toast('刷新失败：' + e.message, true)))
+  $('qr-copy').addEventListener('click', async () => {
+    const text = $('qr-payload').textContent || ''
+    try { await navigator.clipboard.writeText(text); toast('已复制二维码内容') } catch { window.prompt('复制二维码内容', text) }
+  })
+  $('qr-download').addEventListener('click', async () => {
+    try {
+      const res = await fetch('cgi-bin/admin?op=pair.qr.png', { headers: { Authorization: 'Bearer ' + token } })
+      if (!res.ok) { toast('下载失败：' + res.status, true); return }
+      const blob = await res.blob()
+      const a = document.createElement('a')
+      a.href = URL.createObjectURL(blob); a.download = 'kids-pair.svg'; a.click()
+      setTimeout(() => URL.revokeObjectURL(a.href), 3000)
+    } catch (e) { toast('下载失败：' + e.message, true) }
+  })
+  $('qr-rotate').addEventListener('click', async () => {
+    if (!confirm('换码后旧贴纸二维码和已配对设备 token 全部失效，确定继续？')) return
+    try {
+      const res = await fetch('cgi-bin/admin?op=pair.rotate', { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: '{}' })
+      const data = await res.json()
+      if (!data || !data.ok) { toast('换码失败：' + ((data && data.code) || res.status), true); return }
+      if (data.token) { token = data.token; sessionStorage.setItem(TOKEN_KEY, token) }
+      toast('已换码；请重新打印/贴纸')
+      loadQr()
+    } catch (e) { toast('换码失败：' + e.message, true) }
+  })
+
+  $('bank-delete').addEventListener('click', async () => {
+    const grade = $('bank-grade').value
+    if (!confirm('确定清除 ' + grade + ' 年级题库？')) return
+    try {
+      const res = await fetch('cgi-bin/admin?op=bank.delete&grade=' + encodeURIComponent(grade), { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: '{}' })
+      const data = await res.json()
+      if (!data || !data.ok) { $('bank-result').textContent = '清除失败：' + ((data && data.code) || res.status); return }
+      toast('已清除 ' + grade + ' 题库')
+      loadQuiz()
+    } catch (e) { $('bank-result').textContent = '清除失败：' + e.message }
   })
 
   /* ---------- 启动 ---------- */

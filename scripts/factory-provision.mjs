@@ -144,10 +144,12 @@ for (const r of rows) {
 }
 
 // ---- 输出：标签/凭据/注入脚本 ----
-const labelLines = ['mac,serial,device_id,model,display_name,bind_code,pair_key,test_only'];
+const labelLines = ['mac,serial,device_id,model,display_name,bind_code,pair_key,test_only,bind_qr,pair_qr'];
 const secretRows = [];
 for (const r of results) {
-  labelLines.push([r.mac, r.serial, r.deviceId, r.model, r.displayName, r.bindCode, r.pairKey, r.testOnly ? '1' : '0'].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
+  const bindQr = r.bindCode ? `kidscloud://bind?v=1&d=${r.deviceId}&c=${r.bindCode}` : '';
+  const pairQr = r.pairKey ? `kidscloud://pair?v=1&d=${r.deviceId}&k=${r.pairKey}` : '';
+  labelLines.push([r.mac, r.serial, r.deviceId, r.model, r.displayName, r.bindCode, r.pairKey, r.testOnly ? '1' : '0', bindQr, pairQr].map((v) => `"${String(v).replace(/"/g, '""')}"`).join(','));
   secretRows.push({ device_id: r.deviceId, mac: r.mac, serial: r.serial, model: r.model, pair_key: r.pairKey, mqtt_username: r.mqttUsername, mqtt_password: r.mqttPassword, bind_code: r.bindCode, bind_code_version: r.bindCodeVersion, test_only: r.testOnly });
   const apply = `#!/bin/sh
 # 仅在目标设备上执行；写入 per-device 身份，重启服务。secret/pair_key 请勿外传。
@@ -157,6 +159,7 @@ uci set kids-remote.main.clientid='dev:${r.deviceId}'
 uci set kids-remote.main.username='dev:${r.deviceId}'
 uci set kids-remote.main.secret='${r.mqttPassword}'
 uci set kids-remote.main.pair_key='${r.pairKey}'
+uci set kids-remote.main.bind_code='${r.bindCode}'
 uci set kids-remote.main.mqtt_host='${opt.mqttHost}'
 uci set kids-remote.main.exam_api_base='${opt.deviceApiBase}'
 uci set kids-remote.main.device_model='${r.model}'
